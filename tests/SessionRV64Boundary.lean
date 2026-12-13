@@ -209,3 +209,11 @@ example : trace (.litInt ((2^128 - 1 : Int) * (2^128 + 1) - (2^256 - 20))) 0 =
     none := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+-- Multiplication by zero must not erase an invalid operand before admission.
+example : trace (.mul (.litInt 0) (.litInt 0)) 3 = some (3,0,[]) ∧
+    trace (.mul (.litInt (2^128)) (.litInt 0)) 3 = none ∧
+    trace (.mul (.litInt 0) (.litInt (-(2^192)))) 3 = none ∧
+    trace (.mul (.litInt 0) (.litBool true)) 3 = none := by decide
+end SessionRV64Boundary
