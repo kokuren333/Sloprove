@@ -431,3 +431,20 @@ theorem rvLeafOnce (owners steps : Nat) :
       cases n <;> simp
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Normal binary32 to binary64, keeping the sign. The rebias preserves
+the signed exponent and the scaled significands represent equal fractions. -/
+theorem rvNormalWiden (e f : Nat) (he : 0 < e) (hu : e < 255) (hf : f < 2^23) :
+    0 < e + 896 ∧ e + 896 < 2047 ∧
+    (e : Int) - 127 = ((e + 896 : Nat) : Int) - 1023 ∧
+    f * 2^29 < 2^52 ∧
+    (2^23 + f) * 2^52 = (2^52 + f * 2^29) * 2^23 := by
+  omega
+
+/-- Raw zero-extension of the binary32 exponent changes the value. -/
+theorem rvUnbiasedCounterexample :
+    (159 : Int) - 127 = 32 ∧ (159 : Int) - 1023 ≠ 32 := by decide
+
+end SessionRV64Boundary
