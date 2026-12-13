@@ -448,3 +448,22 @@ theorem rvUnbiasedCounterexample :
     (159 : Int) - 127 = 32 ∧ (159 : Int) - 1023 ≠ 32 := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- The six class identity checks at loop handoff give injective dispatch. -/
+theorem rvUvDistinct (a b c d : Nat) (ab : a ≠ b) (ac : a ≠ c) (ad : a ≠ d)
+    (bc : b ≠ c) (bd : b ≠ d) (cd : c ≠ d) :
+    Function.Injective (fun i : Fin 4 =>
+      if i.val = 0 then a else if i.val = 1 then b else if i.val = 2 then c else d) := by
+  intro i j h
+  apply Fin.ext
+  dsimp only at h
+  all_goals repeat' split at h
+  all_goals omega
+
+/-- Adjacent pairs alone miss a timer/UDP collision. -/
+theorem rvUvAdjacentMiss :
+    (1 : Nat) ≠ 2 ∧ (2 : Nat) ≠ 1 ∧ (1 : Nat) ≠ 3 ∧ (1 : Nat) = 1 := by decide
+
+end SessionRV64Boundary
