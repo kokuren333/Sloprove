@@ -372,3 +372,119 @@ theorem boundaries :
 #print axioms scheduled
 #print axioms boundaries
 end ReholdSettlement.Reserved
+
+namespace ReholdSettlement.Reserved
+open AxiomLang AxiomVM AxiomVM.Kernel
+variable {c : List Instr}
+
+-- The caller supplies the current slot and a checked session. No queue rewrite
+-- to install a retry image is authorized here.
+def imageOf (s : Slot c) (h : Held) (pid : Nat) : Process :=
+  ⟨pid,h.code,[],h.stack,[],s.b⟩
+
+def completed (st : KernelState) (ps : List Process) (pid : Nat) (v : List Value) :=
+  { st with ready := ps, finished := (pid,v) :: st.finished }
+
+theorem sessionCost (p : Policy) (s : Slot c) (h : Held) (pid f : Nat)
+    (bs : BootSession) (ps : List Process) (v : List Value)
+    (e : s.k = some h) (head : bs.rs.st.ready = imageOf s h pid :: ps)
+    (ok : finish p s f = .commit v) :
+    runBootSession h.code.length 1 f bs =
+      (completed bs.rs.st ps pid v,h.code.length) ∧
+    (act p s f (.resume s.g s.b)).fee = h.code.length := by
+  obtain ⟨⟨peak, u, done⟩, le⟩ := (direct p s h f v e).mp ok
+  have bound := execPartial_used_le s.b [] h.code.length h.code h.stack
+  rw [done,Partial.used] at bound
+  have cost := exec_fuel_exact _ _ _ _ _ _ _
+    (execPartial_done_exec _ _ _ _ _ _ _ done)
+  have eq : u = h.code.length := by omega
+  subst u
+  constructor
+  · obtain ⟨_,z⟩ := s.origin h e
+    have pos := List.length_pos_iff.mpr
+      (ResumeProvenance.execPartial_suspended_shape _ _ _ _ _ _ _ _ z).2.2
+    cases f with
+    | zero => omega
+    | succ f =>
+      simp [runBootSession,runRestored,runBudget,Nat.min_eq_left le,tick,tickUsed,
+        head,imageOf,done,Partial.used,completed]
+  · simp only [act]
+    split
+    · grind
+    · rename_i k ek
+      have : k = h := Option.some.inj (ek.symm.trans e)
+      subst k
+      split
+      · split <;> grind
+      · grind
+
+-- Compare two ways of returning the checked one-tick result.
+def handoff (reuse : Bool) (p : Policy) (s : Slot c) (bs : BootSession)
+    (owner : Bool) (g b pid f K : Nat) (v : List Value) : Option (KernelState × Nat) :=
+  if owner && decide (g = s.g ∧ b = s.b ∧ 0 < K) then
+    match s.k, bs.rs.st.ready with
+    | some h, x :: ps =>
+      if x = imageOf s h pid ∧ finish p s f = .commit v then
+        some (if reuse then (completed bs.rs.st ps pid v,h.code.length)
+              else runBootSession h.code.length 1 f bs)
+      else none
+    | _, _ => none
+  else none
+
+theorem identical (p : Policy) (s : Slot c) (bs : BootSession)
+    (owner : Bool) (g b pid f K : Nat) (v : List Value) :
+    handoff true p s bs owner g b pid f K v =
+    handoff false p s bs owner g b pid f K v := by
+  unfold handoff
+  split
+  · split
+    · rename_i h x ps e head
+      split
+      · rename_i ok
+        rw [ok.1] at head
+        simp [(sessionCost p s h pid f bs ps v e head ok.2).1]
+      · rfl
+    · rfl
+  · rfl
+
+theorem afterRetry (p : Policy) (s : Slot c) (h : Held) (pid f K fee : Nat)
+    (bs : BootSession) (ps : List Process) (v : List Value)
+    (e : s.k = some h) (head : bs.rs.st.ready = imageOf s h pid :: ps)
+    (ok : finish p s f = .commit v) :
+    handoff true p s bs true s.g s.b pid (f-fee) (K-1) v =
+      some (completed bs.rs.st ps pid v,h.code.length) ↔
+      2 ≤ K ∧ fee + h.code.length ≤ f := by
+  rw [← unchanged p s h f K fee v e ok]
+  simp [handoff,e,head]
+
+#print axioms sessionCost
+#print axioms identical
+#print axioms afterRetry
+end ReholdSettlement.Reserved
+
+namespace ReholdSettlement.Reserved
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+def checkedSuffix : Option BootSession := do
+  let bs ← sessionBootRaw (.add (.litInt 0) (.litInt 0))
+  bootSession (runBootSession 1 1 3 bs).1
+
+def casesAtEntry : Option (List Bool) := do
+  let bs ← checkedSuffix
+  let d := act .refund initial 3 (.retry 1 2 2)
+  let check := fun (s : Slot code) g b pid f K =>
+    (handoff true .refund s bs true g b pid f K zero).isSome
+  let some (out,u) := handoff true .refund initial bs true 1 9 1 2 1 zero | none
+  let closed ← bootSession out
+  return [decide (out.finished = [(1,zero)] ∧ u = 2),check initial 1 9 1 2 1,
+    (handoff true .refund initial closed true 1 9 1 2 1 zero).isSome,
+    check initial 0 9 1 2 1,check initial 1 9 2 2 1,check initial 1 9 1 1 1,
+    check initial 1 9 1 2 0,allow .refund initial 3 2 zero ⟨true,1,2,2⟩,
+    check d.next 2 2 1 1 1]
+
+theorem entryBoundary :
+    casesAtEntry = some [true,true,false,false,false,false,false,true,false] := by
+  decide
+
+#print axioms entryBoundary
+end ReholdSettlement.Reserved
