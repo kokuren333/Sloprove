@@ -68,6 +68,38 @@ theorem mulCompletion (x y : Int) (h : x.natAbs + y.natAbs ≤ 17) :
 
 #print axioms mulCompletion
 
+/-- Exact completion or rejection for the signed literal cases of runAdd. -/
+theorem addReport (x y : Int) (t : Nat) :
+    (sessionRunRaw 8 (t+1) 64 (.add (.litInt x) (.litInt y))).map
+      (fun p => (p.2, p.1.ready, p.1.finished, p.1.trapped)) =
+    if x.natAbs + y.natAbs ≤ 17 then some (3, [], [(1, [.int (x+y)])], [])
+    else none := by
+  rw [exactRun]
+  split
+  · have w : x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp only [checkClosedWeighted, Raw.weight, sessionCap, w, ite_true]
+    have idle (st : KernelState) (hr : st.ready = []) (n b : Nat) :
+        runBudget 8 n b st = (st, 0) := by
+      induction n with
+      | zero => rfl
+      | succ n ih =>
+        cases b with
+        | zero => rfl
+        | succ k => simp [runBudget, tick, tickUsed, hr, ih]
+    let st := artifactState [.pushInt x, .pushInt y, .add]
+    have done : runBudget 8 (t+1) 64 st = (tick 8 st, 3) := by
+      rw [runBudget]
+      rw [idle _ (by rfl)]
+      rfl
+    change some ((runBudget 8 (t+1) 64 st).2, (runBudget 8 (t+1) 64 st).1.ready,
+      (runBudget 8 (t+1) 64 st).1.finished, (runBudget 8 (t+1) 64 st).1.trapped) = _
+    rw [done]
+    rfl
+  · have w : ¬ x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp [checkClosedWeighted, Raw.weight, sessionCap, w]
+
+#print axioms addReport
+
 end RawRunOrigin
 
 namespace RawRunOrigin
