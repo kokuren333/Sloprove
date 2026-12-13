@@ -375,3 +375,21 @@ theorem rvSecondAcquireBlocked (owner first : Nat) (h : first ≠ 0) :
   split <;> omega
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Successful registration in a serialized TLS table preserves uniqueness.
+    Zero represents a vacant slot. -/
+theorem rvBindUnique (old : Fin 9 → Nat) (slot : Fin 9) (id : Nat)
+    (unique : ∀ i j, old i ≠ 0 → old i = old j → i = j)
+    (fresh : ∀ i, old i ≠ id) :
+    let next := fun i => if i = slot then id else old i
+    ∀ i j, next i ≠ 0 → next i = next j → i = j := by
+  intro next i j live eq
+  by_cases hi : i = slot <;> by_cases hj : j = slot
+  · exact hi.trans hj.symm
+  · exact False.elim (fresh j (by simpa [next, hi, hj] using eq.symm))
+  · exact False.elim (fresh i (by simpa [next, hi, hj] using eq))
+  · exact unique i j (by simpa [next, hi] using live) (by simpa [next, hi, hj] using eq)
+
+end SessionRV64Boundary
