@@ -131,3 +131,17 @@ example : trace (.litInt (Int.ofNat ((2^128 : Nat) + 19 - 2^64))) 0 = none ∧
       some (0,1,[]) := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+theorem addByBorrowedSub (a b : Int) :
+    a - (-b) = a + b ∧ b - (-a) = a + b := by omega
+
+example : (2147483648 : Int) - (-(-2147483648)) = 0 ∧
+    (-2147483649 : Int) - (-2147483648) = -1 := by decide
+
+example : trace (.litInt ((2^128 : Int) - (-19))) 0 = none ∧
+    trace (.litInt ((2^128 : Int) - (2^128 - 19))) 0 =
+      some (0,1,[]) := by decide
+
+end SessionRV64Boundary
