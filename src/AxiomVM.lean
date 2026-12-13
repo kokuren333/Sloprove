@@ -10,6 +10,7 @@ import AxiomVM.Encoding
 import AxiomVM.FuelLoop
 import AxiomVM.Kernel
 import AxiomVM.Loop
+import AxiomVM.RV64
 import AxiomVM.Restore
 import AxiomVM.Resume
 import AxiomVM.SessionEntry
