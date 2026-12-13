@@ -928,3 +928,98 @@ example : swapped = (true,[],7) := by rfl
 #print axioms across
 #print axioms chargedImage
 end AxiomVM.Kernel.SingleIssuer.Checkpoint.Image
+
+namespace AxiomVM.Kernel.SingleIssuer.Checkpoint.Image.Discard
+open AxiomLang
+variable {v : List Value}
+
+-- A losing computation ran from the same cell but its state was discarded.
+-- Publishing its response is a separate decision from spending its fuel.
+structure Batch where
+  losing : List Cmd
+  publish : Bool
+  retained : List Cmd
+
+structure Log (v : List Value) where
+  cell : Cell v
+  checks : Nat := 0
+  work : Nat := 0
+  outputs : Nat := 0
+  lost : Nat := 0
+  leaked : Nat := 0
+
+def traceB (r : Raw) (k : Nat) (c : Cell v) : List Batch → Log v
+  | [] => ⟨c,0,0,0,0,0⟩
+  | b :: bs =>
+    let a := run r k c b.losing
+    let w := run r k c b.retained
+    let z := traceB r k w.cell bs
+    let n := if b.publish then a.commits.length else 0
+    ⟨z.cell,a.audit+w.audit+z.checks,a.work+w.work+z.work,
+     n+w.commits.length+z.outputs,a.audit+a.work+z.lost,n+z.leaked⟩
+
+theorem discrepancy (r : Raw) (k : Nat) (c : Cell v) (bs : List Batch) :
+    let z := traceB r k c bs
+    left z.cell + z.checks + z.work = left c + z.lost ∧
+    (record c).length + z.outputs = (record z.cell).length + z.leaked := by
+  induction bs generalizing c with
+  | nil => simp [traceB]
+  | cons b bs ih =>
+    have h := ih (run r k c b.retained).cell
+    have f := (many r k c b.retained).1
+    have e := congrArg List.length (many r k c b.retained).2.2.1
+    rw [List.length_append] at e
+    dsimp only [traceB] at h ⊢
+    constructor <;> omega
+
+theorem balanced (r : Raw) (k f : Nat) (bs : List Batch) :
+    let z := traceB r k (.fresh (v:=v) f) bs
+    (left z.cell + z.checks + z.work = f ∧ z.outputs = (record z.cell).length) ↔
+      z.lost = 0 ∧ z.leaked = 0 := by
+  have h := discrepancy r k (.fresh (v:=v) f) bs
+  dsimp only at h
+  rw [show left (Cell.fresh (v:=v) f) = f by rfl,
+      show (record (Cell.fresh (v:=v) f)).length = 0 by rfl,Nat.zero_add] at h
+  dsimp only
+  constructor <;> intro p <;> constructor <;> omega
+
+def counts (z : Log v) :=
+  (z.checks,z.work,left z.cell,z.outputs,(record z.cell).length,z.lost,z.leaked)
+
+def race (publish : Bool) :=
+  counts (traceB tiny 0 (.fresh (v:=zeroStack) 2)
+    [⟨[],false,[.issue]⟩,⟨[finish0],publish,[finish0]⟩])
+
+example : race true = (1,2,0,2,1,1,1) := by rfl
+example : race false = (1,2,0,1,1,1,0) := by rfl
+
+def small (discard : Bool) :=
+  let fail := Cmd.call (.rehold 0 0 0)
+  counts (traceB tiny 1 (.fresh (v:=zeroStack) 3)
+    [⟨[],false,[.issue]⟩,if discard then ⟨[fail],false,[finish0]⟩
+      else ⟨[],false,[fail,finish0,endAt 1]⟩])
+
+example : small true = (2,1,1,1,1,1,0) := by rfl
+example : small false = (2,1,0,1,1,0,0) := by rfl
+
+def large (discard : Bool) :=
+  counts (traceB plus 2 (.fresh (v:=three) 10)
+    [⟨[],false,[.issue,.call (.rehold 0 9 1)]⟩,
+     if discard then ⟨[badCap],false,[endAt 1]⟩
+     else ⟨[],false,[badCap,endAt 1,endAt 2]⟩])
+
+example : large true = (5,3,4,1,1,2,0) := by rfl
+example : large false = (5,3,2,1,1,0,0) := by rfl
+
+-- Zero discrepancies do not imply that the retry allowance was preserved.
+def freeRetry :=
+  let a := step tiny 1 (.fresh (v:=zeroStack) 2) .issue
+  let cmd := Cmd.call (.rehold 0 9 0)
+  let z := traceB tiny 1 a.cell [⟨[cmd],false,[]⟩]
+  (counts z,slots z.cell,slots (step tiny 1 a.cell cmd).cell)
+
+example : freeRetry = ((0,0,1,0,0,0,0),1,0) := by rfl
+
+#print axioms discrepancy
+#print axioms balanced
+end AxiomVM.Kernel.SingleIssuer.Checkpoint.Image.Discard
