@@ -410,3 +410,24 @@ theorem rvLineStep (used consumed remaining step width : Nat)
 theorem rvLineNoProgress : ¬ (16384 + 1 + 1 ≤ (16385 : Nat)) := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- One serialized owner release per step. The callback fires only on 1 → 0. -/
+private def rvLeafDrops : Nat → Nat → Nat
+  | 0, _ => 0
+  | _, 0 => 0
+  | n+1, k+1 => (if n = 0 then 1 else 0) + rvLeafDrops n k
+
+theorem rvLeafOnce (owners steps : Nat) :
+    rvLeafDrops owners steps = if 0 < owners ∧ owners ≤ steps then 1 else 0 := by
+  induction owners generalizing steps with
+  | zero => simp [rvLeafDrops]
+  | succ n ih =>
+    cases steps with
+    | zero => simp [rvLeafDrops]
+    | succ k =>
+      rw [rvLeafDrops, ih]
+      cases n <;> simp
+
+end SessionRV64Boundary
