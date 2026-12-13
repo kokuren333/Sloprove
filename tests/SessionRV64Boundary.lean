@@ -289,3 +289,20 @@ theorem rvUniqueLastRelease (rc i j : Int)
   omega
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+
+/-- With one exclusive reservation per slot, posting and consuming a
+    job conserves capacity and cannot underflow the reserved count. -/
+theorem rvSlotTransfer (idle reserved posted : Nat)
+    (total : idle + reserved + posted = 8) (claim : 0 < idle) :
+    let next := (idle - 1, reserved + 1, posted)
+    next.1 + next.2.1 + next.2.2 = 8 ∧
+    next.2.1 > 0 ∧
+    next.1 + (next.2.1 - 1) + (next.2.2 + 1) = 8 ∧
+    next.1 + 1 = idle := by
+  dsimp
+  omega
+
+end SessionRV64Boundary
