@@ -306,3 +306,17 @@ theorem rvSlotTransfer (idle reserved posted : Nat)
   omega
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- LP64 Array.push. The guarded growth leaves room for the appended
+    element and the 24-byte header, including on a shared copy. -/
+theorem rvPushExtent (n cap : Nat) (valid : n ≤ cap)
+    (fits : 24 + 8 * cap < 2^64)
+    (guard : cap - n ≤ n → cap < 1152921504606846974) :
+    let next := if cap - n ≤ n then 2 * (cap + 1) else cap
+    n + 1 ≤ next ∧ 24 + 8 * next < 2^64 := by
+  dsimp
+  split <;> omega
+
+end SessionRV64Boundary
