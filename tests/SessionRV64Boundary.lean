@@ -393,3 +393,20 @@ theorem rvBindUnique (old : Fin 9 → Nat) (slot : Fin 9) (id : Nat)
   · exact unique i j (by simpa [next, hi] using live) (by simpa [next, hi, hj] using eq)
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- A prefix of a UART line, including malformed sequences replaced by U+FFFD.
+    Each step consumes at least one input byte and emits at most four bytes. -/
+theorem rvLineStep (used consumed remaining step width : Nat)
+    (inv : used ≤ 4 * consumed) (limit : consumed + remaining ≤ 4096)
+    (take : step ≤ remaining) (progress : 0 < step) (bound : width ≤ 4) :
+    used + width ≤ 4 * (consumed + step) ∧
+    consumed + step + (remaining - step) ≤ 4096 ∧
+    used + width + 1 ≤ 16385 ∧ remaining - step < remaining := by
+  omega
+
+/-- Without input progress, even a one-byte output can break the bound. -/
+theorem rvLineNoProgress : ¬ (16384 + 1 + 1 ≤ (16385 : Nat)) := by decide
+
+end SessionRV64Boundary
