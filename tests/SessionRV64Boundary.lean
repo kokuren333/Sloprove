@@ -112,3 +112,22 @@ example : (10:Nat)^19 + 2^63 > 2^64 ∧
     trace (.litInt (2^63-1)) 0 = none := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Arithmetic obligations when Nat operations borrow their operands as Int. -/
+theorem natViaSigned (a b : Nat) :
+    ((a : Int) + (b : Int)).toNat = a + b ∧
+    (if a ≤ b then 0 else ((a : Int) - (b : Int)).toNat) = a - b ∧
+    (b < a → 0 < (a : Int) - (b : Int)) := by
+  split <;> omega
+
+example : (2^63 : Nat) - (2^31 + 1) = 9223372034707292159 ∧
+    (2^63 : Nat) - (2^63 + 1) = 0 ∧
+    (2^63 : Nat) + (2^63 - 1) = 18446744073709551615 := by decide
+
+example : trace (.litInt (Int.ofNat ((2^128 : Nat) + 19 - 2^64))) 0 = none ∧
+    trace (.litInt (Int.ofNat ((2^128 : Nat) + 19 - 2^128))) 0 =
+      some (0,1,[]) := by decide
+
+end SessionRV64Boundary
