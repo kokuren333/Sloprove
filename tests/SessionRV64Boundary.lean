@@ -320,3 +320,26 @@ theorem rvPushExtent (n cap : Nat) (valid : n ≤ cap)
   split <;> omega
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- One binary long division step. Only one subtraction is necessary. -/
+theorem rvDivPrefix (p q d r bit : Nat) (inv : p = q*d + r)
+    (rem : r < d) (digit : bit ≤ 1) :
+    let t := 2*r + bit
+    let q' := if t ≥ d then 2*q+1 else 2*q
+    let r' := if t ≥ d then t-d else t
+    2*p+bit = q'*d + r' ∧ r' < d := by
+  dsimp
+  split
+  · rw [Nat.add_mul, Nat.one_mul, Nat.mul_assoc]
+    omega
+  · rw [Nat.mul_assoc]
+    omega
+
+/-- A magnitude can be recovered from its USize projection and high part. -/
+theorem rvWordProjection (lo hi : Nat) (h : lo < 2^64) :
+    (lo + 2^64*hi) % 2^64 = lo ∧ (lo + 2^64*hi) / 2^64 = hi := by
+  omega
+
+end SessionRV64Boundary
