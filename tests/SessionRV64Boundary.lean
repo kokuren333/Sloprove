@@ -144,6 +144,26 @@ example : trace (.litInt ((2^128 : Int) - (-19))) 0 = none ∧
     trace (.litInt ((2^128 : Int) - (2^128 - 19))) 0 =
       some (0,1,[]) := by decide
 
+/-- One base-2^32 step when extracting nine decimal digits. -/
+theorem mulDecimalStep (r w : Nat) (hr : r < 1000000000) (hw : w < 2^32) :
+    let t := r * 2^32 + w
+    t < 2^62 ∧ t / 1000000000 < 2^32 ∧ t % 1000000000 < 1000000000 ∧
+      t = (t / 1000000000) * 1000000000 + t % 1000000000 := by
+  dsimp
+  omega
+
+theorem mulBufferBound (x y : Nat) (hx : x < 2^128) (hy : y < 2^128) :
+    x*y < 10^78 := by
+  have h := Nat.mul_le_mul (show x ≤ 2^128 by omega) (show y ≤ 2^128 by omega)
+  omega
+
+example : trace (.mul (.litInt (2^63 - 1)) (.litInt (2^64 - 2))) 32 = none ∧
+    trace (.mul (.litInt 2) (.litInt 3)) 2 = some (2,1,[]) ∧
+    trace (.mul (.litInt 2) (.litInt 3)) 3 = some (3,0,[]) := by decide
+
+#print axioms mulDecimalStep
+#print axioms mulBufferBound
+
 end SessionRV64Boundary
 
 namespace SessionRV64Boundary
