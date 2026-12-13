@@ -343,3 +343,18 @@ theorem rvWordProjection (lo hi : Nat) (h : lo < 2^64) :
   omega
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+theorem rvArrayFill {α : Type} (xs : List α) (a : Array α) :
+    (xs.toArrayAux a).toList = a.toList ++ xs := by
+  induction xs generalizing a with
+  | nil => simp [List.toArrayAux]
+  | cons x xs ih => rw [List.toArrayAux, ih]; simp
+
+theorem rvUtf8Extent (used width : Nat) (w : 1 ≤ width ∧ width ≤ 4)
+    (fits : used ≤ 2^64 - 34 - width) :
+    used < used + width ∧ 32 + (used + width + 1) < 2^64 := by
+  omega
+
+end SessionRV64Boundary
