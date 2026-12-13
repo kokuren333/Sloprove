@@ -384,3 +384,123 @@ theorem lowCollision :
 #print axioms splitTests
 #print axioms lowCollision
 end CrcDigitStream.BoundInput
+
+namespace CrcDigitStream.BoundInput.Pinned
+
+-- The reference and total credit are supplied by an independent owner.
+-- Reconstruct the expected fields without repeating any VM call.
+def checkpoint (r : Ref) (paid : Nat) : Trace :=
+  let ds := digits r
+  ⟨ds.take paid, ds.drop paid, paid - ds.length, min paid ds.length, false⟩
+
+def checkedMore (r : Ref) (paid : Nat) (t : Trace) (bs : List Nat) : Option Trace :=
+  if t = checkpoint r paid then some (more t bs) else none
+
+theorem checked (r : Ref) (paid : Nat) (t : Trace) (bs : List Nat) :
+    checkedMore r paid t bs =
+      if t = drain (digits r) paid then some (drain (digits r) (paid + bs.sum))
+      else none := by
+  have h : checkpoint r paid = drain (digits r) paid :=
+    (prefixExact _ _ (valid r)).symm
+  unfold checkedMore
+  rw [h]
+  split
+  · subst t; rw [batches]
+  · rfl
+
+def accept (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) :=
+  (start r w f).bind fun t => checkedMore r f t bs
+
+theorem same (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) :
+    accept r w f bs = run r w f bs := by
+  by_cases h : w = wire r
+  · subst w
+    rw [canonical]
+    have k : start r (wire r) f = some (drain (digits r) f) := by
+      simp [start,wire]
+    simp [accept,k,checked]
+  · simp [accept,run,start,h]
+
+-- Reflected CRC-32, computed outside the VM on finished bytes only.
+def rounds : Nat → UInt32 → UInt32
+  | 0, c => c
+  | k+1, c => rounds k ((c >>> 1) ^^^ (if c &&& 1 = 1 then 0xedb88320 else 0))
+
+def crc (xs : List Int) : UInt32 :=
+  (xs.foldl (fun c x => rounds 8 (c ^^^ x.toNat.toUInt32)) 0xffffffff) ^^^ 0xffffffff
+
+def result (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) :=
+  ((accept r w f bs).bind (finish r.length)).map fun xs => (xs,crc xs)
+
+theorem exactResult (r : Ref) (w : Wire) (f : Nat) (bs : List Nat)
+    (xs : List Int) (v : UInt32) :
+    result r w f bs = some (xs,v) ↔
+      w = wire r ∧ 2*r.length ≤ f + bs.sum ∧ xs = bytes r ∧ v = crc xs := by
+  unfold result
+  rw [same,Option.map_eq_some_iff]
+  simp only [complete,Prod.mk.injEq]
+  constructor
+  · rintro ⟨y,⟨a,b,c⟩,d,e⟩
+    rw [d] at c e
+    exact ⟨a,b,c,e.symm⟩
+  · rintro ⟨a,b,c,e⟩
+    exact ⟨xs,⟨a,b,c⟩,rfl,e.symm⟩
+
+theorem account (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) (t : Trace)
+    (h : accept r w f bs = some t) :
+    w = wire r ∧ t.left + t.spent = f + bs.sum ∧
+    t.spent = min (f + bs.sum) (2*r.length) ∧
+    t.digits ++ t.pending = digits r ∧ t.digits.length = t.spent := by
+  rw [same] at h
+  exact ledger _ _ _ _ _ h
+
+-- Independent wire constants. The caller of pinned cannot select a reference.
+def fixedRef : Ref := [(1,2),(3,4)]
+def normal : Wire := [(1,0),(2,1),(3,2),(4,3)]
+def swapped : Wire := [(3,0),(4,1),(1,2),(2,3)]
+def pinned := result fixedRef
+def half : Trace := ⟨[1],[2,3,4],0,1,false⟩
+
+theorem guards :
+    start fixedRef swapped 4 = none ∧
+    start fixedRef [(1,1),(2,0),(3,2),(4,3)] 4 = none ∧
+    start fixedRef [(2,1),(1,0),(3,2),(4,3)] 4 = none ∧
+    start fixedRef [(2,0),(1,1),(3,2),(4,3)] 4 = none ∧
+    start fixedRef [(1,0),(3,1),(3,2),(4,3)] 4 = none ∧
+    start fixedRef [(1,0),(2,1),(2,1),(4,3)] 4 = none ∧
+    start fixedRef [(1,0),(2,1),(3,2)] 4 = none ∧
+    start fixedRef (normal ++ normal) 8 = none ∧
+    start fixedRef [] 0 = none ∧
+    start fixedRef normal 1 = some half ∧
+    checkedMore fixedRef 1 half [0] = some half ∧
+    checkedMore fixedRef 1 {half with digits := [2]} [3] = none ∧
+    checkedMore fixedRef 1 {half with pending := [4,3,2]} [3] = none ∧
+    checkedMore fixedRef 1 {half with left := 1} [3] = none ∧
+    checkedMore fixedRef 1 {half with spent := 0} [3] = none ∧
+    checkedMore fixedRef 1 {half with failed := true} [3] = none ∧
+    checkedMore fixedRef 2 half [3] = none ∧
+    checkedMore fixedRef 1 half [2] = some ⟨[1,2,3],[4],0,3,false⟩ ∧
+    checkedMore fixedRef 1 half [0,2,1] = some ⟨[1,2,3,4],[],0,4,false⟩ ∧
+    checkedMore fixedRef 1 half [4] = some ⟨[1,2,3,4],[],1,4,false⟩ := by
+  repeat' apply And.intro
+  all_goals decide
+
+set_option maxRecDepth 4096 in
+theorem vectors :
+    pinned swapped 4 [] = none ∧
+    pinned normal 1 [2] = none ∧
+    pinned normal 1 [0,2,1] = some ([18,52],0x18999699) ∧
+    pinned normal 5 [] = some ([18,52],0x18999699) ∧
+    result [(3,4),(1,2)] swapped 4 [] = some ([52,18],0x094a9040) ∧
+    result [] [] 0 [] = some ([],0) ∧
+    result [(15,15)] [(15,0),(15,1)] 1 [1] = some ([255],0xff000000) := by
+  repeat' apply And.intro
+  all_goals decide
+
+#print axioms checked
+#print axioms same
+#print axioms account
+#print axioms exactResult
+#print axioms guards
+#print axioms vectors
+end CrcDigitStream.BoundInput.Pinned
