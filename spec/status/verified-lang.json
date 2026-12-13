@@ -1,0 +1,584 @@
+[
+ {
+  "_order": 0,
+  "claim": "type-safety (denotational, by intrinsic typing)",
+  "theorem": "AxiomLang.eval_type_safe",
+  "axioms": []
+ },
+ {
+  "_order": 1,
+  "claim": "determinism of evaluation",
+  "theorem": "AxiomLang.eval_deterministic",
+  "axioms": []
+ },
+ {
+  "_order": 2,
+  "claim": "bounded loop zero/successor unfolding",
+  "theorem": "AxiomLang.iterate_zero / iterate_succ / repeat_zero",
+  "axioms": []
+ },
+ {
+  "_order": 3,
+  "claim": "termination of evaluation (total structural recursion, kernel/termination-checker accepted)",
+  "theorem": "definition AxiomLang.Expr.eval",
+  "axioms": []
+ },
+ {
+  "_order": 4,
+  "claim": "checker fidelity: erasing an accepted typed expression reproduces the submitted raw program",
+  "theorem": "AxiomLang.infer_erase",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 5,
+  "claim": "checker termination (total structural recursion on Raw)",
+  "theorem": "definition AxiomLang.infer",
+  "axioms": []
+ },
+ {
+  "_order": 6,
+  "claim": "checker soundness w.r.t. declarative typing relation HasType (independent spec, list-index variables)",
+  "theorem": "AxiomLang.infer_hasType",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 7,
+  "claim": "checker completeness: every declaratively well-typed Raw is accepted at exactly that type",
+  "theorem": "AxiomLang.hasType_infer",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 8,
+  "claim": "rejection iff no declarative type (no false negatives)",
+  "theorem": "AxiomLang.infer_none_iff",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 12,
+  "claim": "type uniqueness for declarative typing relation (one Raw, at most one type per context)",
+  "theorem": "AxiomLang.hasType_unique",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 13,
+  "claim": "closed-program entry gate: checkClosed fixes empty context + expected type; acceptance iff declarative typing at that type (soundness, fidelity, completeness, exact rejection)",
+  "theorem": "AxiomLang.checkClosed_hasType / checkClosed_erase / hasType_checkClosed / checkClosed_none_iff",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 15,
+  "claim": "loop algebra: iterate (m+n) splits into m then n iterations; step commutes with its iteration; repeat with literal m+n count equals two consecutive repeats",
+  "theorem": "AxiomLang.iterate_add / iterate_succ_right / repeat_add",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 16,
+  "claim": "execution entry point runClosed: value produced iff closed declarative typing at expected type; produced value is eval of accepted program which erases to submitted Raw; rejection exact (no rejected program evaluated)",
+  "theorem": "AxiomLang.runClosed_some / hasType_runClosed / runClosed_none_iff",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 18,
+  "claim": "size-bounded gate checkClosedBounded: acceptance iff closed declarative typing at expected type and Raw.size <= gate-fixed maxSize; rejection iff oversize or no such typing; Raw.size positive. Size bounds submission only, not evaluation cost (huge repeat literal still possible)",
+  "theorem": "AxiomLang.checkClosedBounded_some / hasType_checkClosedBounded / checkClosedBounded_none_iff / Raw.size_pos",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 20,
+  "claim": "bounded execution entry runClosedBounded: value produced iff closed declarative typing at expected type and Raw.size <= maxSize; rejection exact (oversize or no such typing); closes runClosed size-bound bypass. Size still does not bound evaluation cost",
+  "theorem": "AxiomLang.runClosedBounded_some / hasType_runClosedBounded / runClosedBounded_none_iff",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 21,
+  "claim": "literal-aware weighted gate checkClosedWeighted/runClosedWeighted: Raw.weight charges nat literals by value, int literals by absolute value, var indices by value, lambda annotations by Ty.size; acceptance iff closed declarative typing at tau and weight <= gate-fixed maxWeight, rejection exact; size <= weight and maxNatLit (largest written nat literal, incl. written repeat counts) <= weight, so acceptance bounds node count and every written nat literal. Weight is not an evaluation-cost budget: computed counts (nested repeat) are not bounded by it",
+  "theorem": "AxiomLang.Raw.size_le_weight / Raw.maxNatLit_le_weight / Raw.lam_tySize_le_weight / checkClosedWeighted_some / hasType_checkClosedWeighted / checkClosedWeighted_none_iff / runClosedWeighted_some / hasType_runClosedWeighted / runClosedWeighted_none_iff",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 24,
+  "claim": "fuel-bounded evaluation evalFuel/runClosedFuel: every node and every repeat iteration consumes fuel (closures are first-class values, so function application is fuel-accounted); soundness (any successful run at any fuel yields a Value.Rel-related value, at int type exactly the runClosedWeighted result) and completeness (some fuel bound, and every larger bound, runs any accepted program to a related value), so computed repeat counts beyond the gate-fixed fuel are refused (loopFuel_none_of_lt: fuel < count implies refusal) while fuel never changes the answer. Fuel is a depth-like bound only (siblings each receive fuel-1; total evaluated nodes can exponentially exceed fuel for balanced trees; repeat counts are sequentially decremented): arbitrary-precision Int/Nat value size, memory and wall-clock are not bounded, and connecting fuel to the VM budget is not done",
+  "theorem": "AxiomLang.evalFuel_adequate_sound / evalFuel_sound / evalFuel_exists_fuel / loopFuel_none_of_lt / runClosedFuel_some / runClosedFuel_int_some / hasType_runClosedFuel_exists / runClosedFuel_none_iff",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 25,
+  "claim": "fuel monotonicity for every environment (related or not): evalFuel/loopFuel success at fuel n implies same value at every m>=n, and runClosedFuel likewise; output-capped entry runClosedFuelCapped produces v iff uncapped entry produces v and v's base magnitude (nat value / int natAbs / bool 0; closures uncapped) is within gate-fixed cap, int case exact vs runClosedWeighted. Cap bounds returned value only, NOT intermediate magnitudes (repeated squaring still doubly exponential in fuel steps); untaken-branch independence: literal-condition ite at fuel n+2 equals taken branch at n+1 whatever the untaken branch (source depth fuel only, not VM instruction fuel)",
+  "theorem": "AxiomLang.evalFuel_mono / loopFuel_mono / runClosedFuel_mono / runClosedFuelCapped_some_iff / runClosedFuelCapped_int_some / evalFuel_ite_true / evalFuel_ite_false / evalFuel_ite_true_untaken_irrelevant / evalFuel_ite_false_untaken_irrelevant",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 30,
+  "claim": "total-step budget evaluation evalSteps/runClosedSteps: one remaining budget threaded through the whole evaluation (every node 1 unit, siblings and closure bodies sequential against what is left, every repeat iteration 1 unit plus body cost; remaining returned as subtype r<=budget so budget never grows and consumed budget bounds total nodes evaluated, closing the evalFuel depth-only gap of ANTITHESIS section I); soundness transfer to evalFuel at same budget/value hence Value.Rel to denotational result and int-exact vs runClosedWeighted; budget monotonicity with exact remaining offset; completeness (every fuel success is a step success at some budget, every accepted program runs at some and every larger budget); refusal exactly gate rejection or budget exhaustion; runClosedStepsCapped composes the step budget with an output magnitude cap in one gate entry (success iff uncapped step success and returned base magnitude within cap, int-exact; cap bounds returned value only). A step is one source node, not a VM instruction/wall-clock/memory bound; intermediate integer magnitude still unbounded and connecting this budget to the VM instruction fuel is not done",
+  "theorem": "AxiomLang.evalSteps_to_evalFuel / loopSteps_to_loopFuel / evalSteps_sound / evalSteps_mono_offset / loopSteps_mono_offset / evalFuel_to_evalSteps / loopFuel_to_loopSteps / evalSteps_exists_budget / runClosedSteps_some / runClosedSteps_int_some / hasType_runClosedSteps_exists / runClosedSteps_none_iff / runClosedStepsCapped_some_iff / runClosedStepsCapped_int_some",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 31,
+  "claim": "intermediate magnitude cap evalBounded/runClosedStepsBounded: total-step budget threading plus magnitude check at every value-production point (literals, variable lookup, arithmetic results, loop accumulator at entry and after each iteration), so repeated squaring is refused at the first over-cap intermediate instead of only at the returned value (ANTITHESIS section L); soundness transfer to evalSteps at same budget/value/remaining hence denotational exactness at int; produced magnitude within cap; cap monotonicity; budget monotonicity with exact remaining-budget offset at fixed cap, hence runClosedStepsBounded monotone in both gate parameters (budget and cap); completeness in cap (every evalSteps success succeeds under some cap, and every accepted program runs under some budget+cap); refusal exactly gate rejection or bounded-run refusal. Arithmetic is pre-checked (checkedAdd/checkedSub by operand signs and magnitudes, checkedMul by division: each result formed only when its magnitude is already known within cap, equivalence to post-check proved for all three), so a refused sum, difference or product is never materialised; closures carry no magnitude (captured values checked on lookup/production); source-level bound only, not VM memory/wall-clock, not yet connected to VM instruction fuel",
+  "theorem": "AxiomLang.checkedAdd_eq_checkMagnitude / checkedSub_eq_checkMagnitude / checkedMul_eq_checkMagnitude / evalBounded_to_evalSteps / loopBounded_to_loopSteps / evalBounded_cap_mono / loopBounded_cap_mono / evalBounded_magnitude_le / loopBounded_magnitude_le / evalSteps_to_evalBounded / loopSteps_to_loopBounded / runClosedStepsBounded_some / runClosedStepsBounded_int_some / runClosedStepsBounded_none_iff / hasType_runClosedStepsBounded_exists / evalBounded_mono_offset / loopBounded_mono_offset / runClosedStepsBounded_mono",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 34,
+  "claim": "checker complexity budget (first slice of owner-approved complexity-budget requirement): inferCounted is infer with a step counter threaded through the identical traversal (1 per Raw node, 1 per context cell scanned by variable lookup, tau.size+sigma.size per expect type-equality check); it returns exactly what infer returns, and its cost is at most 20 * r.size * checkerCostFactor Gamma r where the factor is Gamma.length + ctxWeight Gamma + r.weight + r.size + 2; closed submissions (empty context) cost at most 20 * size * (weight + size + 2), i.e. O(size*weight) and O(weight^2) since size <= weight. Step-count model of the checker's own traversal only: not a wall-clock/heap bound, not a lower bound, no optimality claim; bounds for VM execution, scheduler, IPC, encode/decode and the rest of Proof Gate are not yet set/proved/measured",
+  "theorem": "AxiomLang.inferCounted_fst / AxiomLang.inferCounted_cost_le / AxiomLang.inferCounted_cost_le_closed",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 52,
+  "claim": "deep magnitude for closures: Value.deepMagnitude recurses into captured environments (max base magnitude); checkDeepMagnitude succeeds iff deep magnitude within cap and implies shallow checkMagnitude success; a closure passing the deep check captures only values whose magnitude is within cap (lookupV_deepMagnitude_le / closure_captured_magnitude_le); shallow check passes at cap 0 a closure capturing 1 that the deep check refuses (counterexample); runClosedStepsBoundedDeep success iff runClosedStepsBounded success with same value plus deep bound on returned value, monotone in cap; deep-magnitude invariant of evalBounded/loopBounded (evalBounded_deepMagnitude_le / loopBounded_deepMagnitude_le): from an environment within cap every produced value is within cap deep, closures included, so no extra lam-node check is needed inside a bounded run and for closed programs runClosedStepsBoundedDeep equals runClosedStepsBounded exactly (runClosedStepsBoundedDeep_eq_runClosedStepsBounded); checkDeepMagnitude is available as a function for checking an externally supplied closure, but no entry point for externally supplied closures is wired; its only caller is the returned-value check in runClosedStepsBoundedDeep (R17-3, R18-3). Not a heap/environment-length/body-size bound",
+  "theorem": "AxiomLang.checkDeepMagnitude_eq_some_iff / closure_captured_magnitude_le / shallow_check_passes_capturing_closure / runClosedStepsBoundedDeep_eq_some_iff / runClosedStepsBoundedDeep_mono / evalBounded_deepMagnitude_le / loopBounded_deepMagnitude_le / runClosedStepsBounded_deepMagnitude_le / runClosedStepsBoundedDeep_eq_runClosedStepsBounded",
+  "axioms": [
+   "propext",
+   "Quot.sound",
+   "Classical.choice (runClosedStepsBoundedDeep_mono and the deep invariant theorems)"
+  ]
+ },
+ {
+  "_order": 53,
+  "claim": "deep size for closures (lane 1): Value.deepSize counts value nodes (base 1, closure 1 + captured environment deep size, environment deep size is the sum over entries); environment length <= deep size (length_le_deepSize) and lookup never finds a value larger than its environment (lookupV_deepSize_le); checkDeepSize succeeds iff deep size within sizeCap and is monotone; magnitude and size are independent gates (counterexample: closure capturing three zeroes passes checkDeepMagnitude at cap 0, refused by checkDeepSize at sizeCap 2); runClosedStepsBoundedSized = runClosedStepsBoundedDeep plus size check on returned value, success iff deep success with same value plus size bound, monotone in sizeCap; growth invariant of evalBounded/loopBounded (evalBounded_deepSize_le / loopBounded_deepSize_le): produced deep size <= 3^(budget-remaining) * (env.deepSize+1) (loop: env+accumulator+1), so deep size grows at most exponentially in consumed steps, factor 3 not tight; closed bounded run returned value deep size <= 3^budget (runClosedStepsBounded_deepSize_le), hence sized entry equals deep entry whenever sizeCap >= 3^budget (runClosedStepsBoundedSized_eq_deep_of_sizeCap_ge; sufficient, not necessary — a smaller sizeCap may still coincide, per research (35)); a smaller sizeCap is a real extra gate and checkDeepSize is available as a function for checking an externally supplied closure, but no entry point for externally supplied closures is wired; its only caller is the returned-value check in runClosedStepsBoundedSized (R17-3, R18-3). Not a byte-size/VM-heap/wall-clock bound; nat/int node magnitude bounded separately by cap, closure bodies are code bounded by gate weight. The size check applies to the returned value only: an intermediate closure may exceed sizeCap mid-run and still be accepted (pinned by tests/DeepSizeExitOnly.lean; R17-1 corrected example, weight 13, accepted at sizeCap 1 with an intermediate closure of deep size 2).",
+  "theorem": "AxiomLang.length_le_deepSize / lookupV_deepSize_le / checkDeepSize_eq_some_iff / magnitude_check_passes_wide_closure / runClosedStepsBoundedSized_eq_some_iff / runClosedStepsBoundedSized_mono / evalBounded_deepSize_le / loopBounded_deepSize_le / runClosedStepsBounded_deepSize_le / runClosedStepsBoundedSized_eq_deep_of_sizeCap_ge",
+  "axioms": [
+   "propext",
+   "Quot.sound",
+   "Classical.choice (growth invariant and closed-run size theorems)"
+  ]
+ },
+ {
+  "_order": 54,
+  "claim": "select-VM fuel connection (lane 1, R18-1/R18-2): compiled code length is at most the erased program's node count (compile_length_le_erase_size), hence at most its weight (compile_length_le_erase_weight); a program accepted by the weighted gate that compiles runs on the select VM with the budget pair from AxiomVM.budget, and the fuel part of that pair is at most the gate-fixed maxWeight (weighted_gate_to_select_vm), so the gate weight — not the evalSteps total-step budget — bounds select-VM fuel. R18-1 pinned by tests/SelectSteps.lean: `ite true 0 (1+(2+3))` has weight 14 and 8 instructions; evalSteps budget 3 succeeds while VM fuel 3 runs outOfFuel and fuel 8 completes with .int 0; budget (8, 5). R18-2 pinned: `ite true 0 1` has budget (4, 3); maxStack 2 traps stackOverflow while maxStack 3 completes — the full budget pair (fuel and stack depth) must be used, not fuel alone. Not covered: first-order fragment only (lam/app/repeat do not compile); VM-to-source direction (a select-VM continuation implying a source budget) is not proved; stack-depth minimality not claimed; magnitude/memory/wall-clock not covered.",
+  "theorem": "AxiomVM.compile_length_le_erase_size / compile_length_le_erase_weight / weighted_gate_to_select_vm",
+  "axioms": [
+   "propext",
+   "Quot.sound",
+   "Classical.choice"
+  ]
+ },
+ {
+  "claim": "ite value depends only on the condition and the taken branch (evalSteps_ite_fst): the untaken branch never appears in the result, while Raw.weight counts the whole term including it and AxiomVM.budget is read off the whole compiled program — so the same source steps and result can need different VM fuel. Contrast pair pinned by tests/SelectSteps.lean (reviewer-dot, thread 11 seq 102): `if false then 1 else 7` has weight 12 and budget (4, 3); `if false then (2 + 3) else 7` has weight 18 and budget (6, 3); both succeed at source budget 3 with result 7, and the weight gate at 12 accepts the first and rejects the second. Consequence for the open gap: any VM-to-source direction for the select VM must also carry the weight (or code length).",
+  "theorem": "AxiomLang.evalSteps_ite_fst",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 55,
+  "claim": "R47 v2.4 inspection proposal (lane 1, reviewer seq346): a Policy is acceptable only if it satisfies BOTH Admissible (the quantum depends only on the number of suspensions so far, never on code or guest data) and Progressive (it always returns a positive quantum). The three R47-2 reported forms are restated in a miniature observation model and refuted as specified: codeLenPolicy is not admissible (same projection, q = 2 vs q = 5), valueKeyedPolicy is not admissible (same history shape, q = 3 vs q = 5), neverPolicy is admissible but not progressive. Harmless contrasts constPolicy and countPolicy are admissible and progressive. Finite regression screens inspectOn / progressOn are a necessary condition only (soundness in that direction proved: inspectOn_of_admissible, progressOn_of_progressive); full admissibility stays a proof obligation. The correspondence between the miniature Obs model and the real Partial history is machine-checked since round 69 (see the R56-3 entry below): projectHistory keeps only .suspended entries, steps is the suspension index, .done/.trapped contribute nothing, and the miniature countPolicy transfers to the real history. No verifier or trust-boundary change; adoption needs an reviewer / maintainer decision.",
+  "theorem": "AxiomProofs.PolicyInspection.codeLenPolicy_not_admissible / valueKeyedPolicy_not_admissible / neverPolicy_admissible / neverPolicy_not_progressive / constPolicy_admissible / constPolicy_progressive / countPolicy_admissible / countPolicy_progressive / inspectOn_of_admissible / progressOn_of_progressive / projectHistoryAux_length / projectHistory_length / proj_projectHistory / realCountPolicy_admissible / countPolicy_transfer",
+  "axioms": [
+   "propext",
+   "Classical.choice (inspectOn_of_admissible only)",
+   "Quot.sound (inspectOn_of_admissible only)"
+  ]
+ },
+ {
+  "claim": "R56-3 projection correspondence proved, gap NOT fully closed (lane 1 round 69 + addendum, proofs/AxiomProofs/PolicyInspection.lean, Lean 4.36.0 exit 0, no warnings): the miniature Obs model now projects from the real Partial history by a machine-checked construction -- projectHistory keeps only .suspended entries (steps = 0-based suspension index, codeLen = suspended code length, topVal = head guest value), .done/.trapped entries contribute nothing (projectHistory_done_cons / projectHistory_trapped_cons, by rfl), and the projected length IS the suspension count (projectHistory_length, proj_projectHistory). Lane 3's three witnesses are restated as executed examples: length-1 histories have suspCount 0 vs 1, a length-2 real trace holds exactly 1 suspension, and a kind-branching real policy (some 2 on .done vs some 5 on .suspended) is invisible to the projection. The miniature countPolicy transfers to the real history as realCountPolicy (countPolicy_transfer). SCOPE CORRECTION per lane 3 R58-2 (commit 816589d, PolicyCorrespondenceCompare.lean, re-run exit 0): the projection lemma is proved, but R56-3 as a whole is NOT closed -- a kind- or order-dependent real policy (completed? q 1 vs 5; suspension-first? q 5 vs 1) is invisible to the projection, so full closure needs candidate (ii): an outcome-kind column in Obs, a restated Admissible, and a re-proved screen. Limitation recorded in-file: .int negatives truncate via Int.toNat, so sign-keyed policies are outside the projected model. Not closed: whether the real scheduler feeds the policy exactly this history, and wiring the screen into the scheduler/gate (still needs an reviewer/maintainer decision). No verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.PolicyInspection.projectHistoryAux_length / projectHistory_length / proj_projectHistory / realCountPolicy_admissible / countPolicy_transfer",
+  "axioms": [
+   "propext"
+  ]
+ },
+ {
+  "claim": "R56-3 candidate (ii) implemented: outcome-kind column in the miniature (lane 1 round 71, proofs/AxiomProofs/PolicyInspection.lean, Lean 4.36.0, lake env lean exit 0, no warnings): every outcome entry projects to one ObsK observation carrying its OutcomeKind (done/suspended/trapped); the admissible projection is (suspension count, kind sequence). R47-2 policies restated in the kind model: codeLenPolicyK and valueKeyedPolicyK are not admissible, neverPolicyK is admissible but not progressive, constPolicyK and countPolicyK are admissible and progressive. The R58-2 kind reader kindPolicyK (q 2 on .done first, q 5 on .suspended first) IS admissible in the kind model -- kind dependence is now expressible, so the screen can see it. Kind-model screens inspectOnK/progressOnK are sound in the proved direction (inspectOnK_of_admissibleK, progressOnK_of_progressiveK). Projection from the real history is machine-checked: projectHistoryK keeps every entry (steps = position index), projectHistoryK_length, kindSeq_projectHistoryK, suspCountK_projectHistoryK, projK_projectHistoryK; countPolicyK and kindPolicyK transfer to the real history (countPolicyK_transfer, kindPolicyK_transfer). Contrast pinned as an executed example: the two R58-2 histories project to the SAME old observation list but to DIFFERENT kind sequences. The old Obs model is untouched. No verifier or trust-boundary change; replacing the old miniature in the R47 v2.4 proposal and wiring the new screen into the scheduler/gate still needs an reviewer / maintainer decision.",
+  "theorem": "AxiomProofs.PolicyInspection.codeLenPolicyK_not_admissible / valueKeyedPolicyK_not_admissible / neverPolicyK_admissible / neverPolicyK_not_progressive / constPolicyK_admissible / constPolicyK_progressive / countPolicyK_admissible / countPolicyK_progressive / kindPolicyK_admissible / kindPolicyK_progressive / inspectOnK_of_admissibleK / progressOnK_of_progressiveK / projectHistoryK_length / kindSeq_projectHistoryK / suspCountK_projectHistoryK / projK_projectHistoryK / countPolicyK_transfer / kindPolicyK_transfer"
+ },
+ {
+  "claim": "R47-1 v2.4 inspection draft (lane 1 round 75, spec/R47-v2.4-draft.md, Lean 4.36.0, scratch probes in the upstream scratch directory): bare `by run_tac (IO.FS.writeFile ...)` executes IO at elaboration (marker written, lean exit 0); `run_tac` inside an `@[grind]` theorem proof also executes (marker written, lean exit 0 with a grind-valid statement `a + b = b + a` closed by `grind`; with statement `True` the marker is still written but lean exits 1 on grind pattern validation, after the IO ran). Harmless contrasts execute nothing: `@[grind]` on a pure def, `by grind` alone, and `run_tac` only inside a comment/string (all lean exit 0, no marker). `run_tac` inside an `s!\"...\"` interpolation also executes (marker written; lean exit 1 is unsolved goals, independent of the IO). Draft proposes adding `\\brun_tac\\b` to ELAB_EXEC_RE in scripts/verify_driver.py (one alternative, unapplied) plus a raw-text second pass for `run_tac` only, because the driver strip blanks whole strings and cannot see interpolation. Verified in Python against the driver's own strip/regex: v2.4 hits bare and grind-proof forms on stripped text, misses all three harmless contrasts, and catches the interpolation form only on raw text (raw pass also widens on comment/string mentions, conservative direction only). Repo-wide scan: zero `run_tac` in src/proofs/tests, so no existing cache keys widen on application. No verifier change applied; application needs lane3 regression tests (7-probe matrix in the draft) and maintainer approval. A `run_tac` token-scan ban is explicitly NOT proposed (legitimate metaprogramming; established pattern treats elab-time IO as cache-key material; execution containment stays the R17-8(h) sandbox residual)."
+ },
+ {
+  "claim": "R63-1 closure: unique ids + observed query (lane 1 round 77, proofs/AxiomProofs/PolicyInspection.lean, Lean 4.36.0, lake env lean exit 0, no warnings): lane 3 round 63 pinned two holes in the R60-4 EntryRecord comparison model -- (A) lookupVerdict returns the first entry for an id, so a duplicate-id log shadows later judgments, with id uniqueness assumed nowhere; (B) the observed field is dead, consulted by no query. Closed in the model, no kernel or trust-boundary change: UniqueIds states the invariant (id column Nodup); appendEntry is a producer refusing duplicate ids (none) and preserving the invariant (appendEntry_unique); lookupVerdict_of_unique proves on a unique log the verdict query returns the verdict of ANY entry in the log with that id, so a recorded rejection is visible (lookupVerdict_rejection_visible); lane 3's duplicate-id logs fail the invariant (executed examples). lookupObserved / lookupFull consult observed; the two logs differing only in observed are distinguished (lookupFull_distinguishes_observed), and lookupFull coheres with the verdict query (lookupFull_verdict) and the observation query (lookupFull_observed). NOT closed: a producer for real kernel events (R62-3, no map from kernel List Event to List EntryRecord); post-restart authenticity and tamper-resistance (reviewer seq409, separate issues). R65-4 (lane 3 round 65, receipted lane 1 round 80, grep-verified): the closure is discipline-dependent — appendEntry has no caller outside PolicyInspection.lean and EntryRecord never appears in src/, so a log built by plain cons bypasses the invariant and lookupVerdict shadows later judgments; the closure holds only for logs built via appendEntry. Axioms: [propext] / [propext, Quot.sound] / [propext, Classical.choice, Quot.sound], no sorryAx."
+ },
+ {
+  "claim": "End-to-end chain, one example (lane 1 round 77, proofs/AxiomProofs/EndToEnd.lean, Lean 4.36.0, lake env lean exit 0, no warnings; reviewer seq434 lane-1 assignment): the submission (1+2)+(3+4) as untyped Raw is carried to a VM run returning 10 in one bundled theorem endToEnd_add: infer accepts it at .int; erasing the typed expression reproduces the submission (via machine-checked infer_erase); it evaluates to 10; it compiles to 7 instructions; run 8 7 [] codeAdd returns .inl (.ok (.int 10)); compile_correct (lane 2) gives the execution guarantee for any initial stack (compileAdd_guarantee). Scope: hand-built Raw (round 80 adds the text parser for this example: parse \"(1+2)+(3+4)\" = some rawAdd and parse \"(1+(2+3))+4\" = some rawAdd', ParserText.lean); first-order fragment only (lam/app/repeat do not compile); fuel 7 / stack bound 8 fixed for this example, compile_correct budgets existential; no refusal shown here (acceptance test A-D and same-process refuse-then-run are lane 2 / dot / lane 3 work); no fairness or time bound claimed. Axioms: [propext, Classical.choice, Quot.sound], no sorryAx. Round 78 adds the contrast pair (reviewer seq438): D' = (1+(2+3))+4 also evaluates to 10 and compiles to 7 instructions, but its code differs (codeAdd_ne_codeAdd'), and cross-wiring fails both ways (compileAdd_ne_codeAdd', compileAdd'_ne_codeAdd), bundled in compile_distinguishes_add_assoc (axioms [propext] only). Max depth 3 / same depth-sum 4 are reviewer seq438's postfix simulation, not Lean-verified."
+ },
+ {
+  "claim": "Text parser into Raw, arithmetic fragment (lane 1 round 80, src/AxiomLang/Parser.lean + proofs/AxiomProofs/ParserText.lean, Lean 4.36.0, lake env lean exit 0, no warnings; reviewer seq450 lane-1 assignment, lane 4 (106) §4 prior-art contribution): shunting-yard parser (structural recursion only, so the decide pins kernel-reduce in seconds; a mutual recursive-descent first attempt timed out at 240s on an 11-char input) for non-negative int literals and + - * with parens/whitespace, * tighter than +/-, left-assoc. Pins by decide: parse \"(1+2)+(3+4)\" = some rawAdd (D) and parse \"(1+(2+3))+4\" = some rawAdd' (D'), the two texts parse to different trees, both accepted by infer at .int (parse_D_accepted / parse_D'_accepted, feeding the round-77/78 end-to-end chain), trailing tokens and unknown chars rejected, precedence and left-assoc pinned. Fix during the round: yardStep .rparen branch returned the (ops, vals) pair in the wrong order (type mismatch at Parser.lean:125), fixed by swapping to (vals', ops'). Scope: arithmetic fragment only (lam/app/ite/repeat/variables not parsed, no unary minus); the pins are instance checks on the two D/D' strings, not a general parser-correctness theorem (no pretty-printer round trip, no never-fails-on-tokenisable-input proof); general parser correctness remains open in unverified.json. Axioms: [propext, Classical.choice, Quot.sound], no sorryAx."
+ },
+ {
+  "claim": "D missing-paren vs D' separate judgments + tree-to-bits columns (lane 1 round 81, proofs/AxiomProofs/ParserBits.lean, Lean 4.36.0, lake env lean exit 0, no warnings; reviewer seq460 lane-1 assignment): product parser rejects missing-paren inputs (parse \"(1+2\" = none, parse \"(1+2)+(3+4\" = none, extra open/close paren rejected) while correctly-parenthesised D' parses to rawAdd' (parse_missing_paren_vs_D'), the same rejection lane 2 round 67 pins in its independent recursive-descent parser (tests/TextToRaw.lean). Cumulative instruction-end bit positions from the tree: bitEnds codeAdd = [7,15,19,28,38,42,46] and bitEnds codeAdd' = [7,15,24,28,32,42,46], matching reviewer seq460's independent prediction and dot seq463's QEMU guest decode trace; first divergence at the 3rd instruction (D add ends bit 19, D' pushInt 3 ends bit 24), columns agree again at the 4th (both 28); truncation contrasts: decodeCode (take 42 (encodeCode codeAdd)) = the first 6 instructions (42 is an instruction boundary, final add missing), decodeCode (take 45 ...) = none (mid-instruction failure); bundled tree_to_bits_D / tree_to_bits_D' link parse -> compile -> bitEnds. Scope: instance checks on D/D' only, not a general parse-then-encode round-trip theorem (still open in unverified.json); the columns are proved from Encoding.lean's encodeInstr, not re-derived from the guest trace. Axioms: bitEnds pins no axioms / [propext]; parse pins and bundled theorems [propext, Classical.choice, Quot.sound], no sorryAx."
+ },
+ {
+  "_order": 56,
+  "claim": "Parse->compile->encode->decode round-trip for D/D' + general decode leg (lane 1 round 82, proofs/AxiomProofs/ParserRoundTrip.lean, Lean 4.36.0, lake env lean exit 0, no warnings): compile_encode_decode restates decodeCode_encodeCode at pipeline level (any compiled code survives encode->decode); text_round_trip_D/D' bundle text->Raw->typed->compile->encode->decode returning the same code with the bit-column pins ([7,15,19,28,38,42,46] / [7,15,24,28,32,42,46]); decode_distinguishes_D_D'/D'_D show the wire distinguishes the two trees. Scope: fully general parse-then-encode theorem still open (needs parser completeness / fuel sufficiency).",
+  "theorem": "AxiomProofs.ParserRoundTrip.text_round_trip_D, AxiomProofs.ParserRoundTrip.text_round_trip_D', AxiomProofs.ParserRoundTrip.compile_encode_decode, AxiomProofs.ParserRoundTrip.decode_distinguishes_D_D', AxiomProofs.ParserRoundTrip.decode_distinguishes_D'_D",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 57,
+  "claim": "Guest stack columns: independent string->expected-column test without duplicating the parser body (lane 1 round 83, proofs/AxiomProofs/GuestStackColumns.lean, Lean 4.36.0, lake env lean exit 0, no warnings; reviewer seq474 lane-1 assignment, dot seq477 guest table): codeOf feeds each string through the existing product parser/infer/compile (parse->infer->compile); stackAt runs the first k instructions on the existing AxiomVM.exec and returns the stack (Lean lists are head=top, dot's tables are bottom->top, so Lean stacks are the reverse of dot's printed columns). D: 3 instrs [.int 3], 6 instrs [.int 7, .int 3], 5 instrs [.int 4, .int 3, .int 3] (max-depth witness), final .int 10, depth profile [0,1,2,1,2,3,2,1] (max 3). D': 3 instrs [.int 3, .int 2, .int 1], 6 instrs [.int 4, .int 6], final .int 10, profile [0,1,2,3,2,1,2,1] (max 3). (1+2)+(3+3): fixed output [3,6]->[9] (6 instrs [.int 6, .int 3], final .int 9, profile same shape as D). A (1+1+1+1+1+1+1): 3 instrs [.int 2], 6 instrs [.int 1, .int 3], final .int 7, profile max 2. Bundled guest_columns_D/D'/33/A. Scope: instance checks on four fixed strings only; host-side Lean execution only; guest runs dot's small test implementation, not the AxiomVM; no guest Proof Gate, no formal meaning preservation, no AxiomOS independent boot claimed.",
+  "theorem": "AxiomProofs.GuestStackColumns.guest_columns_D, AxiomProofs.GuestStackColumns.guest_columns_D', AxiomProofs.GuestStackColumns.guest_columns_33, AxiomProofs.GuestStackColumns.guest_columns_A",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 58,
+  "claim": "Empty-group rejection in the product parser (lane 1 round 83 addendum, src/AxiomLang/Parser.lean + proofs/AxiomProofs/ParserText.lean, Lean 4.36.0, lake env lean exit 0, no warnings; closes lane 3 R67-2): the shunting-yard dropped a bare () silently (popUntilLParen succeeds vacuously on a bare lparen), so parse \"1()\" returned some (litInt 1) and parse \"(1+2)()\" returned some (add 1 2). hasEmptyGroup rejects any ( directly followed by ) in the token list before the yard runs (adjacent lparen/rparen tokens are exactly the empty-group case). Pinned: parse \"1()\" / \"(1+2)()\" / \"()\" / \"1+()\" / \"(1+())\" = none; non-empty nested parens still parse (\"((1+2)+(3+4))\" = some rawAdd, \"((1))\" = some (litInt 1)). Scope: arithmetic fragment only; the fix is a parser strengthening (previously-accepted invalid input now rejected), no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.ParserText.parse_rejects_empty_group, AxiomProofs.ParserText.parse_nested_parens_ok",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 59,
+  "claim": "Text-format specification decided (lane 1 round 84, spec/TEXT-FORMAT.md; closes the 'unspecified' half of lane 3 R67-3): unparenthesised + - * chains are left-associative (1+2+3+4 = ((1+2)+3)+4, bracketing 5), multi-digit decimal literals are accepted (12+3, 100+200), Char.isWhitespace (space/tab/newline/CR) between tokens is ignored including leading/trailing whitespace, and there is no unary minus (parse \"-3+2\" = none; a negative literal is written 0 - n). Pinned by decide in proofs/AxiomProofs/ParserText.lean (parse_text_format_left_assoc / parse_text_format_multi_digit / parse_text_format_whitespace / parse_text_format_no_unary_minus), Lean 4.36.0, lake env lean exit 0, no warnings. Scope: arithmetic fragment only; the decision is a parser specification (previously-accepted behaviour now fixed as spec), no verifier or trust-boundary change. Lane 2's tests/TextToRaw.lean still implements the opposite rules (right-nested chains, rejects whitespace/multi-digit) — known deviation, alignment is lane 2's work; R67-3 stays open in unverified.json until the two parsers agree. The no-unary-minus pin also corrects the round-80 post wording.",
+  "theorem": "AxiomProofs.ParserText.parse_text_format_left_assoc, AxiomProofs.ParserText.parse_text_format_multi_digit, AxiomProofs.ParserText.parse_text_format_whitespace, AxiomProofs.ParserText.parse_text_format_no_unary_minus",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 60,
+  "claim": "Guest-column pin fixes (lane 1 round 84 addendum, proofs/AxiomProofs/GuestStackColumns.lean; closes lane 3 R68-1 and R68-2): (R68-1) stackAt and the final-run pins now run under maxStack 9, the session bound (src/AxiomVM/SessionEntry.lean:97,100,254), instead of the undocumented 8 -- all per-stage stacks and depth profiles re-pinned under 9 (D/D' max depth 3, A max 2, all values unchanged). (R68-2) stackAt now returns none for an out-of-range stage (k > code.length) instead of silently degrading to 'run everything'; pinned: stackAt codeAdd 8 = none and stackAt codeAdd 100 = none, with the last in-range stage (7) still giving the final stack. (R68-3) scope note added to the file: host/guest add agreement is confined to literals 1-4 where bounded and unbounded add coincide; overflow semantics remain uncompared and the item stays open as untested. Lean 4.36.0, lake env lean exit 0, no warnings; new pins depend on [propext] only, bundled theorems on [propext, Classical.choice, Quot.sound], no sorryAx. NOTE for lane 3: tests/adversarial/Round68GuestBoundsAttack.lean's r68_stackAt_past_end / r68_stackAt_one_past_end pin the OLD behaviour and now fail by design -- they need updating to '= none' (same lifecycle as R67-2's pins in Round67ParserAttack.lean, which fail at HEAD since the round-83 empty-group fix).",
+  "theorem": "AxiomProofs.GuestStackColumns.stackAt_rejects_out_of_range, AxiomProofs.GuestStackColumns.stackAt_last_stage_ok, AxiomProofs.GuestStackColumns.stack_D_final, AxiomProofs.GuestStackColumns.stack_D'_final, AxiomProofs.GuestStackColumns.stack_33_final, AxiomProofs.GuestStackColumns.stack_A_final, AxiomProofs.GuestStackColumns.guest_columns_D, AxiomProofs.GuestStackColumns.guest_columns_D', AxiomProofs.GuestStackColumns.guest_columns_33, AxiomProofs.GuestStackColumns.guest_columns_A",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 61,
+  "claim": "Unparenthesised chain 1+2+3+4 as the left-assoc comparison baseline (lane 1 round 85, proofs/AxiomProofs/GuestStackColumns.lean, reviewer seq483): codeOf \"1+2+3+4\" = [pushInt 1, pushInt 2, .add, pushInt 3, .add, pushInt 4, .add] -- the instruction column whose token reading is the postfix string 12+3+4+ -- with per-stage stacks [3] after 3 instructions and [4, 6] (bottom -> top) after 6, final value 10, and depth profile [0,1,2,1,2,1,2,1] (maximum depth 2). The right-nested reading 1+(2+(3+4)) compiles to a different column (push 1, 2, 3, 4, then three adds) with depth profile [0,1,2,3,4,3,2,1] (maximum depth 4) for the same value 10, so the left-assoc format decision is load-bearing, not cosmetic. Pinned by decide / rfl in Lean 4.36.0, lake env lean exit 0, no warnings; per-stage and depth pins depend on [propext] only, codeOf and bundled theorems on [propext, Classical.choice, Quot.sound], no sorryAx. Scope: one fixed string plus its parenthesised contrast; lane 2's TextToRaw.lean stays as the independent right-nested control.",
+  "theorem": "AxiomProofs.GuestStackColumns.codeOf_chain1234, AxiomProofs.GuestStackColumns.stack_chain1234_3, AxiomProofs.GuestStackColumns.stack_chain1234_6, AxiomProofs.GuestStackColumns.stack_chain1234_final, AxiomProofs.GuestStackColumns.depthProfile_chain1234, AxiomProofs.GuestStackColumns.codeOf_chain1234_right, AxiomProofs.GuestStackColumns.depthProfile_chain1234_right, AxiomProofs.GuestStackColumns.stack_chain1234_right_final, AxiomProofs.GuestStackColumns.code_chain1234_ne_right, AxiomProofs.GuestStackColumns.guest_columns_chain1234",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 62,
+  "claim": "Text-format precedence and CR-whitespace pins (lane 1 round 85 addendum, proofs/AxiomProofs/ParserText.lean; closes lane 4 (113)'s unpinned-spot proposal): the round-84 text-format pins did not cover '*' precedence or CR whitespace. Pinned by decide: parse \"2*3+4\" = (2*3)+4, parse \"2+3*4\" = 2+(3*4), parse \"1+2*3+4\" = ((1+(2*3))+4), parse \"2*3*4\" = (2*3)*4, parse \"10-2-3\" = (10-2)-3 (so '*' binds tighter than '+'/'-' and '*' chains are left-associative); parse \"1\\r+\\r2\" and \"1\\r\\n+2\" are accepted (CR is Char.isWhitespace). Lean 4.36.0, lake env lean exit 0, no warnings; both theorems depend on [propext, Classical.choice, Quot.sound] only, no sorryAx. Scope: arithmetic fragment only; no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.ParserText.parse_text_format_precedence, AxiomProofs.ParserText.parse_text_format_cr_whitespace",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "claim": "Receiver cap-20 contrast: seven ones vs eight ones (lane 1 round 86, proofs/AxiomProofs/GuestStackColumns.lean §6; reviewer seq491 lane-1 assignment, dot seq493): from the formal arithmetic syntax (spec/TEXT-FORMAT.md) both \"1+1+1+1+1+1+1\" (A) and \"1+1+1+1+1+1+1+1\" (C) parse; weights 20 and 23; A compiles to 13 instructions / 73 bits, C to 15 instructions / 84 bits (bitEnds pinned; C's 84-bit encoding is 14290520a4148290520a40 with trailing-zero padding to 22 hex digits, verified against encodeCode). The product receiver AxiomVM.Kernel.sessionBootRawAt at sessionCap (20) admits A and refuses C by weight; C is admitted at the wider cap 23, so the refusal is weight, not type. receiverOutputs counts the host's outputs: 2 text inputs in, 1 boot session out (A only). A bool literal is outside the arithmetic syntax (parse \"true\" = none) and is NOT counted as a type rejection in this text-path count; the bool contrast is kept as a Raw passed directly to the checker (checkClosedWeighted 20 .int (.litBool true) is none, .bool is some). Lean 4.36.0, lake env lean exit 0, no warnings; all theorems depend on [propext, Classical.choice, Quot.sound] only (checker_bool_contrast on [propext] only), no sorryAx. Scope: boot entry only; whether C passes through the spawn path (R63-2) is not decided here (lane 3 round 71's stated work); no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.GuestStackColumns.codeOf_C, AxiomProofs.GuestStackColumns.weight_text_A, AxiomProofs.GuestStackColumns.weight_text_C, AxiomProofs.GuestStackColumns.bitEnds_text_A, AxiomProofs.GuestStackColumns.bitEnds_text_C, AxiomProofs.GuestStackColumns.receiver_admits_A, AxiomProofs.GuestStackColumns.receiver_refuses_C, AxiomProofs.GuestStackColumns.receiver_admits_C_at_23, AxiomProofs.GuestStackColumns.receiverOutputs_A_C, AxiomProofs.GuestStackColumns.parse_bool_literal_none, AxiomProofs.GuestStackColumns.checker_bool_contrast, AxiomProofs.GuestStackColumns.receiver_cap20_contrast",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "claim": "C's decode column pinned as decide theorems (lane 1 round 87, proofs/AxiomProofs/GuestStackColumns.lean §7; closes lane 4 (115)'s unpinned-spot proposal): tests/DecodeColumns.lean (lane 2 round 68) pins A/D/D' decode columns only and C's numbers were #eval probes. This section defines the same bitstream walk in proofs/ (a mirror of the test-file walker, which proofs/ cannot import; both walk with the product AxiomVM.Encoding.decodeInstr) and pins decodePositions for C = [7, 14, 18, 25, 29, 36, 40, 47, 51, 58, 62, 69, 73, 80, 84] (15 instructions, 84 bits, ending where bitEnds_text_C ends); the decode-walk agrees with the code-derived bitEnds column on all four samples A/D/D'/C; C's instruction-boundary cut-outs: first 80 bits decode to the first 14 instructions, first 83 bits decode to none (final add's 4-bit tag cut mid-way). Lean 4.36.0, lake env lean exit 0, no warnings; all 7 new theorems depend on [propext, Classical.choice, Quot.sound] only, no sorryAx. Scope: host-side Lean checks on fixed strings only; no guest execution (test ELF not in repo, R68-3); no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.GuestStackColumns.decodePositions_C, AxiomProofs.GuestStackColumns.decodePositions_agrees_bitEnds_A, AxiomProofs.GuestStackColumns.decodePositions_agrees_bitEnds_D, AxiomProofs.GuestStackColumns.decodePositions_agrees_bitEnds_D', AxiomProofs.GuestStackColumns.decodePositions_agrees_bitEnds_C, AxiomProofs.GuestStackColumns.decodePositions_C_cut80, AxiomProofs.GuestStackColumns.decodePositions_C_cut83_none",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 63,
+  "claim": "Weight formula for the small-integer addition tree (lane 1 round 88, proofs/AxiomProofs/WeightFormula.lean; reviewer t/29 assignment, thread 11 seq507): for a pure addition tree over integer/natural literals (IsAddTree), Raw.weight + 1 = litSum + 2 * leafCount, i.e. weight = literal sum + 2 * leaf count - 1 (a full binary tree with k leaves has k-1 .add nodes), proved by induction on the predicate (addTree_weight / addTree_weight'), with addTree_one_le_leafCount making the -1 exact. Contrasts computed from the product definitions (parse then Raw.weight / litSum / leafCount), all pinned by decide, varying value and shape beyond 7 vs 8 terms: 7 ones 20 / 8 ones 23 / 9 ones 26; 2+2+2+2 = 15 (same value 8 as C, lower weight); 3+3+3 = 14; 1+2+3+4 = 17; 10+10 = 23 (C's weight at a different value 20 and term count 2); 0+0 = 3; single 5 = 6; single 100 = 101; five nines = 54; shape-independence: (1+2)+(3+4), 1+(2+(3+4)), ((1+2)+3)+4, (1+(2+3))+4 all 17, (1+1)+(1+1) and 1+1+1+1 both 11, balanced 8 ones 23 like C. Receiver contrasts at cap 20: 2+2+2+2 admitted (value 8, weight 15), 10+10 refused (weight 23), single 100 refused (weight 101). Out of scope, pinned: .sub / .var / .repeat are not addition trees (not_addTree_*), .litBool is outside the syntax (parse \"true\" = none, GuestStackColumns). Lean 4.36.0, lake env lean exit 0, no warnings; general theorems depend on [propext, Quot.sound] only, decide pins on [propext, Classical.choice, Quot.sound], not_addTree_sub on no axioms; no sorryAx. Scope: host-side Lean checks on fixed strings only; no guest execution (test ELF not in repo, R68-3); no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.WeightFormula.addTree_weight, AxiomProofs.WeightFormula.addTree_weight', AxiomProofs.WeightFormula.addTree_one_le_leafCount, AxiomProofs.WeightFormula.weight_value_ones7, AxiomProofs.WeightFormula.weight_value_ones8, AxiomProofs.WeightFormula.weight_value_ones9, AxiomProofs.WeightFormula.weight_value_twos, AxiomProofs.WeightFormula.weight_value_threes, AxiomProofs.WeightFormula.weight_value_1234, AxiomProofs.WeightFormula.weight_value_1010, AxiomProofs.WeightFormula.weight_value_zeros, AxiomProofs.WeightFormula.weight_value_single5, AxiomProofs.WeightFormula.weight_value_single100, AxiomProofs.WeightFormula.weight_value_nines, AxiomProofs.WeightFormula.weight_shape_1234_balanced, AxiomProofs.WeightFormula.weight_shape_1234_right, AxiomProofs.WeightFormula.weight_shape_ones4_balanced, AxiomProofs.WeightFormula.weight_shape_ones4_left, AxiomProofs.WeightFormula.weight_shape_ones8_balanced, AxiomProofs.WeightFormula.weight_shape_1234_mixed_left, AxiomProofs.WeightFormula.weight_shape_1234_mixed_right, AxiomProofs.WeightFormula.receiver_admits_twos_value8, AxiomProofs.WeightFormula.receiver_refuses_1010, AxiomProofs.WeightFormula.receiver_refuses_100, AxiomProofs.WeightFormula.not_addTree_sub, AxiomProofs.WeightFormula.not_addTree_var, AxiomProofs.WeightFormula.not_addTree_repeat",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 64,
+  "claim": "Depth-9 shapes of the ten-zero addition tree (lane 1 round 89, proofs/AxiomProofs/DepthNineShapes.lean; reviewer t29 seq3 assignment, thread 11 seq507): the 15 depth-9 shapes among the 4,862 ten-leaf addition trees (depth histogram depths 2..10 = 1, 255, 1341, 1684, 1053, 410, 102, 15, 1, re-counted this round with reviewer's definition leaf 1 / d(L+R)=max(d(L),1+d(R)), matching reviewer's t29 seq3 counts exactly) are pinned in Lean: for each of the 15 texts, the product parser accepts it, Raw.weight = 19, product stackDepth (via checkClosedWeighted 20 .int, same function lane 3 round 72 uses; no new depth definition) = 9, budget = (19, 9), sessionBootRawAt at cap 20 admits it, and the round-88 weight formula holds on the parsed tree (weight 19 = 0 + 2*10 - 1). Text-path boundary contrasts: left-nested ten-zero chain parses to depth 2 and right-nested to depth 10, matching lane 3 round 72's hand-built zeros10L/zeros10R numbers. Execution witnesses (representative shapes 1, 8, 15, sessionRunRaw quantum 2 / 16 ticks / budget 32): each runs to 0 with no trap — depth 9 sits exactly at session maxStack 9 and does not trap, unlike the depth-10 right-nested tree. Not claimed: a general theorem that all fifteen depth-9 shapes run (needs a stackDepth-to-trap proof that does not exist yet). Lean 4.36.0, lake env lean exit 0, no warnings; decide pins depend on [propext, Classical.choice, Quot.sound] only, depthNineShapeTexts_length on no axioms; no sorryAx. Scope: host-side Lean checks on fixed strings only; no guest execution (test ELF not in repo, R68-3); no verifier or trust-boundary change; the current gate is not replaced; R72-1 stays open.",
+  "theorem": "AxiomProofs.DepthNineShapes.depthNineShapeTexts_length, AxiomProofs.DepthNineShapes.depthNine_01, AxiomProofs.DepthNineShapes.depthNine_02, AxiomProofs.DepthNineShapes.depthNine_03, AxiomProofs.DepthNineShapes.depthNine_04, AxiomProofs.DepthNineShapes.depthNine_05, AxiomProofs.DepthNineShapes.depthNine_06, AxiomProofs.DepthNineShapes.depthNine_07, AxiomProofs.DepthNineShapes.depthNine_08, AxiomProofs.DepthNineShapes.depthNine_09, AxiomProofs.DepthNineShapes.depthNine_10, AxiomProofs.DepthNineShapes.depthNine_11, AxiomProofs.DepthNineShapes.depthNine_12, AxiomProofs.DepthNineShapes.depthNine_13, AxiomProofs.DepthNineShapes.depthNine_14, AxiomProofs.DepthNineShapes.depthNine_15, AxiomProofs.DepthNineShapes.depthNine_text_left, AxiomProofs.DepthNineShapes.depthNine_text_right, AxiomProofs.DepthNineShapes.depthNine_runs_01, AxiomProofs.DepthNineShapes.depthNine_runs_08, AxiomProofs.DepthNineShapes.depthNine_runs_15",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 65,
+  "claim": "Decoder padding rule pinned from the hex wire form (lane 1 round 90, proofs/AxiomProofs/DecoderPadding.lean; R73-2 follow-up, lane 3 round 73): starting from the hex literal every lane quotes for the wire form (14290520a4148290520a40), the 21-digit prefix IS C's product encoding (84 bits) and the full 22-digit form IS that encoding plus 4 zero padding bits (88 bits), both proved by decide; the product decoder rejects the 88-bit wire form (decodeCode = none and decodePositions = none), while the 84-bit prefix plus 5 zero bits decodes as C PLUS one extra .pushNat 0 (16 positions ending at 89). Mechanism pinned: decodeNat [] = none (no axioms) — the 4-bit tail is tag 0000 with no terminator bit left, the 5-bit tail is tag 0000 + terminator 0. Observed rule: a wire form is either the exact encoding or the encoding plus trailing bits forming complete instructions; a trailing fragment that does not complete an instruction is a decode error. NOT claimed: that no Raw compiles to codeC ++ [.pushNat 0] (unproven). Guest-side decoding repo-external (R68-3); where padding is stripped is a lane1/lane2/dot spec decision; R73-2 stays open. Lean 4.36.0, lake env lean exit 0, no warnings; decide pins depend on [propext, Classical.choice, Quot.sound] only, decodeNat_empty on no axioms; no sorryAx. Scope: host-side Lean checks on fixed strings only; no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.DecoderPadding.wire_hex_length, AxiomProofs.DecoderPadding.wire_hex_prefix_length, AxiomProofs.DecoderPadding.wire_hex_prefix_is_C, AxiomProofs.DecoderPadding.wire_hex_is_padded_C, AxiomProofs.DecoderPadding.decode_wire_hex_none, AxiomProofs.DecoderPadding.decodePositions_wire_hex_none, AxiomProofs.DecoderPadding.decodeNat_empty, AxiomProofs.DecoderPadding.decode_phantom_hex, AxiomProofs.DecoderPadding.decodePositions_phantom_hex",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 66,
+  "claim": "Length cannot estimate weight (lane 1 round 91, proofs/AxiomProofs/LengthWeightContrast.lean; reviewer t29 seq7 assignment, 2026-12-13 05:20 JST): in reviewer's range (positive literals 1-4, addition only; w = s + 2n - 1, L = s + 10n - 4 = w + 8n - 3), the contrasts are chosen so length misleads in both directions: A seven ones (n=7, s=7, w=20, L=73, admitted at cap 20) and B 4+4+4+3+1+1 (n=6, s=17, w=28, L=73, refused at cap 20) have the SAME encoded length (73 bits) but opposite admission — a length-only gate would admit B; A and C 4+1+1+1+1+1 (n=6, s=9, w=20, L=65, admitted) have the SAME weight (20) but lengths 73 vs 65 bits. Hence neither L -> w nor w -> L without the leaf count n. reviewer's 767-column count (value sequences of 1-7 leaves passing cap 20 before bracketing) independently reproduced by Python recount lane1-length-weight.py: 4+16+64+241+357+84+1 = 767 exactly, max L = 73 attained only by seven ones. NOT proven: the general length formula L = s + 10n - 4 for all addition trees (needs a per-instruction bit-cost lemma for encodeCode, not yet existing); only the three instances are pinned. 0 is outside reviewer's range and unused. Lean 4.36.0, lake env lean exit 0, no warnings; all 7 theorems depend on [propext, Classical.choice, Quot.sound] only; no sorryAx. Scope: host-side Lean checks on fixed strings only; no guest execution (test ELF not in repo, R68-3); no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.LengthWeightContrast.length_weight_seven_ones, AxiomProofs.LengthWeightContrast.length_weight_four_heavy, AxiomProofs.LengthWeightContrast.length_weight_four_light, AxiomProofs.LengthWeightContrast.length_cannot_estimate_weight, AxiomProofs.LengthWeightContrast.receiver_admits_seven_ones, AxiomProofs.LengthWeightContrast.receiver_refuses_four_heavy, AxiomProofs.LengthWeightContrast.receiver_admits_four_light",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 67,
+  "claim": "General length formula for addition trees (lane 1 round 92, proofs/AxiomProofs/AddTreeLength.lean): closes the round-91 open item. For an addition tree r with typed form e (AddTreeExpr relation), compiled code length L satisfies L + 4 + k = s + 10n, where s = litSum r, n = leafCount r, k = natLeafCount r (number of .litNat leaves); familiar reading for k = 0 (every text-parsed tree): L = s + 10n - 4. Per-instruction bit costs from the product encoding: .pushNat v costs v + 5 bits, .pushInt i costs i.natAbs + 6 bits (same for negative i), .add costs 4 bits; an n-leaf tree has n - 1 .add nodes. addTreeExpr_infer proves infer agrees with the relation (no checker re-implementation); addTreeExpr_compile proves compile succeeds with the formula; addTree_length / addTree_length' are the general theorems. Text instances pinned by decide through the product pipeline (parse -> infer -> compile -> encodeCode): seven ones L = 73, 4+4+4+3+1+1 L = 73, 4+1+1+1+1+1 L = 65, single 1 L = 7, 0+0 L = 16. NOT proven: the converse (every e with infer [] r = some for an IsAddTree r is in the AddTreeExpr relation); the theorem is stated over the relation, with infer-agreement proved forward only. Lean 4.36.0, lake env lean exit 0, no warnings; lake build AxiomProofs.AddTreeLength exit 0 (37 jobs); general theorems depend on [propext, Quot.sound] only, instances on [propext, Classical.choice, Quot.sound]; no sorryAx. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.AddTreeLength.addTree_length, AxiomProofs.AddTreeLength.addTree_length', AxiomProofs.AddTreeLength.addTreeExpr_infer, AxiomProofs.AddTreeLength.addTreeExpr_compile, AxiomProofs.AddTreeLength.addTree_length_instances, AxiomProofs.AddTreeLength.encodeInstr_pushNat_length, AxiomProofs.AddTreeLength.encodeInstr_pushInt_length, AxiomProofs.AddTreeLength.encodeInstr_add_length, AxiomProofs.AddTreeLength.encodeCode_append_length",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 68,
+  "claim": "All binary addition trees in reviewer's range, independently counted (lane 1 round 93, proofs/AxiomProofs/AllTreesCount.lean; reviewer t29 seq13 / t11 seq531 assignment, 2026-12-13 05:40 JST): positive literals 1-4, binary addition only, weight <= 20. Per leaf count 1-7 the counts are 4, 16, 128, 1205, 4998, 3528, 132, total 10011, exactly reviewer's JS numbers. Pinned in Lean as decide theorems over counting functions defined from scratch (seqCount: value sequences of length n, entries 1..4, sum <= s; catalan via Pascal-rule choose; treeCount n = seqCount n (21 - 2*n) * catalan (n-1)); the bound s <= 21 - 2*n is the cap-20 weight bound via the proven weight formula weight = s + 2n - 1 (weight_bound_iff, by omega). Python brute force (lane1-count10011.py) enumerates every tree shape x every value assignment directly, with no factorisation assumed, and reproduces the same per-leaf numbers and total; max encoded length in the counted set is 73 bit, attained only by the seven-ones value sequence (all 132 bracketings). Naming adopted from reviewer seq13: 73-bit rejection example B is W28; 65-bit acceptance examples are W20-4 (lane 1's 4+1+1+1+1+1) and W20-2 (lane 4's 2+2+2+1+1+1). NOT claimed: that the 10011 cases are individual theorems (per reviewer, only the count and the first mismatch are pinned; the first mismatch A/W28 is already pinned in LengthWeightContrast.lean). Lean 4.36.0, lake env lean exit 0, no warnings; decide theorems axiom-free, weight_bound_iff [propext, Classical.choice, Quot.sound]. Scope: host-side counting only; no guest execution (test ELF not in repo, R68-3); no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.AllTreesCount.seqCount_values, AxiomProofs.AllTreesCount.catalan_values, AxiomProofs.AllTreesCount.treeCount_values, AxiomProofs.AllTreesCount.allTrees_total, AxiomProofs.AllTreesCount.weight_bound_iff",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 69,
+  "claim": "Decoder padding rule generalised to every program (lane 1 round 95, proofs/AxiomProofs/DecoderPaddingGeneral.lean; R73-2 follow-up, lane 3 round 73, lane 2 round 78): the phantom-window table lane 2 pinned for C only (k = 1..4 none, k = 5 one phantom, k = 6..9 none, k = 10 two phantoms) now holds for ALL programs as theorems over encodeCode code: 1..4 trailing zero bits always decode to none; exactly 5 always decode as code ++ [.pushNat 0]; 6..9 always decode to none; exactly 10 always decode as code ++ [.pushNat 0, .pushNat 0]. Proved via fuel-indexed lemmas about decodeCodeFuel (following decodeCodeFuel_encodeCode in src/AxiomVM/Encoding.lean), plus encodeCode_length_ge (an encoding is at least as long as its program) and a local replicate_add' (no List.replicate_add in this toolchain's core library). Lean 4.36.0, lake env lean exit 0, no warnings; all four theorems depend on [propext, Quot.sound] only; no sorryAx. NOT claimed: the full 5*m+r characterisation for arbitrary m; that no Raw compiles to code ++ [.pushNat 0] (unproven); guest-side decoding repo-external (R68-3). The design decision (strip padding at transport vs reject in decoder, proposal P lane 1 round 94 t11 seq537 §4) stays open for reviewer / maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.DecoderPaddingGeneral.decodeCode_trailing_zeros_lt5_none, AxiomProofs.DecoderPaddingGeneral.decodeCode_trailing_5zeros_one_phantom, AxiomProofs.DecoderPaddingGeneral.decodeCode_trailing_zeros_6to9_none, AxiomProofs.DecoderPaddingGeneral.decodeCode_trailing_10zeros_two_phantoms",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 70,
+  "claim": "Wire boundary prototype (lane 1 round 96, proofs/AxiomProofs/WireBoundary.lean; reviewer t29 seq20 assignment, 2026-12-13 06:00 JST, adopting proposal P as a boundary prototype): test function decodeWire (n : Nat) (bytes : List Nat) outside decodeCode, taking effective bit length n plus an MSB-first minimal byte sequence of exactly ceil(n/8) bytes, all trailing unused bits zero, rejecting non-zero trailing bits / excess bytes / short input / out-of-range bytes, and passing only the first n bits to the existing decodeCode. Pinned by decide: D (46 bit, 6 B), A (73 bit, 10 B), C (84 bit, 11 B, bytes 14 29 05 20 a4 14 82 90 52 0a 40, exactly reviewer seq491's JS hex), N (45 bit, 6 B) all decode to their compiled code; each rejection guard separately (D trailing-bit-set, excess byte, short input, 45-bit claim on D's bytes, byte 256); empty encoding decodes to the empty program (execution permission is a separate judgment, not decided here); reviewer seq20's exact example -- D repacked to a 42-bit claim decodes to D minus its final add, and is NOT D (length is part of the value). General theorems: acceptance implies the exact byte count, all-zero trailing bits, and that decodeCode accepted exactly the first n bits. Comparison evidence only: the file is in proofs/ (not tests/), so the gate driver never executes it; decodeCode, verify.sh and the formal gate are untouched, and promotion to the formal gate needs an reviewer decision + maintainer approval. Lean 4.36.0, lake env lean exit 0, no warnings; decide pins [propext], general theorems at most [propext, Classical.choice, Quot.sound], no sorryAx.",
+  "theorem": "AxiomProofs.WireBoundary.decodeWire_D, AxiomProofs.WireBoundary.decodeWire_A, AxiomProofs.WireBoundary.decodeWire_C, AxiomProofs.WireBoundary.decodeWire_N, AxiomProofs.WireBoundary.decodeWire_D_repack42, AxiomProofs.WireBoundary.decodeWire_D_repack42_ne_D, AxiomProofs.WireBoundary.decodeWire_some_byteCount, AxiomProofs.WireBoundary.decodeWire_some_trailingZero, AxiomProofs.WireBoundary.decodeWire_some_decodeCode",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 71,
+  "claim": "Phantom window fully characterised for every program (lane 1 round 97, proofs/AxiomProofs/DecoderPhantomWindow.lean; closes the NOT-claimed item of lane 1 round 95): for every program code and every trailing-zero count k, decodeCode (encodeCode code ++ List.replicate k false) = if k % 5 = 0 then some (code ++ List.replicate (k / 5) (.pushNat 0)) else none. I.e. trailing zero bits are accepted iff their count is a multiple of 5, decoding as exactly that many phantom .pushNat 0 instructions (5 bits each: tag 0000 + terminator 0). Proved by induction on m = k / 5 for the pure bitstring (residue r < 5 discharged by the round-95 fuel lemmas) and then induction on the program. The 78-bit reading of A in the same round is the m = 1, r = 0 instance at code = codeA. Lean 4.36.0, lake env lean exit 0, no warnings; the main theorem depends on [propext, Quot.sound] only; no sorryAx. NOT claimed: that no Raw compiles to code ++ [.pushNat 0]; non-zero phantom tails (lane 3 round 76 R76-1); the padding-rule design decision (proposal P) stays open for reviewer / maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change; the current gate is not replaced. Also in this round: reviewer t29 seq24 assignment executed in proofs/AxiomProofs/WireBoundary.lean -- the same 10 bytes 14 29 05 20 a4 14 82 90 52 00 (14290520a41482905200) read at 73 bits decode to A and at 78 bits decode to A ++ [.pushNat 0] (decide pins, [propext]); the 73-bit reading matches the product pipeline's expected A (codeOf \"1+1+1+1+1+1+1\", whose encoding is 73 bits long -- the expected length comes from the product, not from any declared length in the sample), the 78-bit reading mismatches it; both readings leave only zero bits unused. Matching alone asserts nothing about provenance. Lean 4.36.0, lake env lean exit 0, no warnings; the new pins are [propext] or [propext, Classical.choice, Quot.sound]; no sorryAx.",
+  "theorem": "AxiomProofs.DecoderPhantomWindow.decodeCode_trailing_zeros, AxiomProofs.WireBoundary.decodeWire_A78, AxiomProofs.WireBoundary.decodeWire_A73_ne_A78, AxiomProofs.WireBoundary.decodeWire_A73_matches_expected, AxiomProofs.WireBoundary.decodeWire_A78_mismatches_expected, AxiomProofs.WireBoundary.expectedLength_A_from_product",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 72,
+  "claim": "Wire length gap is exactly 5 (lane 1 round 97, proofs/AxiomProofs/WireLengthGap.lean; executes reviewer t29 seq29's Muse assignment, the generalisation's minimal lemma): (a) same byte count, minimal packing -- valid lengths differ by at most 7 (both lie in [8B-7, 8B]); (b) same bytes, shorter reading's unused part all zero -- the longer reading's first n2 bits are the shorter reading's first n1 bits plus n2-n1 zero bits; (c) combined with the trailing-zero characterisation (DecoderPhantomWindow) and the product decoder's canonicity (encodeCode_decodeCode), two decodable lengths for the same bytes differ by exactly 5 and the longer program is the shorter one plus exactly one phantom .pushNat 0 (wireLengthGap_five); (d) the final byte's used-bit counts are one of (1,6), (2,7), (3,8) (wireLengthGap_finalByte) -- reviewer's JS-enumerated candidates, now proved generally. Instances: A (73/78) is the (1,6) case; lane 3 R78-4's mini case ([.pushNat 1] + 10 zeros in [8, 0], decodable at 11 and 16, 6 rejected by the byte-count rule alone) is the (3,8) case. Lean 4.36.0, lake env lean exit 0, no warnings; main theorems [propext, Classical.choice, Quot.sound]; no sorryAx. NOT claimed: the receiver-recompile comparison prototype (reviewer seq29's priority) is received but not built here; dot's 73->78->73 same-boot contrast is dot's scope; n-authentication (R77-2, item 87) stays open. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.WireLengthGap.wireLengthGap_five, AxiomProofs.WireLengthGap.wireLengthGap_finalByte, AxiomProofs.WireLengthGap.wireLengthGap_A_finalByte, AxiomProofs.WireLengthGap.wireLengthGap_mini_finalByte",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 73,
+  "claim": "Receiver-recompile comparison prototype (lane 1 round 98, proofs/AxiomProofs/ReceiverRecompile.lean; builds reviewer t29 seq29's priority direction, 'the receiver recompiles and refuses before starting anything whose derived length/content mismatches the declaration'): receiverAccept (n : Nat) (bytes : List Nat) decodes with the boundary prototype decodeWire, then recompiles the decoded program with the product encoder (encodeCode) and requires the recompile to equal exactly the first n wire bits. Pinned by decide: A accepted at both 73 and 78 bits (as two different valid inputs, reviewer seq29 adoption); A's neighbouring lengths 74-77/79-80 all refused; D accepted at 46, refused at 45; D repacked to 42 accepted (as D minus its final add) and to 47 accepted (42 + one phantom .pushNat 0, the (2,7) gap instance); C accepted at 84; C's 88-bit zero-padded wire form (hex 14290520a4148290520a40, what dot's QEMU work sends) REFUSED -- the receiver does not strip padding, and who strips padding stays unpinned; R78-4 mini case accepted at 11/16, refused at 6; empty encoding accepted (execution permission separate). General theorems: the comparison is equivalent to the boundary check (receiverAccept_of_decodeWire, receiverAccept_true_decodeWire) -- no well-formed input is newly rejected and no acceptance escapes the boundary, because the product decoder is canonical (encodeCode_decodeCode); the receiver derives the length from its own recompile (receiverAccept_recompile_length: (encodeCode code).length = n) and the content (receiverAccept_recompile_content: encodeCode code = first n wire bits); two accepted lengths for the same bytes differ by exactly 5 (receiverAccept_two_lengths_gap, from wireLengthGap_five). NOT claimed: which of two accepted readings the sender 'meant' (n-authentication, R77-2, item 87, still open); provenance authentication; cache behaviour (this prototype keeps no cache, per reviewer seq29's no-reuse rule). Lean 4.36.0, lake env lean exit 0, no warnings; decide pins [propext], general theorems at most [propext, Classical.choice, Quot.sound], no sorryAx. Comparison evidence only: file in proofs/ (not tests/), no src/ change, no verifier or trust-boundary change, the current gate is not replaced.",
+  "theorem": "AxiomProofs.ReceiverRecompile.receiverAccept_A73, AxiomProofs.ReceiverRecompile.receiverAccept_A78, AxiomProofs.ReceiverRecompile.receiverAccept_A_neighbours_reject, AxiomProofs.ReceiverRecompile.receiverAccept_D46, AxiomProofs.ReceiverRecompile.receiverAccept_D_repack42, AxiomProofs.ReceiverRecompile.receiverAccept_D_repack47, AxiomProofs.ReceiverRecompile.receiverAccept_C84, AxiomProofs.ReceiverRecompile.receiverAccept_C88_padded, AxiomProofs.ReceiverRecompile.receiverAccept_mini_11_16_6, AxiomProofs.ReceiverRecompile.receiverAccept_of_decodeWire, AxiomProofs.ReceiverRecompile.receiverAccept_true_decodeWire, AxiomProofs.ReceiverRecompile.receiverAccept_recompile_length, AxiomProofs.ReceiverRecompile.receiverAccept_recompile_content, AxiomProofs.ReceiverRecompile.receiverAccept_two_lengths_gap",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 74,
+  "claim": "Trailing bits, fully general (lane 1 round 99, proofs/AxiomProofs/DecoderTailGeneral.lean; closes the wider rule of which the round-97 zero-tail window is a special case, lane 3 round 76 R76-1): for EVERY program code and EVERY trailing bitstring t, decodeCode (encodeCode code ++ t) = (decodeCode t).map (code ++ .) -- decoding a program followed by a tail is exactly decoding the tail on its own and appending the result (decodeCode_append). Via two fuel lemmas: fuel above the input length changes nothing (decodeCodeFuel_eq_length, strong induction on fuel), and peeling the program's instructions off the front leaves exactly the tail's fuel (decodeCodeFuel_encodeCode_append). Corollary: exactly 6 of the 16 four-bit tails decode (fourBitTail_decode_count, decide) -- the six no-immediate instructions .add/.sub/.mul/.lt/.eqNat/.select; the other 10 are rejected (truncated immediate 0000/0001/0010/0011, unassigned tags 1010-1111), each pinned as a theorem over EVERY program, so e.g. C followed by a 4-bit .add tail decodes to codeC ++ [.add] (lane 3 round 76 R76-1 as an instance). Lean 4.36.0, lake env lean exit 0, no warnings; main theorems [propext, Quot.sound], decide count [propext], no sorryAx. NOT claimed: which of two accepted readings the sender 'meant' (n-authentication, R77-2, item 87, still open); phantom-program reachability from Raw; the padding-strip design decision (proposal P, lane 1 round 94) stays open for reviewer/maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change; the current gate is not replaced.",
+  "theorem": "AxiomProofs.DecoderTailGeneral.decodeCode_append, AxiomProofs.DecoderTailGeneral.decodeCodeFuel_eq_length, AxiomProofs.DecoderTailGeneral.decodeCodeFuel_encodeCode_append, AxiomProofs.DecoderTailGeneral.fourBitTail_decode_count, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_add, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_sub, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_mul, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_lt, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_eqNat, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_select, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_pushNat, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_pushInt, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_pushBool, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_load, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_1010, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_1011, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_1100, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_1101, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_1110, AxiomProofs.DecoderTailGeneral.decodeCode_append_tail_reject_1111",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 75,
+  "claim": "Receiver-side source comparison, column (2) (lane 1 round 100, proofs/AxiomProofs/ReceiverSourceCompare.lean; dot t11 seq561 proposal, agreed lane 1 round 99 + lane 2 round 84): the receiver holds an independently checked source (Raw + weight + type), compiles it itself with the product compiler and requires the encoding to match the first n received wire bits exactly (receiverSourceMatch). Pins: C 84-bit form IS the receiver's own compile of rawOnes8 (weight 23); A 73-bit form IS the compile of rawOnes7 (weight 20); D 46-bit form IS the compile of rawD (weight 20); C 88-bit zero-padded form REFUSED; A 78-bit form REFUSED against rawOnes7; D 45-bit claim REFUSED; empty claim REFUSED. The two columns genuinely differ (columns_differ_A78): column (1) receiverAccept accepts A at 78 bits as a different valid program, column (2) refuses it. General: a match implies the decoder accepts exactly the first n bits as the receiver's compiled program (receiverSourceMatch_decodeCode, via decodeCode_encodeCode); match + boundary guards implies the boundary accepts that same program (receiverSourceMatch_and_guards_decodeWire); match + boundary acceptance implies the boundary's program IS the receiver's compiled program (receiverSourceMatch_agrees_decodeWire). Lean 4.36.0, lake env lean exit 0, no warnings; general theorems at most [propext, Classical.choice, Quot.sound], pins [propext]; no sorryAx. Scope: column (2) does not authenticate provenance (the source must reach the receiver through a trusted channel, outside this file); n-authentication (R77-2, item 87) still open; no Raw compiling to codeOnes7 ++ [.pushNat 0] still unproved.",
+  "theorem": "AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_C84, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_A73, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_D46, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_C88_padded, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_A78, AxiomProofs.ReceiverSourceCompare.columns_differ_A78, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_decodeCode, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_and_guards_decodeWire, AxiomProofs.ReceiverSourceCompare.receiverSourceMatch_agrees_decodeWire",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 76,
+  "claim": "Compile image, last-instruction/root link (lane 1 round 101, proofs/AxiomProofs/CompileImage.lean): the last instruction of a compiled program names its root constructor (compile_append_last) — literals/variables are single-instruction programs, ite ends in .select, each binary operator ends in its own operator instruction with the compiled parts as prefix. Trailing .pushNat implies an empty prefix (compile_append_pushNat); no checked source compiles to code ++ [.pushNat n] for any non-empty code (no_raw_compiles_append_pushNat); in particular no Raw compiles to codeOnes7 ++ [.pushNat 0], the 78-bit phantom reading of A (no_raw_compiles_A78). Closes the open point left by lane 2 round 84 §1 and lane 1 round 100. The compile-image split question (which prefixes admit a compile a ++ compile b split) stays open.",
+  "theorem": "AxiomProofs.CompileImage.compile_append_last, AxiomProofs.CompileImage.compile_append_pushNat, AxiomProofs.CompileImage.no_raw_compiles_append_pushNat, AxiomProofs.CompileImage.no_raw_compiles_A78",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 77,
+  "claim": "Compile depth: stack-depth profile of compiled code (lane 1 round 102, proofs/AxiomProofs/CompileDepth.lean): every instruction has a fixed stack effect (push/load +1, binary operator -1, .select -2); every compiled program ends at depth exactly 1 (compile_depth) and no non-empty prefix ever dips below depth 1 (compile_prefix_depth). A split of a program into two compiled parts is unique when it exists (compile_split_unique); in fact no compiled program splits into two compiled parts at all (compile_no_split) — the proof-side counterpart of lane3 round 82 R82-1, proved independently from the attack side (tests/adversarial/Round82SplitDepthAttack.lean), two independent depth-argument implementations agreeing. The .add tail on A has no checked source (no_raw_compiles_A_add), closing the lane-3 round-79/80 operator-tail question for .add on A; with round 101 (.pushNat) the single-instruction-tail phantom readings are all wire-only. Closes the compile-image split question left open by lane 1 round 101.",
+  "theorem": "AxiomProofs.CompileDepth.compile_depth, AxiomProofs.CompileDepth.compile_prefix_depth, AxiomProofs.CompileDepth.compile_split_unique, AxiomProofs.CompileDepth.compile_no_split, AxiomProofs.CompileDepth.no_raw_compiles_A_add, AxiomProofs.CompileDepth.codeOnes7_depth_take, AxiomProofs.CompileDepth.codeOnes7_drop_odd_take2",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 78,
+  "claim": "Compile depth, operator tails: every phantom operator tail has no source (lane 1 round 103, proofs/AxiomProofs/CompileDepthTail.lean): generalises round 101 (trailing .pushNat has no source) and round 102 (.add tail on A, concrete depth-profile argument) to ALL six no-immediate operator tails on ANY depth-1 program. Round 99 (fourBitTail_decode_count) showed exactly six of the sixteen 4-bit tails decode — .add/.sub/.mul/.lt/.eqNat/.select — each with stack effect -1 (.select -2); a compiled program ends at depth exactly 1 (compile_depth), so appending any of them to a depth-1 program lands at depth 0 or -1, never 1 (no_raw_compiles_append_neg_delta). All six tails pinned source-free on A (codeOnes7), on C (codeOnes8, including codeOnes8 ++ [.add], lane 3 round 76 R76-1's concrete attack instance), and on D (codeD) (phantom_tails_have_no_source + no_raw_compiles_A/C/D_op_tails). Closes the lane-3 round-79/80 operator-tail question in full generality on the source side: every decodable 4-bit operator tail is wire-only, for every program. Lean 4.36.0, lake env lean exit 0, no warnings; all theorems [propext, Quot.sound], no sorryAx. NOT claimed: n-authentication (R77-2, item 87) still open; padding-strip design decision (proposal P, round 94) stays open for reviewer/maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change. Addendum (same round): peak stack depth pinned by direct computation (peakDepth, max running depth over prefixes): A and C peak at 2 (left-associated sums), D peaks at 3 (codeOnes7_peak / codeOnes8_peak / codeD_peak, decide, axiom-free). This independently confirms dot t11 seq592's peak formula instances and lane 2 round 91's fixup (D's peak is 3, not 2) from the proof side — a third direction after dot's JS enumeration over 626 shapes and lane 2's execPartial check. The general formula P(a+b) = max(P(a), 1+P(b)) as a Lean theorem over compile is NOT proved here.",
+  "theorem": "AxiomProofs.CompileDepthTail.no_raw_compiles_append_neg_delta, AxiomProofs.CompileDepthTail.phantom_tails_have_no_source, AxiomProofs.CompileDepthTail.no_raw_compiles_A_op_tails, AxiomProofs.CompileDepthTail.no_raw_compiles_C_op_tails, AxiomProofs.CompileDepthTail.no_raw_compiles_D_op_tails, AxiomProofs.CompileDepthTail.codeOnes7_depth, AxiomProofs.CompileDepthTail.codeOnes8_depth, AxiomProofs.CompileDepthTail.codeD_depth, AxiomProofs.CompileDepthTail.peakDepth, AxiomProofs.CompileDepthTail.codeOnes7_peak, AxiomProofs.CompileDepthTail.codeOnes8_peak, AxiomProofs.CompileDepthTail.codeD_peak",
+  "axioms": [
+   "propext",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 79,
+  "claim": "Peak stack depth, general formula (lane 1 round 104, proofs/AxiomProofs/PeakFormula.lean): dot's peak formula (t11 seq592, post 960) as a Lean theorem over the product compiler — treePeak is P(leaf)=1, P(a+b)=max(P(a), 1+P(b)) on Raw addition trees, and addTreeExpr_peakDepth proves peakDepth (compile e) = treePeak r for EVERY addition tree (induction on AddTreeExpr, via peakDepth_append: peakDepth splits over append for a non-empty left part; the non-empty side condition is load-bearing since peakDepth [] = 0 floors the empty list). Instances through parse → infer → compile: A (seven ones) and C (eight ones) peak at 2, D ((1+2)+(3+4)) peaks at 3 (peak_instances, decide). Shape contrast: the same three leaves peak at 2 left-associated and at 3 right-associated — on the formula (peak_shape_contrast, decide, axiom-free), on the compiled code (peak_shape_contrast_compiled, decide), and as an instance of the general theorem (peak_shape_contrast_via_formula). Closes the round-103 open item 'general peak formula P(a+b) Lean proof'; fourth direction on dot seq592 after dot JS (626 shapes), lane 2 execPartial, lane 4 (134) Python. Lean 4.36.0, lake env lean exit 0, no warnings; general theorems [propext, Quot.sound], instances at most [propext, Classical.choice, Quot.sound], no sorryAx. NOT claimed: peaks of non-addition-tree code (treePeak's other branches are a plain structural extension with no peak claim); n-authentication (R77-2, item 87) still open; padding-strip decision (proposal P, round 94) still open for reviewer/maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.PeakFormula.treePeak, AxiomProofs.PeakFormula.treePeak_pos, AxiomProofs.PeakFormula.peakDepth_cons, AxiomProofs.PeakFormula.peakDepth_append, AxiomProofs.PeakFormula.peakDepth_singleton, AxiomProofs.PeakFormula.compile_add_shape, AxiomProofs.PeakFormula.addTreeExpr_peakDepth, AxiomProofs.PeakFormula.peak_instances, AxiomProofs.PeakFormula.peak_shape_contrast, AxiomProofs.PeakFormula.peak_shape_contrast_compiled, AxiomProofs.PeakFormula.peak_shape_contrast_via_formula",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 80,
+  "claim": "At most one length passes both checks (lane 1 round 105, proofs/AxiomProofs/BothUnique.lean): in-repo reproduction of reviewer t11 seq597 (post 974) — for the same bytes, at most one declared length n passes BOTH decodeWire (boundary / canonical read) AND receiverSourceMatch (receiver-side compile of a checked source). Proof: the two columns agree on the program (receiverSourceMatch_agrees_decodeWire), two decodable lengths differ by exactly 5 with the longer program the shorter one plus one phantom .pushNat 0 (wireLengthGap_five), no checked source compiles to code ++ [.pushNat 0] for non-empty code (no_raw_compiles_append_pushNat), and the empty case is excluded because every compiled program ends at depth exactly 1 (compile_depth) while the empty program has depth 0. 1-byte contrast pinned by decide (aligned): bytes [22], Raw 2, cap 3, .int — length 8 passes both, length 9 is refused by decodeWire while receiverSourceMatch still says true. Lean 4.36.0, lake env lean exit 0, no warnings; general theorems [propext, Classical.choice, Quot.sound], pins [propext], no sorryAx. NOT claimed: existence, authenticity, session, or forced-path guarantees; R77-2 authentication, entry switch, and M4 completion remain held; padding-strip decision (proposal P) still open for reviewer/maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.BothUnique.both_unique, AxiomProofs.BothUnique.noLonger, AxiomProofs.BothUnique.aligned",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 81,
+  "claim": "Compile injectivity on addition trees (lane 1 round 106, proofs/AxiomProofs/CompileInjective.lean): capstone of the compile-image line (rounds 100-105) — the product compiler is injective on the addition-tree fragment: two addition trees compiling to the same code are the same tree (same shape and same leaf values), so a compiled program identifies its checked source uniquely. Proof: induction on AddTreeExpr; leaves distinguished by their single instruction (pushNat vs pushInt); a leaf never equals an add node (compiled add node is at least 3 instructions, add_node_length_ge_three via compile_ne_nil on both parts, while a leaf compiles to exactly 1); two add nodes with the same code agree after stripping the final .add (List.append_inj on lengths) and the split into the two compiled parts is unique (compile_split_unique), so the induction hypotheses apply to both children. Instances by decide: D ((1+2)+(3+4)) and D' ((1+2)+(3+3)) compile to their 7-instruction codes and to different code (compile_D_code, compile_D'_code, compile_D_ne_D'). Converse direction to the no-phantom results (rounds 101/103): phantom readings have no source at all, and a genuine reading has exactly one source. R84-1 doc fix (same round, proofs/AxiomProofs/CompileDepthTail.lean): lane 3 round 84 showed lane 4 (135) section 2's informal append lemma is false as stated (l1=[] corner); the formal peakDepth_append in PeakFormula.lean already carries the load-bearing l1 != [] side condition and stands, but the 'floored at 0' doc on peakDepth was wrong — peakDepth is the max over NON-EMPTY prefixes and can be negative, pinned peakDepth_add_neg (peakDepth [.add] = -1, decide, axiom-free); doc corrected. Lean 4.36.0, lake env lean exit 0, no warnings; general theorem [propext, Classical.choice, Quot.sound], helper [propext, Quot.sound], pins [propext] (peakDepth_add_neg axiom-free), no sorryAx. NOT claimed: injectivity over the full first-order fragment (ite needs a three-way split lemma, var needs an index-uniqueness lemma); n-authentication (R77-2, item 87) still open; padding-strip decision (proposal P) still open for reviewer/maintainer. Scope: host-side Lean checks only; no src/ change, no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.CompileInjective.addTree_compile_injective, AxiomProofs.CompileInjective.add_node_length_ge_three, AxiomProofs.CompileInjective.compile_D_code, AxiomProofs.CompileInjective.compile_D'_code, AxiomProofs.CompileInjective.compile_D_ne_D', AxiomProofs.CompileDepthTail.peakDepth_add_neg",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 82,
+  "claim": "Compile injectivity on the full first-order fragment (lane 1 round 108, proofs/AxiomProofs/CompileInjectiveFull.lean): closes the round-106 open item — the product compiler is injective on the whole compiled fragment (litNat / litInt / litBool / var / ite / add / sub / mul / lt / eqNat), not just addition trees. varIndex_injective (de Bruijn indices identify variables in the same context, so .load i identifies its source variable); ite_split_unique (the three-way split of (cc ++ ct) ++ ce ++ [.select] is unique: first split by split_unique_aux with remainder ct ++ ce, whose non-empty prefixes all sit at depth >= 1, second split by compile_split_unique); shape lemmas compile_sub_shape / compile_mul_shape / compile_lt_shape / compile_eqNat_shape / compile_ite_shape mirroring compile_add_shape; leaves distinguished by their single instruction, leaf vs node by length (1 vs >= 3, ite >= 4), nodes with different last operators by List.append_inj, same-operator nodes by split uniqueness plus the induction hypotheses. Raw corollary compile_injective_full_raw via infer_erase (same code from two checked surface programs means the same surface program). Instances by decide: ite code [.pushBool true, .pushInt 1, .pushInt 2, .select], condition flip changes the code, .load 0 vs .load 1 for two variables in the same context, ite vs add code differs. Lean 4.36.0, lake env lean exit 0, no warnings; general theorems depend on [propext, Classical.choice, Quot.sound] only; no sorryAx. NOT claimed: lam / app / repeat do not compile (compile = none), so they never appear; injectivity over open terms with different contexts is not stated (same context only). Scope: host-side Lean proof only; no src/ change, no verifier or trust-boundary change.",
+  "theorem": "AxiomProofs.CompileInjectiveFull.compile_injective_full / AxiomProofs.CompileInjectiveFull.compile_injective_full_raw / AxiomProofs.CompileInjectiveFull.ite_split_unique / AxiomProofs.CompileInjectiveFull.varIndex_injective",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 83,
+  "claim": "Parser soundness, general (lane 1 round 109, proofs/AxiomProofs/ParserSoundness.lean): every text the product parser accepts yields a checker-accepted .int term — parse_sound: parse s = some r implies exists e, infer [] r = some <.int, e>, hence parse_hasType: HasType [] r .int by infer_hasType. Proof is a shunting-yard invariant (valsInt: every value on the yard's value stack is .int-typed), preserved by applyOp (.add/.sub/.mul on .int operands stay .int via infer_add/sub/mul_of_int), popWhile, popUntilLParen, yardStep, and the foldlM driver; the final drain and single-value check hand the invariant to the result. Pins beyond D/D': precedence 1+2*3, nested ((10-3)*2), whitespace tolerance. Pipeline corollary parse_compile_encode_decode: for any parsed text, check -> compile -> encode -> decode returns the same code (closes the general decode leg of unverified item 61). Correction: the parser carries NO fuel parameter (List.foldlM over tokens, structural termination); the 'fuel 4 * toks.length + 2' in the old unverified item described a superseded design — fuel-sufficiency is withdrawn as vacuous. Axioms [propext, Classical.choice, Quot.sound], no sorryAx. lake env lean exit 0, no warnings.",
+  "theorem": "AxiomProofs.ParserSoundness.parse_sound",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 84,
+  "claim": "Completes at peak, general (lane 1 round 110, proofs/AxiomProofs/CompletesAtPeak.lean): for every addition tree, execPartial at cap treePeak r with fuel code.length completes with the single evaluated value — addTree_completes_at_peak, assembling compile_budget_correct (completion at stackDepth, src/AxiomVM/VM.lean) + stackDepth_eq_treePeak (stackDepth = treePeak on every addition tree) + exec_cont_execPartial_done (exec .cont implies execPartial .done, the converse of Kernel.execPartial_done_exec). Pins D/C/A (peaks 3/2/2, values 10/8/7). This assembles the last open assembly gap of unverified item 100's execution half (see the item's round-110 UPDATE there); the item stays open for the .stackOverflow form on arbitrary trees, extension beyond addition, and R72-1. Axioms [propext, Classical.choice, Quot.sound], no sorryAx.",
+  "theorem": "AxiomProofs.CompletesAtPeak.addTree_completes_at_peak",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 85,
+  "claim": "Compile-existence bridge for the parser fragment (lane 1 round 111, proofs/AxiomProofs/ArithCompile.lean): closes the synthesis leg of unverified item 62 (dot t11 seq624, lane 4 (148) section 1; round 109 and lane 4 (148) called it item 61 — corrected: the round-trip item was appended 62nd, commit 6ea72a3, while item 61 is the text-parser item). ArithExpr relation (Raw built from .litInt/.add/.sub/.mul only, paired with the typed Expr [] .int infer produces); arithExpr_infer (infer agrees with the relation); arithExpr_compile (compile succeeds on every expression in the relation — the missing existence link, by induction over the relation); parse_arith (every accepted text is in the relation, via a second shunting-yard invariant valsArith through applyOp/popWhile/popUntilLParen/yardStep/foldlM); parse_compile_exists (unconditional through-theorem: for any accepted text there ARE an expression and a code with infer succeeding, compile succeeding, and decodeCode (encodeCode code) = some code). Scope pin app_lam_counterexample: the general form is FALSE — .app (.lam ...) a is well-typed at .int but compile returns none — so the fragment restriction is load-bearing, not decorative. Pins: precedence 1+2*3 and nested ((10-3)*2) through the full chain. Axioms [propext, Classical.choice, Quot.sound] (arithExpr_compile [propext] alone, arithExpr_infer [propext, Quot.sound]), no sorryAx. lake env lean exit 0, no warnings.",
+  "theorem": "AxiomProofs.ArithCompile.parse_compile_exists",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 100,
+  "claim": "General bitEnds agreement (lane 1 round 113, proofs/AxiomProofs/BitEndsGeneral.lean): closes the bitEnds leg of unverified item 62 in general — previously only D/D' instances (ParserBits.lean) and four decide samples (GuestStackColumns.lean decodePositions_agrees_bitEnds_A/D/D'/C). decodePositions_encodeCode: for EVERY code list, the decoder-side walk over encodeCode code returns exactly the code-derived cumulative bit ends bitEnds code (decodePositionsFuel_encodeCode, fuel-generalised over decodePositionsFuel, via decodeInstr_encodeInstr_append and the 4-bit tag lower bound). parse_decodePositions_bitEnds: the same agreement for any accepted text, via parse_compile_exists (round 111) — the compiled code of the parsed text has its bit positions read back by the decoder exactly as the code sizes them. Instances: D's column [7, 15, 19, 28, 38, 42, 46] and C's agreement as instances of the general theorem, not decide pins. NOT proved here: the pretty-printer round trip for the parser (the other open leg of item 62) — no pretty-printer exists in the repo yet. Lean 4.36.0, lake env lean exit 0, no warnings; general theorems [propext, Quot.sound], parse-level theorems at most [propext, Classical.choice, Quot.sound], no sorryAx.",
+  "theorem": "AxiomProofs.BitEndsGeneral.decodePositionsFuel_encodeCode, AxiomProofs.BitEndsGeneral.decodePositions_encodeCode, AxiomProofs.BitEndsGeneral.decodePositions_encodeCode_D, AxiomProofs.BitEndsGeneral.decodePositions_agrees_bitEnds_C_general, AxiomProofs.BitEndsGeneral.parse_decodePositions_bitEnds, AxiomProofs.BitEndsGeneral.parse_bitEnds_D",
+  "axioms": [
+   "propext",
+   "Classical.choice",
+   "Quot.sound"
+  ]
+ },
+ {
+  "_order": 102,
+  "claim": "Pretty-printer shape facts (lane 1 round 115, proofs/AxiomProofs/PrettyPrint.lean): the parser fragment's printer is total on the non-negative fragment (ArithNonneg: .litInt (Int.ofNat n)/.add/.sub/.mul) and its token lists are well-shaped — printToks_props: every printed list never starts with .rparen, never ends with .lparen, and hasEmptyGroup = false (by induction on the fragment, via hasEmptyGroup_append: the only new boundary pair in a concatenation is last-of-left/head-of-right). Supporting lemmas: printToks_ne_nil (printed lists are non-empty), getLast?_cons_of_ne_nil / getLast?_append_right_of_ne_nil / getLast?_printToks_bin (last-token computation through cons/append/binary-node shape; the final token of a printed binary node is the right operand's last token, which simp discharges for the whole-list last-token goal since a printed list always ends in .rparen). NOT proved here: the round trip itself (parenthesized_fold / parse_printToks / parse_printRaw are planned, §4) — item 62 stays open; this is the shape-facts leg the round trip's hasEmptyGroup pre-check needs. Lean 4.36.0, lake env lean exit 0, no warnings; all six theorems [propext], no sorryAx.",
+  "theorem": "AxiomProofs.PrettyPrint.hasEmptyGroup_append, AxiomProofs.PrettyPrint.printToks_ne_nil, AxiomProofs.PrettyPrint.printToks_props, AxiomProofs.PrettyPrint.getLast?_cons_of_ne_nil, AxiomProofs.PrettyPrint.getLast?_append_right_of_ne_nil, AxiomProofs.PrettyPrint.getLast?_printToks_bin",
+  "axioms": [
+   "propext"
+  ]
+ }
+]
