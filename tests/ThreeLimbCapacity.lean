@@ -12,3 +12,11 @@ theorem product (x y : Nat) (hx : x < 2^192) (hy : y < 2^192) :
 example : 10^115 ≤ (2^192 - 1 : Nat) * (2^192 - 1) := by decide
 
 end ThreeLimbCapacity
+
+namespace ThreeLimbCapacity
+
+/-- Each partial product precedes its row carry, which fits in six limbs. -/
+theorem threeLimbIndex (i j n : Nat) (hi : i < 3) (hj : j < n) (hn : n ≤ 3) :
+    i+j < i+n ∧ i+n < 6 := by omega
+
+end ThreeLimbCapacity
