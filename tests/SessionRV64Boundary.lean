@@ -358,3 +358,20 @@ theorem rvUtf8Extent (used width : Nat) (w : 1 ≤ width ∧ width ≤ 4)
   omega
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Atomic owner word after a release request. Zero denotes unlocked. -/
+def rvReleaseOwner (owner caller : Nat) : Nat :=
+  if owner = caller then 0 else owner
+
+theorem rvForeignReleasePreservesOwner (owner caller : Nat) (h : owner ≠ caller) :
+    rvReleaseOwner owner caller = owner := by
+  simp [rvReleaseOwner, h]
+
+/-- Two serialized acquire attempts without an intervening release. -/
+theorem rvSecondAcquireBlocked (owner first : Nat) (h : first ≠ 0) :
+    (if owner = 0 then first else owner) ≠ 0 := by
+  split <;> omega
+
+end SessionRV64Boundary
