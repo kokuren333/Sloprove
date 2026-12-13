@@ -95,3 +95,20 @@ example : runAdd 9 (.litInt 9) = none := by decide
 example : runAdd 4 (.litInt 5) = some (3, true, true, some 9) := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- The 19-digit magnitude fits, but its prefixed decimal may exceed UInt64. -/
+theorem signedOffset (x : Int) (lo : -(2^63) ≤ x) (hi : x < 2^63) :
+    let m := (x.natAbs : Int)
+    let b := (10: Int)^19
+    m < b ∧ 2^63 ≤ b ∧ b + m < 2*b ∧
+    (if x < 0 then b - (b + m) else (b + m) - b) = x := by
+  dsimp
+  split <;> omega
+
+example : (10:Nat)^19 + 2^63 > 2^64 ∧
+    trace (.litInt (-(2^63))) 0 = none ∧
+    trace (.litInt (2^63-1)) 0 = none := by decide
+
+end SessionRV64Boundary
