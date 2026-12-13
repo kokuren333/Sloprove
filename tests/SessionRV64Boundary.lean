@@ -256,3 +256,19 @@ theorem rvLimbExtent (n i : Nat) (h : n ≤ 2147483647) (hi : i < n) :
 example : 24 + 131069 * 8 = 1048576 ∧ 1048576 < 24 + 131070 * 8 := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- In the negative shared range, only the last atomic drop reaches zero. -/
+theorem rvSharedDrop (rc : Int) (active : -1610612736 < rc) (mt : rc < 0) :
+    -1610612736 < rc + 1 ∧ rc + 1 ≤ 0 ∧ (rc + 1 = 0 ↔ rc = -1) := by
+  omega
+
+/-- The intrusive deletion list splits a checked address across two fields. -/
+theorem rvDeleteLink (p : Nat) (h : p < 2^48) :
+    (p / 2^32) % 2^16 * 2^32 + p % 2^32 = p := by
+  omega
+
+example : (2^48 : Nat) / 2^32 % 2^16 = 0 := by decide
+
+end SessionRV64Boundary
