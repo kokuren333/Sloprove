@@ -471,3 +471,142 @@ example : restored true = (2,0,[zeroStack,zeroStack],[zeroStack]) := by rfl
 #print axioms scheduled
 #print axioms rollback
 end AxiomVM.Kernel.SingleIssuer
+
+namespace AxiomVM.Kernel.SingleIssuer
+open AxiomLang
+variable {v : List Value}
+
+-- Split the request stream at any boundary. Only the current cell crosses it.
+theorem checkpoint (raw : Raw) (k f : Nat) (xs ys : List Cmd) :
+    let a := run raw k (.fresh (v:=v) f) xs
+    let b := run raw k a.cell ys
+    let os := a.commits ++ b.commits
+    left b.cell + (a.audit + b.audit) + (a.work + b.work) = f ∧
+    record b.cell = os ∧ os.length ≤ a.grants + b.grants ∧
+    a.grants + b.grants ≤ 1 ∧
+    (a.grants + b.grants = 1 →
+      let z := run raw k b.cell (drain b.cell)
+      os ++ z.commits = [v] ∧ z.cell = .sealed v (left z.cell) ∧
+      left z.cell + a.audit + b.audit + z.audit + a.work + b.work + z.work = f) := by
+  dsimp only
+  obtain ⟨h,g,r,t⟩ := many raw k (.fresh (v:=v) f) xs
+  generalize run raw k (.fresh (v:=v) f) xs = a at *
+  obtain ⟨i,j,l,m⟩ := many raw k a.cell ys
+  generalize run raw k a.cell ys = b at *
+  change left a.cell + a.audit + a.work = f at h
+  change issued a.cell = 0 + a.grants at g
+  rw [Nat.zero_add] at g
+  change record a.cell = [] ++ a.commits at r
+  rw [List.nil_append] at r
+  rw [r] at l
+  rw [g] at j
+  have bd (c : Cell v) : (record c).length ≤ issued c ∧ issued c ≤ 1 := by
+    cases c <;> simp [record,issued]
+  have u := bd b.cell
+  rw [l,j] at u
+  refine ⟨by omega,l,u.1,u.2,?_⟩
+  intro ok
+  rw [ok] at j
+  cases e : b.cell with
+  | fresh | failed => simp [e,issued] at j
+  | active s =>
+    simp [e,record] at l
+    rw [← i,e] at h; simp only [left] at h
+    simp [drain,run,step,(finalCall s).1,emitted,l.1,l.2,left]
+    have := s.funded
+    omega
+  | sealed x rem =>
+    simp [e,record] at l
+    have eq : x = v := by
+      have mem : x ∈ a.commits ++ b.commits := by rw [← l]; simp
+      exact (List.mem_append.mp mem).elim (t x) (m x)
+    subst x
+    rw [← i,e] at h; simp only [left] at h
+    simp [drain,run,left,← l]
+    omega
+
+-- A failed attempt preserves the VM position, not the previous spending rights.
+theorem paid (raw : Raw) (k : Nat) (s : Bank v) (g b q : Nat) (a : Change s)
+    (ok : retry s g b q = some a) (fail : a.event = .failed) :
+    step raw k (.active s) (.call (.rehold g b q)) =
+      ⟨.active a.next,a.audit,0,0,[]⟩ ∧
+    a.next.root = s.root ∧ a.next.cur = s.cur ∧
+    a.next.fuel + a.audit = s.fuel ∧ a.next.extra + 1 = s.extra ∧
+    step raw k (.active a.next) (.call (.resume s.rev)) = {cell := .active a.next} ∧
+    step raw k (.active a.next) (.call (.resume a.next.rev)) =
+      ⟨.sealed v (s.fuel-a.audit-cost s.cur),0,cost s.cur,0,[v]⟩ := by
+  obtain ⟨cur,root,w⟩ := a.saved fail
+  have l := a.ledger
+  rw [w,Nat.add_zero] at l
+  have ne : s.rev ≠ a.next.rev := by rw [a.stamp]; omega
+  refine ⟨by simp [step,dispatch,ok,fail,w,emitted],root,cur,l,a.count,?_,?_⟩
+  · simp [step,(stale a.next s.rev b q ne).2,emitted]
+  · have h : s.fuel-a.audit = a.next.fuel := by omega
+    simp [step,(finalCall a.next).1,emitted,cur,h]
+
+-- All strict cut positions, including zero. Hold runs from the root.
+theorem atCut (raw : Raw) (k : Nat) (s : Bank v) (q : Nat)
+    (room : 0 < s.extra) (fits : cost s.root ≤ s.fuel) (lt : q < cost s.root) :
+    ∃ t : Bank v,
+      step raw k (.active s) (.call (.rehold s.rev s.root.p.maxStack q)) =
+        ⟨.active t,0,q,0,[]⟩ ∧
+      t.rev = s.rev+1 ∧ cost t.cur + q = cost s.root ∧
+      step raw k (.active t) (.call (.resume t.rev)) =
+        ⟨.sealed v (s.fuel-cost s.root),0,cost t.cur,0,[v]⟩ := by
+  let a := install s s.root 0 q room fits (Nat.le_refl _) lt
+  have e : retry s s.rev s.root.p.maxStack q = some a := by
+    simp [retry,room,lt,fits,a]
+  have len : cost a.next.cur + q = cost s.root := (slice s.root q lt).2.1
+  refine ⟨a.next,?_,a.stamp,len,?_⟩
+  · simp [step,dispatch,e]; exact ⟨rfl,rfl,rfl⟩
+  · have sub : a.next.fuel - cost a.next.cur = s.fuel-cost s.root := by
+      have l : a.next.fuel + 0 + q = s.fuel := a.ledger
+      omega
+    simp [step,(finalCall a.next).1,emitted,sub]
+
+-- Changing the order changes fees even with one identical result.
+def orderProbe (rs : List Cmd) := observe (.add (.litInt 0) (.litInt 3)) [.int 3] 10 2
+  ([.issue,.call (.rehold 0 9 1)] ++ rs)
+def badCap := Cmd.call (.rehold 1 1 2)
+def endAt (n : Nat) := Cmd.call (.resume n)
+example : orderProbe [badCap,badCap,endAt 1] = (1,5,1,4,[],[]) := by rfl
+example : orderProbe [badCap,badCap,endAt 1,endAt 2] =
+    (1,5,3,2,[[.int 3]],[[.int 3]]) := by rfl
+example : orderProbe [endAt 1,badCap,endAt 2] =
+    (1,3,3,4,[[.int 3]],[[.int 3]]) := by rfl
+#eval orderProbe [badCap,badCap,endAt 1]
+#eval orderProbe [badCap,badCap,endAt 1,endAt 2]
+#eval orderProbe [endAt 1,badCap,endAt 2]
+#print axioms checkpoint
+#print axioms paid
+#print axioms atCut
+
+-- A rollback before the sole completion can erase fees without a duplicate output.
+def feeFork (old : Bool) :=
+  let raw := Raw.add (.litInt 0) (.litInt 3)
+  let a := run raw 2 (.fresh (v:=[.int 3]) 10) [.issue,.call (.rehold 0 9 1)]
+  let b := step raw 2 a.cell badCap
+  let c := if old then a.cell else b.cell
+  let z := run raw 2 c (drain c)
+  (a.audit+b.audit+z.audit,a.work+b.work+z.work,left z.cell,
+    a.commits++b.commits++z.commits,record z.cell)
+
+example : feeFork false = (5,3,2,[[.int 3]],[[.int 3]]) := by rfl
+example : feeFork true = (5,3,4,[[.int 3]],[[.int 3]]) := by rfl
+#eval feeFork false
+#eval feeFork true
+
+theorem lostFee (raw : Raw) (k : Nat) (s : Bank v) (a : Change s)
+    (fail : a.event = .failed) (positive : 0 < a.audit) :
+    let x := step raw k (.active s) (.call (.resume s.rev))
+    let y := step raw k (.active a.next) (.call (.resume a.next.rev))
+    x.commits = y.commits ∧ record x.cell = record y.cell ∧
+    left x.cell = left y.cell + a.audit ∧ left x.cell + a.audit + x.work > s.fuel := by
+  obtain ⟨c,_,w⟩ := a.saved fail
+  have := a.ledger
+  have fund := a.next.funded
+  simp [step,(finalCall s).1,(finalCall a.next).1,c,left,record]
+  rw [c] at fund
+  omega
+#print axioms lostFee
+end AxiomVM.Kernel.SingleIssuer
