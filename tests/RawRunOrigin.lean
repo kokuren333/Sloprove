@@ -135,3 +135,21 @@ theorem binaryAdmission (x y : Int) (q t b : Nat) :
 
 #print axioms binaryAdmission
 end RawRunOrigin
+
+namespace RawRunOrigin
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+/-- The signed product in mulCompletion fits the wire format without narrowing. -/
+theorem mulWire (x y : Int) (h : x.natAbs + y.natAbs ≤ 17) :
+    (x*y).natAbs ≤ 72 ∧ packValue (.int (x*y)) = some (.int64 (x*y)) := by
+  have bound : (x*y).natAbs ≤ 72 := by
+    rw [Int.natAbs_mul]
+    have m := Nat.mul_le_mul h h
+    generalize x.natAbs = a, y.natAbs = b at *
+    rcases Nat.le_total a b with e | e <;>
+      obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le e <;>
+      simp only [Nat.mul_add, Nat.mul_comm] at m ⊢ <;> omega
+  exact ⟨bound, by simp only [packValue, ite_eq_left (show -(2^63) ≤ x*y ∧ x*y < 2^63 by omega)]⟩
+
+#print axioms mulWire
+end RawRunOrigin
