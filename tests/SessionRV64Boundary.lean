@@ -145,3 +145,24 @@ example : trace (.litInt ((2^128 : Int) - (-19))) 0 = none ∧
       some (0,1,[]) := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Reading a magnitude bit with the negated signed multiplicand cached. -/
+theorem mulPrefix (x p r : Int) (hr : r = x * p) :
+    r + r = x * (p + p) ∧
+    (r + r) - (-x) = x * (p + p + 1) := by
+  rw [hr, Int.mul_add, Int.mul_add, Int.mul_add, Int.mul_one]
+  omega
+
+theorem mulNegativePrefix (x p : Int) :
+    (-x) * p = x * (-p) := by rw [Int.neg_mul, Int.mul_neg]
+
+example : (-1 : Int) * 2147483648 = -2147483648 ∧
+    (-1 : Int) * (-2147483648) = 2147483648 ∧
+    ((2^64 + 1 : Int) * (1 - 2^64)) = 1 - 2^128 := by decide
+
+example : trace (.litInt ((2^64 + 19 : Int) * 1)) 0 = none ∧
+    trace (.litInt ((2^64 + 19 : Int) * 0)) 0 = some (0,1,[]) := by decide
+
+end SessionRV64Boundary
