@@ -52,6 +52,22 @@ theorem exactRun (r : Raw) (q t b : Nat) :
 
 #print axioms origin
 #print axioms exactRun
+
+/-- At quantum one the third instruction changes a pending product into
+    a completed signed result, even if one operand is zero. -/
+theorem mulCompletion (x y : Int) (h : x.natAbs + y.natAbs ≤ 17) :
+    let report := fun b => (sessionRunRaw 1 3 b (.mul (.litInt x) (.litInt y))).map
+      (fun p => (p.2, p.1.ready.length, p.1.finished, p.1.trapped))
+    report 2 = some (2, 1, [], []) ∧
+    report 3 = some (3, 0, [(1, [.int (x*y)])], []) := by
+  have w : x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+  dsimp only
+  rw [exactRun, exactRun]
+  simp only [checkClosedWeighted, Raw.weight, sessionCap, w, ite_true]
+  exact ⟨rfl, rfl⟩
+
+#print axioms mulCompletion
+
 end RawRunOrigin
 
 namespace RawRunOrigin
