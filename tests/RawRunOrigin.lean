@@ -72,3 +72,30 @@ theorem swappedReport :
 
 #print axioms swappedReport
 end RawRunOrigin
+
+namespace RawRunOrigin
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+/-- A fresh Raw run cannot return the zero process limit of direct boot probe 16. -/
+theorem rawProcessLimit (r : Raw) (q t b : Nat) (out : KernelState × Nat)
+    (h : sessionRunRaw q t b r = some out) : out.1.maxProcesses = 1 := by
+  have keep (n fuel : Nat) (st : KernelState) :
+      (runBudget q n fuel st).1.maxProcesses = st.maxProcesses := by
+    induction n generalizing fuel st with
+    | zero => rfl
+    | succ n ih =>
+      cases fuel with
+      | zero => rfl
+      | succ k =>
+        rw [runBudget]
+        exact (ih _ _).trans (tick_spawnBounds _ st).1
+  rw [exactRun] at h
+  cases hc : (checkClosedWeighted sessionCap .int r).bind compile with
+  | none => simp [hc] at h
+  | some code =>
+    rw [hc] at h
+    cases h
+    exact keep t b (artifactState code)
+
+#print axioms rawProcessLimit
+end RawRunOrigin
