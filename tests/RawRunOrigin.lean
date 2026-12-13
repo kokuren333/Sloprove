@@ -99,3 +99,23 @@ theorem rawProcessLimit (r : Raw) (q t b : Nat) (out : KernelState × Nat)
 
 #print axioms rawProcessLimit
 end RawRunOrigin
+
+namespace RawRunOrigin
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+/-- Fresh integer addition and multiplication share an exact admission boundary,
+    even if the result cancels or one factor is zero. -/
+theorem binaryAdmission (x y : Int) (q t b : Nat) :
+    let accepted := decide (x.natAbs + y.natAbs ≤ 17)
+    (sessionRunRaw q t b (.add (.litInt x) (.litInt y))).isSome = accepted ∧
+    (sessionRunRaw q t b (.mul (.litInt x) (.litInt y))).isSome = accepted := by
+  rw [exactRun, exactRun]
+  by_cases h : x.natAbs + y.natAbs ≤ 17
+  · have w : x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp only [checkClosedWeighted, Raw.weight, sessionCap, w, ite_true, decide_eq_true h]
+    exact ⟨rfl, rfl⟩
+  · have w : ¬ x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp [checkClosedWeighted, Raw.weight, sessionCap, w, h]
+
+#print axioms binaryAdmission
+end RawRunOrigin
