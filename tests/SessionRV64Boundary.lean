@@ -186,3 +186,26 @@ example : trace (.litInt ((2^64 + 19 : Int) * 1)) 0 = none ∧
     trace (.litInt ((2^64 + 19 : Int) * 0)) 0 = some (0,1,[]) := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- A limb multiply with an existing digit and incoming carry fits UInt128. -/
+theorem rowMulBound (a b d c : Nat)
+    (ha : a < 2^64) (hb : b < 2^64) (hd : d < 2^64) (hc : c < 2^64) :
+    a*b + d + c < 2^128 ∧ (a*b + d + c) / 2^64 < 2^64 := by
+  have h := Nat.mul_le_mul (show a ≤ 2^64 - 1 by omega)
+    (show b ≤ 2^64 - 1 by omega)
+  omega
+
+theorem rowMulSplit (t : Nat) : t % 2^64 + 2^64 * (t / 2^64) = t :=
+  Nat.mod_add_div t _
+
+example : ((2^128 - 1 : Int) * (2^128 + 1)) = 2^256 - 1 ∧
+    (-(2^128 : Int)) * (2^128 + 1) = -(2^256 + 2^128) := by decide
+
+example : trace (.litInt ((2^128 - 1 : Int) * (2^128 + 1) - (2^256 - 20))) 0 =
+    some (0,1,[]) ∧
+    trace (.litInt ((2^128 - 1 : Int) * (2^128 + 1) - (2^256 - 21))) 0 =
+    none := by decide
+
+end SessionRV64Boundary
