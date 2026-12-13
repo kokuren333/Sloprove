@@ -488,3 +488,151 @@ theorem entryBoundary :
 
 #print axioms entryBoundary
 end ReholdSettlement.Reserved
+
+namespace ReholdSettlement.Reserved
+open AxiomLang AxiomVM AxiomVM.Kernel
+variable {c : List Instr} {p : Policy} {v : List Value} {pid : Nat}
+
+-- One authoritative sequential state. Owner authentication is external.
+structure Ticket (c : List Instr) (p : Policy) (v : List Value) (pid : Nat) where
+  s : Slot c
+  bs : BootSession
+  f : Nat
+  K : Nat
+  h : Held
+  ps : List Process
+  held : s.k = some h
+  head : bs.rs.st.ready = imageOf s h pid :: ps
+  left : 0 < K
+  done : finish p s f = .commit v
+
+def bindHead (p : Policy) (v : List Value) (pid : Nat) (s : Slot c)
+    (bs : BootSession) (f K : Nat) : Option (Ticket c p v pid) :=
+  match e : s.k, r : bs.rs.st.ready with
+  | some h, x :: ps =>
+    if ok : x = imageOf s h pid ∧ 0 < K ∧ finish p s f = .commit v then
+      some ⟨s,bs,f,K,h,ps,e,by rw [r,ok.1],ok.2.1,ok.2.2⟩
+    else none
+  | _, _ => none
+
+def replaceHead (t : Ticket c p v pid) (s : Slot c) (h : Held) : KernelState :=
+  { t.bs.rs.st with ready := imageOf s h pid :: t.ps }
+
+-- None means no transaction. A charged trap/drop returns some with the old image.
+def stage (t : Ticket c p v pid) (a : Ask) : Option (Ticket c p v pid) :=
+  if allow p t.s t.f t.K v a then
+    let d := act p t.s t.f a.op
+    d.next.k.bind fun h =>
+      (if d.event = .hold then bootSession (replaceHead t d.next h) else some t.bs).bind
+        fun bs => bindHead p v pid d.next bs (t.f-d.fee) (t.K-1)
+  else none
+
+theorem installed (t u : Ticket c p v pid) (a : Ask) (ok : stage t a = some u) :
+    let d := act p t.s t.f a.op
+    allow p t.s t.f t.K v a = true ∧ u.s = d.next ∧
+    u.f + d.fee = t.f ∧ u.K + 1 = t.K ∧
+    (d.event = .hold → u.bs.rs.st = replaceHead t d.next u.h) ∧
+    (d.event ≠ .hold → u.bs = t.bs) := by
+  let d := act p t.s t.f a.op
+  have cost := d.ok.2.1
+  have left := t.left
+  unfold stage at ok
+  split at ok
+  case isFalse => contradiction
+  rename_i pass
+  simp only [Option.bind_eq_some_iff] at ok
+  obtain ⟨h,e,bs,b,r⟩ := ok
+  simp only [bindHead] at r
+  split at r
+  · rename_i k x ps ek _
+    have eq := Option.some.inj (ek.symm.trans e)
+    subst k
+    split at r
+    · cases r
+      refine ⟨pass,rfl,Nat.sub_add_cancel cost,Nat.sub_add_cancel left,?_,?_⟩
+      · intro hold
+        rw [ite_eq_left hold] at b
+        unfold bootSession at b
+        split at b <;> cases b
+        rfl
+      · intro other
+        rw [ite_eq_right other] at b
+        exact (Option.some.inj b).symm
+    · contradiction
+  · contradiction
+
+def retryAll (t : Ticket c p v pid) (as : List Ask) : Ticket c p v pid :=
+  as.foldl (fun x a => (stage x a).getD x) t
+
+inductive Account (c : List Instr) (p : Policy) (v : List Value) (pid : Nat)
+  | pending (t : Ticket c p v pid)
+  | spent (st : KernelState) (s : Slot c) (f K : Nat)
+
+def redeem (x : Account c p v pid) (owner : Bool) (g b : Nat) : Account c p v pid :=
+  match x with
+  | .pending t =>
+    if owner && decide (g = t.s.g ∧ b = t.s.b) then
+      let (st,u) := runBootSession t.h.code.length 1 t.f t.bs
+      .spent st (shut t.s t.s.b) (t.f-u) (t.K-1)
+    else x
+  | .spent .. => x
+
+theorem settle (t : Ticket c p v pid) :
+    redeem (.pending t) true t.s.g t.s.b =
+      .spent (completed t.bs.rs.st t.ps pid v) (shut t.s t.s.b)
+        (t.f-t.h.code.length) (t.K-1) ∧
+    t.h.code.length ≤ t.f ∧ (shut t.s t.s.b).k = none := by
+  have out := sessionCost p t.s t.h pid t.f t.bs t.ps v t.held t.head t.done
+  exact ⟨by simp [redeem,out.1], ((direct p t.s t.h t.f v t.held).mp t.done).2,rfl⟩
+
+theorem consumed (t : Ticket c p v pid) (as : List Ask) (owner : Bool) (g b : Nat) :
+    let u := retryAll t as
+    let y := redeem (.pending u) true u.s.g u.s.b
+    redeem y owner g b = y := by
+  dsimp only
+  rw [(settle _).1]
+  rfl
+
+theorem preserved (t u : Ticket c p v pid) (a : Ask) (ok : stage t a = some u)
+    (fail : (∃ z, (act p t.s t.f a.op).event = .trap z) ∨
+            (∃ w, (act p t.s t.f a.op).event = .drop w)) :
+    u.s = t.s ∧ u.bs = t.bs := by
+  obtain ⟨_,next,_,_,_,same⟩ := installed t u a ok
+  exact ⟨next.trans ((retryFacts p t.s t.f a.g a.b a.q).2 fail),same (by grind)⟩
+
+def sample (p : Policy) (f K : Nat) (as : List Ask) := do
+  let bs ← checkedSuffix
+  let t ← bindHead p zero 1 initial bs f K
+  let u := retryAll t as
+  let y := redeem (.pending u) true u.s.g u.s.b
+  let .spent st s fuel slots := redeem y true u.s.g u.s.b | none
+  return (u.s.g,u.s.b,u.f,u.K,u.h.code.length,st.finished,s.g,fuel,slots)
+
+theorem sequenceBoundary :
+    let hold : Ask := ⟨true,1,2,2⟩
+    let trap : Ask := ⟨true,1,1,3⟩
+    let old := some (1,9,2,2,2,[(1,zero)],2,0,1)
+    sample .refund 2 2 [⟨true,1,2,0⟩] = old ∧
+    sample .refund 2 2 [hold] = old ∧
+    sample .refund 3 1 [hold] = some (1,9,3,1,2,[(1,zero)],2,1,0) ∧
+    sample .full 4 2 [trap] = some (1,9,4,2,2,[(1,zero)],2,2,1) ∧
+    sample .refund 4 2 [trap] = some (1,9,2,1,2,[(1,zero)],2,0,0) ∧
+    sample .refund 5 2 [⟨true,1,2,3⟩] = some (1,9,2,1,2,[(1,zero)],2,0,0) ∧
+    sample .refund 5 3 [hold,hold,⟨true,2,2,1⟩] =
+      some (3,2,2,1,2,[(1,zero)],4,0,0) := by
+  dsimp only
+  repeat' first | apply And.intro | rfl
+
+theorem refused (t : Ticket c p v pid) (owner : Bool) (g b : Nat)
+    (bad : owner = false ∨ g ≠ t.s.g ∨ b ≠ t.s.b) :
+    redeem (.pending t) owner g b = .pending t := by
+  simp only [redeem]
+  split <;> grind
+
+#print axioms refused
+#print axioms installed
+#print axioms preserved
+#print axioms settle
+#print axioms consumed
+#print axioms sequenceBoundary
+end ReholdSettlement.Reserved
