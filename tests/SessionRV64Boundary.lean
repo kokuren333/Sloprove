@@ -467,3 +467,19 @@ theorem rvUvAdjacentMiss :
     (1 : Nat) ≠ 2 ∧ (2 : Nat) ≠ 1 ∧ (1 : Nat) ≠ 3 ∧ (1 : Nat) = 1 := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Sequential model of a successful owner CAS followed by a competing CAS.
+A failed acquire leaves the token unchanged, as does a foreign release. -/
+theorem rvLoopExclusive (a b : Nat) (ha : a ≠ 0) (hb : b ≠ a) :
+    let cas := fun (owner expected next : Nat) => if owner = expected then next else owner
+    let held := cas 0 0 a
+    cas held 0 b = a ∧ cas held b 0 = a ∧ cas held a 0 = 0 := by
+  simp [ha, Ne.symm hb]
+
+/-- Reusing a TLS token lets a different caller release the lock. -/
+theorem rvLoopAlias (a b : Nat) (same : a = b) :
+    (if a = b then 0 else a) = 0 := by simp [same]
+
+end SessionRV64Boundary
