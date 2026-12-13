@@ -237,3 +237,22 @@ example : trace (.mul (.litInt 0) (.litInt 0)) 3 = some (3,0,[]) ∧
     trace (.mul (.litInt 0) (.litInt (-(2^192)))) 3 = none ∧
     trace (.mul (.litInt 0) (.litBool true)) 3 = none := by decide
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- First-fit scan ending at stop, in units of 16 bytes. -/
+theorem rvBlockExtent (n stop : Nat) (h : 8 ≤ n) (cap : stop ≤ 65536)
+    (room : (n + 15) / 16 ≤ stop) :
+    let start := stop - (n + 15) / 16
+    start < stop ∧ start * 16 + n ≤ stop * 16 ∧ stop * 16 ≤ 1048576 ∧
+    stop * 16 < start * 16 + n + 16 := by
+  dsimp
+  omega
+
+theorem rvLimbExtent (n i : Nat) (h : n ≤ 2147483647) (hi : i < n) :
+    24 + i * 8 + 8 ≤ 24 + n * 8 ∧ 24 + n * 8 < 2^64 := by
+  omega
+
+example : 24 + 131069 * 8 = 1048576 ∧ 1048576 < 24 + 131070 * 8 := by decide
+
+end SessionRV64Boundary
