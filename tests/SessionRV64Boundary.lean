@@ -209,3 +209,48 @@ example : trace (.litInt ((2^128 - 1 : Int) * (2^128 + 1) - (2^256 - 20))) 0 =
     none := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- A serialized cold call rechecks publication after taking the lock. -/
+private def publishOnce (slot : Option Nat) (fresh : Nat) : Option Nat :=
+  match slot with
+  | none => some fresh
+  | some n => some n
+
+theorem publishedStable (slot : Option Nat) (first later : Nat) :
+    publishOnce (publishOnce slot first) later = publishOnce slot first := by
+  cases slot <;> rfl
+
+example : ((2^192 - 1 : Int) * (2^192 + 1)) = (2^192 * 2^192) - 1 ∧
+    (-(2^192 : Int)) * (2^192 + 1) = -((2^192 * 2^192) + 2^192) := by decide
+
+example : trace (.litInt ((2^192 - 1 : Int) * (2^192 + 1) - ((2^192 * 2^192) - 20))) 0 =
+    some (0,1,[]) ∧
+    trace (.litInt ((2^192 - 1 : Int) * (2^192 + 1) - ((2^192 * 2^192) - 21))) 0 =
+    none := by decide
+
+#print axioms publishedStable
+#print axioms rowMulBound
+#print axioms rowMulSplit
+
+end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Only successful module initialization reaches the end marker in entry. -/
+private def afterInit (ended success : Bool) := ended || success
+
+theorem initPhaseHistory (ended : Bool) (xs : List Bool) :
+    xs.foldl afterInit ended = (ended || xs.any id) := by
+  induction xs generalizing ended with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.foldl_cons, ih]
+    cases ended <;> cases x <;> simp [afterInit]
+
+example : [false, false].foldl afterInit false = false ∧
+    [false, true, false, true].foldl afterInit false = true := by decide
+
+#print axioms initPhaseHistory
+end SessionRV64Boundary
