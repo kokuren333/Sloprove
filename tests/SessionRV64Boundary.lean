@@ -272,3 +272,20 @@ theorem rvDeleteLink (p : Nat) (h : p < 2^48) :
 example : (2^48 : Nat) / 2^32 % 2^16 = 0 := by decide
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- A batch of shared releases, with one reference held by a promise.
+    The final transition cannot precede release of the promise's edge. -/
+theorem rvPromiseEdge (n k : Nat) (h : k ≤ n) (active : n + 1 < 1610612736) :
+    (let rc : Int := -((n : Int) + 1) + k;
+    -1610612736 < rc ∧ rc < 0 ∧ (rc + 1 = 0 ↔ k = n)) := by
+  dsimp
+  omega
+
+/-- Only one release in the sequence can take the last reference. -/
+theorem rvUniqueLastRelease (rc i j : Int)
+    (a : rc + i + 1 = 0) (b : rc + j + 1 = 0) : i = j := by
+  omega
+
+end SessionRV64Boundary
