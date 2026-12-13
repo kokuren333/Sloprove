@@ -636,3 +636,58 @@ theorem refused (t : Ticket c p v pid) (owner : Bool) (g b : Nat)
 #print axioms consumed
 #print axioms sequenceBoundary
 end ReholdSettlement.Reserved
+
+namespace ReholdSettlement.Reserved
+open AxiomLang AxiomVM AxiomVM.Kernel
+set_option maxRecDepth 10000
+set_option maxHeartbeats 3000000
+
+-- Both calls start with the same pre-state. No external grant between them.
+def forkTrace (q : Nat) := do
+  let bs ← checkedSuffix
+  let old ← bindHead .refund zero 1 initial bs 3 2
+  let newer ← stage old ⟨true,1,2,q⟩
+  let .spent a _ fa ka := redeem (.pending newer) true newer.s.g newer.s.b | none
+  let .spent b _ fb kb := redeem (.pending old) true old.s.g old.s.b | none
+  return ((old.f,old.K,old.h.code.length),(newer.f,newer.K,newer.h.code.length),
+    (a.finished,fa,ka),(b.finished,fb,kb),(old.f-fa)+(old.f-fb))
+
+theorem forkCost :
+    forkTrace 2 = some ((3,2,2),(1,1,1),([(1,zero)],0,0),([(1,zero)],1,1),5) ∧
+    forkTrace 0 = some ((3,2,2),(3,1,3),([(1,zero)],0,0),([(1,zero)],1,1),5) := by
+  constructor <;> rfl
+
+-- Even a charged failure can leave the generation and cap unchanged.
+def sameStamp := do
+  let bs ← checkedSuffix
+  let old ← bindHead .refund zero 1 initial bs 4 2
+  let newer ← stage old ⟨true,1,1,3⟩
+  return ((old.s.g,old.s.b,old.f,old.K),(newer.s.g,newer.s.b,newer.f,newer.K))
+
+theorem staleBalance : sameStamp = some ((1,9,4,2),(1,9,2,1)) := rfl
+
+#print axioms forkCost
+#print axioms staleBalance
+#eval forkTrace 2
+#eval forkTrace 0
+#eval sameStamp
+end ReholdSettlement.Reserved
+
+namespace ReholdSettlement.Reserved
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+-- Smallest positive work case. A zero slice restores the identical image.
+def oneInstructionFork := do
+  let old ← sessionBootRaw (.litInt 0)
+  let (st,u) := runBootSession 0 1 1 old
+  let copy ← bootSession st
+  let (a,i) := runBootSession 1 1 (1-u) copy
+  let (b,j) := runBootSession 1 1 1 old
+  return (u,a.finished,b.finished,i+j)
+
+theorem duplicateOne :
+    oneInstructionFork = some (0,[(1,zero)],[(1,zero)],2) := rfl
+
+#print axioms duplicateOne
+#eval oneInstructionFork
+end ReholdSettlement.Reserved
