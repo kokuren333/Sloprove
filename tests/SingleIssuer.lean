@@ -1,0 +1,473 @@
+import AxiomVM.SessionEntry
+import AxiomProofs.KernelSlices
+
+namespace AxiomVM.Kernel.SingleIssuer
+open AxiomLang
+set_option maxHeartbeats 1200000
+
+structure Frame (v : List Value) where
+  bs : BootSession
+  p : Process
+  head : bs.rs.st.ready = [p]
+  pos : 0 < p.code.length
+  ok : execPartial p.maxStack p.env p.code.length p.code p.stack = .done v p.code.length
+
+variable {v : List Value}
+def cost (x : Frame v) := x.p.code.length
+
+theorem splitRun (x : Frame v) (q : Nat) (h : q < cost x) :
+    ∃ c s, execPartial x.p.maxStack x.p.env q x.p.code x.p.stack = .suspended c s q ∧
+      c.length + q = cost x ∧
+      execPartial x.p.maxStack x.p.env c.length c s = .done v c.length := by
+  unfold cost at *
+  have a := execPartial_add x.p.maxStack x.p.env q (x.p.code.length-q) x.p.code x.p.stack
+  rw [Nat.add_sub_of_le (by omega), x.ok] at a
+  have b := execPartial_used_le x.p.maxStack x.p.env q x.p.code x.p.stack
+  cases e : execPartial x.p.maxStack x.p.env q x.p.code x.p.stack with
+  | done t u => simp [e,Partial.resumeWith] at a; simp [e,Partial.used] at b; omega
+  | trapped => simp [e,Partial.resumeWith] at a
+  | suspended c s u =>
+    simp only [e,Partial.used] at b
+    simp only [e,Partial.resumeWith] at a
+    obtain ⟨pre,m,n⟩ := execPartial_suspended_suffix _ _ _ _ _ _ _ _ e
+    have l := congrArg List.length m
+    rw [List.length_append,n] at l
+    have d := execPartial_used_le x.p.maxStack x.p.env (x.p.code.length-q) c s
+    cases z : execPartial x.p.maxStack x.p.env (x.p.code.length-q) c s <;>
+      simp [z,Partial.addUsed] at a
+    simp only [z,Partial.used] at d
+    obtain ⟨rfl,rfl'⟩ := a
+    have uq : u = q := by omega
+    rw [uq] at l rfl' ⊢
+    refine ⟨c,s,rfl,by omega,?_⟩
+    rw [show x.p.code.length-q = c.length by omega] at z
+    exact z.trans (by congr 1; omega)
+
+def after (x : Frame v) (q : Nat) : BootSession :=
+  ⟨⟨bootCfg,(runBootSession q 1 (cost x) x.bs).1,runBootSession_restored⟩,rfl⟩
+
+def front (x : Frame v) (q : Nat) := ((after x q).rs.st.ready.headD x.p)
+
+theorem slice (x : Frame v) (q : Nat) (h : q < cost x) :
+    let p := front x q
+    (after x q).rs.st.ready = [p] ∧ p.code.length + q = cost x ∧
+    execPartial p.maxStack p.env p.code.length p.code p.stack = .done v p.code.length ∧
+    (runBootSession q 1 (cost x) x.bs).2 = q ∧ p.maxStack = x.p.maxStack := by
+  obtain ⟨c,s,e,m,n⟩ := splitRun x q h
+  cases k : cost x with
+  | zero => omega
+  | succ i =>
+    have j : min q (i+1) = q := Nat.min_eq_left (by omega)
+    simp [front,after,runBootSession,runRestored,k,runBudget,j,tick,tickUsed,x.head,e,
+      Partial.used,n,show c.length + q = i+1 by omega]
+
+def hold (x : Frame v) (q : Nat) (h : q < cost x) : Frame v :=
+  let a := slice x q h
+  ⟨after x q,front x q,a.1,by have := a.2.1; omega,a.2.2.1⟩
+
+def finish (x : Frame v) := runBootSession (cost x) 1 (cost x) x.bs
+
+theorem completes (x : Frame v) :
+    (finish x).1.ready = [] ∧ (finish x).1.finished = (x.p.pid,v)::x.bs.rs.st.finished ∧
+    (finish x).2 = cost x := by
+  have pos := x.pos
+  have e := x.ok
+  unfold finish cost
+  cases k : x.p.code.length with
+  | zero => omega
+  | succ i =>
+    rw [k] at e
+    simp [runBootSession,runRestored,runBudget,tick,tickUsed,x.head,e,Partial.used]
+
+-- A successful check spends n. A failed check spends the actual prefix,
+-- including a failing instruction. No diagnostic result is published.
+structure Audit (v : List Value) (n b : Nat) where
+  used : Nat
+  bound : used ≤ n
+  result : Option { x : Frame v // cost x = n ∧ x.p.maxStack = b }
+
+def inspectRun (v : List Value) (n b : Nat) (bs : BootSession) : Audit v n b :=
+  match r : bs.rs.st.ready with
+  | [p] =>
+    if h : p.code.length = n ∧ p.maxStack = b ∧ 0 < p.code.length then
+      let a := execPartial_used_le p.maxStack p.env p.code.length p.code p.stack
+      match e : execPartial p.maxStack p.env p.code.length p.code p.stack with
+      | .done t u =>
+        if ok : t = v ∧ u = p.code.length then
+          ⟨n,(Nat.le_refl _),some ⟨⟨bs,p,r,h.2.2,by rw [e,ok.1,ok.2]⟩,h.1,h.2.1⟩⟩
+        else ⟨u,by rw [e] at a; rw [← h.1]; exact a,none⟩
+      | .trapped _ u | .suspended _ _ u =>
+        ⟨u,by rw [e] at a; rw [← h.1]; exact a,none⟩
+    else ⟨0,Nat.zero_le _,none⟩
+  | _ => ⟨0,Nat.zero_le _,none⟩
+
+structure Bank (v : List Value) where
+  root : Frame v
+  cur : Frame v
+  fuel : Nat
+  extra : Nat
+  rev : Nat
+  funded : cost cur ≤ fuel
+  short : cost cur ≤ cost root
+  cap : cur.p.maxStack = root.p.maxStack
+
+-- The owner allocates an implicit final call in addition to extra.
+def start (raw : Raw) (v : List Value) (fuel extra : Nat) : Nat × Option (Bank v) :=
+  match sessionBootRaw raw with
+  | none => (0,none)
+  | some bs =>
+    let n := bs.rs.st.maxCode
+    if ok : n+n ≤ fuel then
+      let a := inspectRun v n 9 bs
+      (a.used,a.result.map fun x =>
+        ⟨x.val,x.val,fuel-a.used,extra,0,by
+          have := a.bound
+          rw [x.property.1]; omega,(Nat.le_refl _),rfl⟩)
+    else (0,none)
+
+def lower (x : Frame v) (b : Nat) : Audit v (cost x) b :=
+  let st := { x.bs.rs.st with ready := [{ x.p with maxStack := b }] }
+  match bootSession st with
+  | none => ⟨0,Nat.zero_le _,none⟩
+  | some bs => inspectRun v (cost x) b bs
+
+inductive Event where
+  | deny | failed | held | done (value : List Value)
+  deriving DecidableEq, Repr
+
+structure Change (s : Bank v) where
+  next : Bank v
+  audit : Nat
+  work : Nat
+  event : Event
+  ledger : next.fuel + audit + work = s.fuel
+  stamp : next.rev = s.rev + 1
+  count : next.extra + 1 = s.extra
+  shrink : next.root.p.maxStack ≤ s.root.p.maxStack
+  noCommit : event = .held ∨ event = .failed
+  saved : event = .failed → next.cur = s.cur ∧ next.root = s.root ∧ work = 0
+
+def install (s : Bank v) (x : Frame v) (fee q : Nat)
+    (room : 0 < s.extra) (fits : cost x + fee ≤ s.fuel)
+    (narrow : x.p.maxStack ≤ s.root.p.maxStack) (lt : q < cost x) : Change s :=
+  let a := slice x q lt
+  have m : cost (hold x q lt) + q = cost x := a.2.1
+  ⟨⟨x,hold x q lt,s.fuel-fee-q,s.extra-1,s.rev+1,by omega,by omega,a.2.2.2.2⟩,
+    fee,q,.held,by dsimp; omega,rfl,Nat.sub_add_cancel room,narrow,.inl rfl,by simp⟩
+
+def retry (s : Bank v) (rev b q : Nat) : Option (Change s) :=
+  if h : rev = s.rev ∧ 0 < s.extra ∧ b ≤ s.root.p.maxStack ∧
+      q < cost s.root ∧ cost s.root ≤ s.fuel then
+    if b = s.root.p.maxStack then
+      some (install s s.root 0 q h.2.1 h.2.2.2.2 (Nat.le_refl _) h.2.2.2.1)
+    else if pre : cost s.root + cost s.root ≤ s.fuel then
+      let a := lower s.root b
+      have bd := a.bound
+      match a.result with
+      | none =>
+        have sh := s.short
+        some ⟨⟨s.root,s.cur,s.fuel-a.used,s.extra-1,s.rev+1,by omega,sh,s.cap⟩,
+          a.used,0,.failed,by dsimp; omega,rfl,Nat.sub_add_cancel h.2.1,
+          (Nat.le_refl _),.inr rfl,by simp⟩
+      | some x =>
+        some (install s x.val a.used q h.2.1 (by rw [x.property.1]; omega)
+          (by rw [x.property.2]; exact h.2.2.1) (by rw [x.property.1]; exact h.2.2.2.1))
+    else none
+  else none
+
+theorem exactReserve (x : Frame v) (q f : Nat) (lt : q < cost x) :
+    q ≤ f ∧ cost (hold x q lt) ≤ f-q ↔ cost x ≤ f := by
+  have m : cost (hold x q lt) + q = cost x := (slice x q lt).2.1
+  omega
+
+theorem admission (raw : Raw) (v : List Value) (f k u : Nat) (s : Bank v)
+    (ok : start raw v f k = (u,some s)) :
+    (sessionBootRaw raw).isSome ∧ s.fuel + u = f ∧ s.extra = k ∧
+    s.rev = 0 ∧ s.cur = s.root ∧ s.root.p.maxStack = 9 := by
+  unfold start at ok
+  split at ok
+  · simp at ok
+  rename_i bs e
+  dsimp only at ok
+  split at ok
+  · rename_i pre
+    have b := (inspectRun v bs.rs.st.maxCode 9 bs).bound
+    cases a : (inspectRun v bs.rs.st.maxCode 9 bs).result with
+    | none => simp [a] at ok
+    | some x =>
+      simp only [a,Option.map_some,Prod.mk.injEq,Option.some.injEq] at ok
+      obtain ⟨rfl,rfl⟩ := ok
+      exact ⟨by simp [e],Nat.sub_add_cancel (by omega),rfl,rfl,rfl,x.property.2⟩
+  · simp at ok
+
+inductive Request where
+  | rehold (rev cap q : Nat)
+  | resume (rev : Nat)
+  deriving Repr
+
+structure Receipt where
+  event : Event
+  audit : Nat := 0
+  work : Nat := 0
+  deriving Repr, DecidableEq
+
+def dispatch (state : Option (Bank v)) (r : Request) : Option (Bank v) × Receipt :=
+  match state with
+  | none => (none,{event := .deny})
+  | some s =>
+    match r with
+    | .rehold g b q =>
+      match retry s g b q with
+      | none => (some s,{event := .deny})
+      | some a => (some a.next,⟨a.event,a.audit,a.work⟩)
+    | .resume g =>
+      if g = s.rev then
+        let (st,u) := finish s.cur
+        (none,⟨.done (st.finished.headD (0,[])).2,0,u⟩)
+      else (some s,{event := .deny})
+
+theorem stale (s : Bank v) (g b q : Nat) (bad : g ≠ s.rev) :
+    dispatch (some s) (.rehold g b q) = (some s,{event := .deny}) ∧
+    dispatch (some s) (.resume g) = (some s,{event := .deny}) := by
+  simp [dispatch,retry,bad]
+
+theorem finalCall (s : Bank v) :
+    dispatch (some s) (.resume s.rev) = (none,⟨.done v,0,cost s.cur⟩) ∧
+    cost s.cur ≤ s.fuel := by
+  have a := completes s.cur
+  exact ⟨by simp [dispatch,a.2.1,a.2.2],s.funded⟩
+
+-- One fixed authorization. Only the latest cell may be supplied to step.
+-- The pure receiver and accounting above reproduce the reserved-session prototype.
+theorem startBound (raw : Raw) (v : List Value) (f k : Nat) :
+    (start raw v f k).1 ≤ f ∧ ((start raw v f k).2.isSome → 2 ≤ f) := by
+  unfold start
+  split
+  · simp
+  rename_i bs _
+  dsimp only
+  split
+  · rename_i pre
+    have bd := (inspectRun v bs.rs.st.maxCode 9 bs).bound
+    constructor
+    · dsimp; omega
+    cases e : (inspectRun v bs.rs.st.maxCode 9 bs).result with
+    | none => simp
+    | some x =>
+      have pos : 0 < cost x.val := x.val.pos
+      rw [x.property.1] at pos
+      intro; omega
+  · simp
+
+inductive Cell (v : List Value) where
+  | fresh (fuel : Nat)
+  | failed (left : Nat)
+  | active (s : Bank v)
+  | sealed (result : List Value) (left : Nat)
+
+inductive Cmd where
+  | issue
+  | call (r : Request)
+  | restart  -- read latest committed state only
+
+def left : Cell v → Nat
+  | .fresh f | .failed f | .sealed _ f => f
+  | .active s => s.fuel
+
+def issued : Cell v → Nat
+  | .active _ | .sealed .. => 1
+  | _ => 0
+
+def record : Cell v → List (List Value)
+  | .sealed t _ => [t]
+  | _ => []
+
+def emitted : Event → List (List Value)
+  | .done t => [t]
+  | _ => []
+
+structure Out (v : List Value) where
+  cell : Cell v
+  audit : Nat := 0
+  work : Nat := 0
+  grants : Nat := 0
+  commits : List (List Value) := []
+
+def step (raw : Raw) (k : Nat) (c : Cell v) (cmd : Cmd) : Out v :=
+  match c, cmd with
+  | .fresh f, .issue =>
+    let (u,b) := start raw v f k
+    match b with
+    | none => {cell := .failed (f-u), audit := u}
+    | some s => {cell := .active s, audit := u, grants := 1}
+  | .active s, .call r =>
+    let (b,o) := dispatch (some s) r
+    let next := match b,o.event with
+      | some t,_ => Cell.active t
+      | none,.done x => .sealed x (s.fuel-o.work)
+      | none,_ => .failed (s.fuel-o.audit-o.work)
+    ⟨next,o.audit,o.work,0,emitted o.event⟩
+  | _,_ => {cell := c}
+
+def Laws (c : Cell v) (o : Out v) : Prop :=
+  left o.cell + o.audit + o.work = left c ∧
+  issued o.cell = issued c + o.grants ∧
+  record o.cell = record c ++ o.commits ∧
+  (∀ t ∈ o.commits, t = v)
+
+theorem one (raw : Raw) (k : Nat) (c : Cell v) (cmd : Cmd) :
+    Laws c (step raw k c cmd) := by
+  cases c <;> cases cmd <;> try simp [step,Laws]
+  · rename_i f
+    cases e : start raw v f k with
+    | mk u b =>
+      cases b with
+      | none =>
+        have h := (startBound raw v f k).1
+        rw [e] at h
+        simp [left,issued,record,Nat.sub_add_cancel (show u ≤ f from h)]
+      | some s =>
+        have h := (admission raw v f k u s e).2.1
+        simp [left,issued,record,h]
+  · rename_i s r
+    cases r with
+    | resume g =>
+      by_cases h : g = s.rev
+      · subst g
+        simp [(finalCall s).1,left,record,issued,emitted,Nat.sub_add_cancel s.funded]
+      · simp [dispatch,h,left,record,issued,emitted]
+    | rehold g b q =>
+      cases e : retry s g b q with
+      | none => simp [dispatch,e,left,record,issued,emitted]
+      | some a =>
+        rcases a.noCommit with h|h <;>
+          simp [dispatch,e,h,left,record,issued,emitted,a.ledger]
+
+def run (raw : Raw) (k : Nat) (c : Cell v) : List Cmd → Out v
+  | [] => {cell := c}
+  | r::rs =>
+    let a := step raw k c r
+    let b := run raw k a.cell rs
+    ⟨b.cell,a.audit+b.audit,a.work+b.work,a.grants+b.grants,a.commits++b.commits⟩
+
+theorem many (raw : Raw) (k : Nat) (c : Cell v) (rs : List Cmd) :
+    Laws c (run raw k c rs) := by
+  induction rs generalizing c with
+  | nil => simp [run,Laws]
+  | cons r rs ih =>
+    obtain ⟨a,b,d,e⟩ := one raw k c r
+    obtain ⟨f,g,h,i⟩ := ih (step raw k c r).cell
+    simp only [Laws,run]
+    refine ⟨by omega,by omega,by rw [h,d,List.append_assoc],?_⟩
+    intro t ht
+    rcases List.mem_append.mp ht with m|m
+    · exact e t m
+    · exact i t m
+
+theorem safety (raw : Raw) (v : List Value) (f k : Nat) (rs : List Cmd) :
+    let o := run raw k (.fresh (v:=v) f) rs
+    left o.cell + o.audit + o.work = f ∧ o.grants ≤ 1 ∧
+    o.commits.length ≤ o.grants ∧ record o.cell = o.commits ∧
+    (∀ t ∈ o.commits, t = v) := by
+  obtain ⟨a,b,d,e⟩ := many raw k (.fresh (v:=v) f) rs
+  rw [show issued (Cell.fresh (v:=v) f) = 0 by rfl,Nat.zero_add] at b
+  rw [show record (Cell.fresh (v:=v) f) = [] by rfl,List.nil_append] at d
+  have bound (c : Cell v) : issued c ≤ 1 ∧ (record c).length ≤ issued c := by
+    cases c <;> simp [issued,record]
+  have h := bound (run raw k (.fresh (v:=v) f) rs).cell
+  rw [b,d] at h
+  exact ⟨a,h.1,h.2,d,e⟩
+
+-- A trusted final slot, separate from the rehold allowance.
+def drain : Cell v → List Cmd
+  | .active s => [.call (.resume s.rev)]
+  | _ => []
+
+theorem scheduled (raw : Raw) (v : List Value) (f k : Nat) (rs : List Cmd)
+    (ok : (run raw k (.fresh (v:=v) f) rs).grants = 1) :
+    let a := run raw k (.fresh (v:=v) f) rs
+    let b := run raw k a.cell (drain a.cell)
+    a.commits ++ b.commits = [v] ∧
+    b.cell = .sealed v (left b.cell) ∧
+    left b.cell + a.audit + a.work + b.audit + b.work = f := by
+  obtain ⟨h,g,r,t⟩ := many raw k (.fresh (v:=v) f) rs
+  generalize run raw k (.fresh (v:=v) f) rs = a at *
+  rw [ok] at g
+  cases e : a.cell with
+  | fresh | failed => simp [e,issued] at g
+  | sealed x rem =>
+    simp [e,record] at r
+    have eq := t x (by rw [← r]; simp)
+    subst x
+    simp [e,run,drain,← r,left]
+    simpa [e,left] using h
+  | active s =>
+    simp [e,record] at r
+    simp [e,left] at h
+    simp [e,drain,run,step,(finalCall s).1,emitted,r,left]
+    have := s.funded
+    omega
+
+theorem admitted (raw : Raw) (v : List Value) (f k u : Nat) (s : Bank v)
+    (ok : start raw v f k = (u,some s)) (rs : List Cmd) :
+    (run raw k (.fresh (v:=v) f) (.issue::rs)).grants = 1 := by
+  have h := (safety raw v f k (.issue::rs)).2.1
+  simp [run,step,ok] at h ⊢
+  omega
+
+-- A fork loses the induction hypothesis even when the revision is genuine.
+theorem rollback (raw : Raw) (k : Nat) (s : Bank v) :
+    let c := Cell.active s
+    let r := Cmd.call (.resume s.rev)
+    let a := step raw k c r
+    let replay := step raw k c r
+    let latest := step raw k a.cell r
+    a.commits ++ replay.commits = [v,v] ∧
+    latest.commits = [] ∧ latest.cell = a.cell ∧
+    left replay.cell + a.work + replay.work > left c := by
+  simp [step,(finalCall s).1,emitted,left]
+  have h : 0 < cost s.cur := s.cur.pos
+  omega
+
+set_option maxRecDepth 10000
+set_option maxHeartbeats 4000000
+def observe (raw : Raw) (v : List Value) (f k : Nat) (rs : List Cmd) :=
+  let o := run raw k (.fresh (v:=v) f) rs
+  (o.grants,o.audit,o.work,left o.cell,o.commits,record o.cell)
+
+def tiny := Raw.litInt 0
+def zeroStack := [Value.int 0]
+def finish0 := Cmd.call (.resume 0)
+def test (rs : List Cmd) := observe tiny zeroStack 2 0 rs
+
+example : test [.issue,.issue,.restart,finish0,.restart,.issue,finish0] =
+    (1,1,1,0,[zeroStack],[zeroStack]) := by rfl
+example : test [.issue,.issue,.restart] = (1,1,0,1,[],[]) := by rfl
+example : observe tiny zeroStack 1 0 [.issue,finish0] = (0,0,0,1,[],[]) := by rfl
+example : observe tiny [] 2 0 [.issue,.restart,.issue,finish0] = (0,1,0,1,[],[]) := by rfl
+example : observe (.litBool true) zeroStack 2 0 [.issue] = (0,0,0,2,[],[]) := by rfl
+example : observe (.litInt 20) zeroStack 2 0 [.issue] = (0,0,0,2,[],[]) := by rfl
+
+def mixed := observe (.add (.litInt 0) (.litInt 3)) [.int 3] 10 2
+  [.issue,.call (.rehold 0 9 1),.issue,.call (.rehold 1 1 2),.restart,
+   .call (.resume 1),.call (.resume 2),.issue,.call (.resume 2)]
+example : mixed = (1,5,3,2,[[.int 3]],[[.int 3]]) := by rfl
+
+def restored (old : Bool) :=
+  let c := (step tiny 0 (.fresh (v:=zeroStack) 2) .issue).cell
+  let a := step tiny 0 c finish0
+  let b := step tiny 0 (if old then c else a.cell) finish0
+  (a.work+b.work,left b.cell,a.commits++b.commits,record b.cell)
+
+example : restored false = (1,0,[zeroStack],[zeroStack]) := by rfl
+example : restored true = (2,0,[zeroStack,zeroStack],[zeroStack]) := by rfl
+#eval test [.issue,.issue,.restart,finish0,.restart,.issue,finish0]
+#eval mixed
+#eval restored false
+#eval restored true
+#print axioms startBound
+#print axioms safety
+#print axioms admitted
+#print axioms scheduled
+#print axioms rollback
+end AxiomVM.Kernel.SingleIssuer
