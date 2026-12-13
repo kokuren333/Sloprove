@@ -1,3 +1,4 @@
+import AxiomProofs.ResumeProvenance
 import AxiomVM.SessionEntry
 import AxiomProofs.CompileDepthTail
 
@@ -249,3 +250,125 @@ theorem separation :
 #print axioms rows
 #print axioms separation
 end ReholdSettlement
+
+namespace ReholdSettlement.Reserved
+open AxiomLang AxiomVM AxiomVM.Kernel AxiomProofs.CompileDepthTail
+variable {c : List Instr}
+
+def finish (p : Policy) (s : Slot c) (f : Nat) :=
+  (act p s f (.resume s.g s.b)).event
+
+def Fits (s : Slot c) (h : Held) (v : List Value) :=
+  (h.stack.length : Int) + peakDepth h.code ≤ (s.b : Int) ∧
+  ∃ u, execPartial s.b [] h.code.length h.code h.stack = .done v u
+
+theorem direct (p : Policy) (s : Slot c) (h : Held) (f : Nat) (v : List Value)
+    (e : s.k = some h) :
+    finish p s f = .commit v ↔ Fits s h v ∧ h.code.length ≤ f := by
+  simp only [finish, act, Fits]
+  split
+  · grind
+  · rename_i k ek
+    have : k = h := Option.some.inj (ek.symm.trans e)
+    subst k
+    split
+    · split <;> simp_all
+    · simp [deny]; grind
+
+theorem unchanged (p : Policy) (s : Slot c) (h : Held) (f K fee : Nat)
+    (v : List Value) (e : s.k = some h) (ok : finish p s f = .commit v) :
+    (0 < K-1 ∧ finish p s (f-fee) = .commit v) ↔
+      2 ≤ K ∧ fee + h.code.length ≤ f := by
+  obtain ⟨_,z⟩ := s.origin h e
+  have ne := (ResumeProvenance.execPartial_suspended_shape _ _ _ _ _ _ _ _ z).2.2
+  have pos := List.length_pos_iff.mpr ne
+  rw [direct p s h _ v e] at ok ⊢
+  simp only [ok.1, true_and]
+  omega
+
+theorem retryFacts (p : Policy) (s : Slot c) (f g b q : Nat) :
+    let d := act p s f (.retry g b q)
+    (d.event = .hold → ∃ h, d.next.k = some h ∧ d.next.g = s.g+1 ∧
+      d.next.b = b ∧ d.fee = q ∧ d.fee + h.code.length = c.length) ∧
+    ((∃ t, d.event = .trap t) ∨ (∃ v, d.event = .drop v) → d.next = s) := by
+  simp only [act]
+  split
+  · split
+    · rename_i r a u z
+      obtain ⟨hu,hr,hn⟩ := ResumeProvenance.execPartial_suspended_shape _ _ _ _ _ _ _ _ z
+      have lt : q < c.length := by
+        apply Nat.lt_of_not_ge
+        intro ge
+        exact hn (hr.trans (List.drop_eq_nil_of_le ge))
+      simp [hu,hr]
+      omega
+    · simp
+    · split <;> simp
+  · simp [deny]
+
+-- Only non-publishing retries. The caller owns the current and successor slots.
+structure Ask where
+  owner : Bool
+  g : Nat
+  b : Nat
+  q : Nat
+
+def Ask.op (a : Ask) := Op.retry a.g a.b a.q
+
+def allow (p : Policy) (s : Slot c) (f K : Nat) (v : List Value) (a : Ask) : Bool :=
+  if a.owner && decide (2 ≤ K) then
+    let d := act p s f a.op
+    decide (d.event ≠ .deny ∧ wins d.event = 0 ∧ grants d.event = 0 ∧
+      finish p d.next (f-d.fee) = .commit v)
+  else false
+
+def plan (p : Policy) (v : List Value) (s : Slot c) (f K : Nat) : List Ask → List Op
+  | [] => [.resume s.g s.b]
+  | a::as =>
+    if allow p s f K v a then
+      let d := act p s f a.op
+      a.op :: plan p v d.next (f-d.fee) (K-1) as
+    else plan p v s f K as
+
+theorem scheduled (p : Policy) (v : List Value) (s : Slot c) (f K : Nat)
+    (as : List Ask) (hk : 0 < K) (ok : finish p s f = .commit v) :
+    ∃ es, (run p s f K (plan p v s f K as)).log = es ++ [.commit v] ∧
+      (es.map wins).sum = 0 ∧ (es.map grants).sum = 0 := by
+  induction as generalizing s f K with
+  | nil =>
+    cases K with
+    | zero => omega
+    | succ k => exact ⟨[],by unfold finish at ok; cases k <;> simp [plan,run,ok]⟩
+  | cons a as ih =>
+    rw [plan]
+    split
+    · rename_i ha
+      simp [allow] at ha
+      cases K with
+      | zero => omega
+      | succ k =>
+        let d := act p s f a.op
+        obtain ⟨es,he,hw,hg⟩ := ih d.next (f-d.fee) k (by omega) ha.2.2.2.2
+        exact ⟨d.event::es,by simp [run,d] at he ⊢; exact ⟨he,⟨ha.2.2.1,hw⟩,ha.2.2.2.1,hg⟩⟩
+    · exact ih s f K hk ok
+
+def probe (p : Policy) (f K b q : Nat) (own := true) (g := 1) :=
+  allow p initial f K zero ⟨own,g,b,q⟩
+
+theorem boundaries :
+    probe .refund 2 2 2 0 = false ∧ probe .refund 3 2 2 0 = true ∧
+    probe .full 3 2 2 2 = true ∧ probe .full 3 1 2 2 = false ∧
+    probe .full 4 2 1 3 = false ∧ probe .refund 4 2 1 3 = true ∧
+    probe .refund 3 2 1 1 = false ∧ probe .refund 3 2 2 1 false = false ∧
+    probe .refund 3 2 2 1 true 0 = false ∧ probe .refund 3 2 10 1 = false ∧
+    allow .refund initial 3 2 [] ⟨true,1,2,1⟩ = false ∧
+    (run .refund initial 5 3 (plan .refund zero initial 5 3
+      [⟨true,1,1,3⟩,⟨true,1,2,2⟩])).log =
+      [.trap .stackOverflow,.hold,.commit zero] := by decide
+
+#print axioms direct
+#print axioms unchanged
+#print axioms retryFacts
+#print axioms scheduled
+#print axioms boundaries
+end ReholdSettlement.Reserved
