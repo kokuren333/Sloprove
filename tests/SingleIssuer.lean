@@ -610,3 +610,213 @@ theorem lostFee (raw : Raw) (k : Nat) (s : Bank v) (a : Change s)
   omega
 #print axioms lostFee
 end AxiomVM.Kernel.SingleIssuer
+
+namespace AxiomVM.Kernel.SingleIssuer.Checkpoint
+open AxiomLang
+variable {v : List Value}
+
+-- A checkpoint is local to one owner. No operation imports a Cell.
+def ticket : Cell v → Option Nat
+  | .fresh _ => some 0
+  | .active s => some (s.rev+1)
+  | _ => none
+
+structure Packet where
+  expected : Nat
+  cmd : Cmd
+
+def decode (c : Cell v) (p : Packet) : Cmd :=
+  if ticket c = some p.expected then p.cmd else .restart
+
+def applyPacket (r : Raw) (k : Nat) (c : Cell v) (p : Packet) :=
+  step r k c (decode c p)
+
+theorem reject (r : Raw) (k : Nat) (c : Cell v) (p : Packet)
+    (h : ticket c ≠ some p.expected) :
+    applyPacket r k c p = {cell := c} := by
+  simp only [applyPacket,decode,ite_eq_right h]
+  cases c <;> rfl
+
+-- A matching number cannot denote a different snapshot later in the same history.
+def Later (c d : Cell v) : Prop :=
+  ∀ j, ticket d = some j → ∃ i, ticket c = some i ∧ i ≤ j ∧ (i = j → c = d)
+
+theorem advance (r : Raw) (k : Nat) (c : Cell v) (cmd : Cmd) :
+    Later c (step r k c cmd).cell := by
+  have refl (x : Cell v) : Later x x := fun j h => ⟨j,h,Nat.le_refl _,fun _ => rfl⟩
+  cases c with
+  | fresh f =>
+    cases cmd with
+    | issue =>
+      simp only [step]
+      cases start r v f k with
+      | mk u b =>
+        cases b <;> simp [Later,ticket]
+    | _ => apply refl
+  | active s =>
+    cases cmd with
+    | call a =>
+      cases a with
+      | resume g =>
+        by_cases e : g = s.rev
+        · subst g; simp [step,(finalCall s).1,Later,ticket]
+        · simp [step,dispatch,e]; apply refl
+      | rehold g b q =>
+        cases e : retry s g b q with
+        | none => simp [step,dispatch,e]; apply refl
+        | some a => simp [step,dispatch,e,Later,ticket,a.stamp]
+    | _ => apply refl
+  | _ => cases cmd <;> apply refl
+
+theorem history (r : Raw) (k : Nat) (c : Cell v) (xs : List Cmd) :
+    Later c (run r k c xs).cell := by
+  induction xs generalizing c with
+  | nil => exact fun j h => ⟨j,h,Nat.le_refl _,fun _ => rfl⟩
+  | cons x xs ih =>
+    intro j hj
+    obtain ⟨m,hm,lm,em⟩ := ih (step r k c x).cell j hj
+    obtain ⟨i,hi,li,ei⟩ := advance r k c x m hm
+    exact ⟨i,hi,by omega,fun _ => (ei (by omega)).trans (em (by omega))⟩
+
+theorem expired (r : Raw) (k : Nat) (c : Cell v) (xs : List Cmd) (p : Packet)
+    (h : ticket c = some p.expected) (changed : c ≠ (run r k c xs).cell) :
+    applyPacket r k (run r k c xs).cell p = {cell := (run r k c xs).cell} := by
+  apply reject
+  intro e
+  obtain ⟨i,hi,_,eq⟩ := history r k c xs _ e
+  exact changed (eq (Option.some.inj (hi.symm.trans h)))
+
+def linear (r : Raw) (k : Nat) (c : Cell v) : List Packet → List Cmd
+  | [] => []
+  | p::ps => decode c p :: linear r k (applyPacket r k c p).cell ps
+
+def trace (r : Raw) (k : Nat) (c : Cell v) : List Packet → Out v
+  | [] => {cell := c}
+  | p::ps =>
+    let a := applyPacket r k c p
+    let b := trace r k a.cell ps
+    ⟨b.cell,a.audit+b.audit,a.work+b.work,a.grants+b.grants,a.commits++b.commits⟩
+
+theorem refineTrace (r : Raw) (k : Nat) (c : Cell v) (ps : List Packet) :
+    trace r k c ps = run r k c (linear r k c ps) := by
+  induction ps generalizing c with
+  | nil => rfl
+  | cons p ps ih => simp only [trace,linear,run,ih,applyPacket]
+
+theorem boundary (r : Raw) (k f : Nat) (ps : List Packet) :
+    let a := trace r k (.fresh (v:=v) f) ps
+    left a.cell + a.audit + a.work = f ∧ a.grants ≤ 1 ∧
+    a.commits.length ≤ a.grants ∧ record a.cell = a.commits ∧
+    (a.grants = 1 →
+      let b := run r k a.cell (drain a.cell)
+      a.commits ++ b.commits = [v] ∧ b.cell = .sealed v (left b.cell) ∧
+      left b.cell + a.audit + a.work + b.audit + b.work = f) := by
+  rw [refineTrace]
+  obtain ⟨a,b,c,d,_⟩ := safety r v f k (linear r k (.fresh (v:=v) f) ps)
+  exact ⟨a,b,c,d,scheduled r v f k _⟩
+
+theorem afterFailure (r : Raw) (k : Nat) (s : Bank v) (b q : Nat) (a : Change s)
+    (ok : retry s s.rev b q = some a) (fail : a.event = .failed) :
+    applyPacket r k (.active s) ⟨s.rev+1,.call (.rehold s.rev b q)⟩ =
+      ⟨.active a.next,a.audit,0,0,[]⟩ ∧
+    a.next.cur = s.cur ∧ a.next.root = s.root ∧
+    a.next.fuel + a.audit = s.fuel ∧ a.next.extra + 1 = s.extra ∧
+    (∀ x, applyPacket r k (.active a.next) ⟨s.rev+1,x⟩ = {cell := .active a.next}) ∧
+    applyPacket r k (.active a.next) ⟨a.next.rev+1,.call (.resume a.next.rev)⟩ =
+      ⟨.sealed v (a.next.fuel-cost s.cur),0,cost s.cur,0,[v]⟩ := by
+  obtain ⟨first,root,cur,l,count,_,last⟩ := paid r k s _ _ _ a ok fail
+  refine ⟨?_,cur,root,l,count,fun x => reject _ _ _ _ (by simp [ticket,a.stamp]),?_⟩
+  · simpa only [applyPacket,decode,ticket,ite_true] using first
+  · have e : s.fuel-a.audit = a.next.fuel := by omega
+    rw [e] at last
+    simpa only [applyPacket,decode,ticket,ite_true] using last
+
+-- Even with arbitrary local metadata, a full reset before the second
+-- request replays its output. The observer's log survives outside the reset.
+theorem indistinguishable {σ α β : Type} (localStep : σ → α → σ × List β)
+    (before restoredState : σ) (same : restoredState = before) (request : α)
+    (value : β) (live : (localStep before request).2 = [value]) :
+    (localStep restoredState request) = (localStep before request) ∧
+    (localStep before request).2 ++ (localStep restoredState request).2 = [value,value] := by
+  rw [same,live]
+  exact ⟨rfl,rfl⟩
+
+#print axioms expired
+#print axioms boundary
+#print axioms afterFailure
+
+-- Reuse the actual restore entry twice, including a suspended addition.
+def plus := Raw.add tiny (.litInt 3)
+def three := [Value.int 3]
+def restoredVM (raw : Raw) (q n : Nat) := do
+  let bs ← sessionBootRaw raw
+  let (st,u) := runBootSession q 1 q bs
+  let x ← restoreState bootCfg st
+  let y ← restoreState bootCfg st
+  let (a,i) ← runRestoredSession bootCfg n 1 n x
+  let (b,j) ← runRestoredSession bootCfg n 1 n y
+  return (u,i,j,a.finished.map Prod.snd,b.finished.map Prod.snd)
+
+example : restoredVM tiny 0 1 = some (0,1,1,[zeroStack],[zeroStack]) := by rfl
+example : restoredVM plus 1 2 = some (1,2,2,[three],[three]) := by rfl
+
+def independent :=
+  let a := run tiny 0 (.fresh (v:=zeroStack) 2) [.issue,finish0]
+  let b := run tiny 0 (.fresh (v:=zeroStack) 2) [.issue,finish0]
+  (a.audit+b.audit,a.work+b.work,a.commits++b.commits,record a.cell,record b.cell)
+
+example : independent = (2,2,[zeroStack,zeroStack],[zeroStack],[zeroStack]) := by rfl
+
+-- A protected record matches both snapshots before the first completion.
+def recordOnly (old : Bool) :=
+  let a := run plus 2 (.fresh (v:=three) 10) [.issue,.call (.rehold 0 9 1)]
+  let b := step plus 2 a.cell (.call (.rehold 1 1 2))
+  let c := if old && decide (record a.cell = record b.cell) then a.cell else b.cell
+  let z := run plus 2 c (drain c)
+  (ticket a.cell,ticket b.cell,a.audit+b.audit+z.audit,a.work+b.work+z.work,
+    left z.cell,a.commits++b.commits++z.commits,record z.cell)
+
+example : recordOnly true = (some 2,some 3,5,3,4,[three],[three]) := by rfl
+example : recordOnly false = (some 2,some 3,5,3,2,[three],[three]) := by rfl
+
+-- Minimal positive length and the smallest budget for a paid retry here.
+def oneFee :=
+  let a := step tiny 1 (.fresh (v:=zeroStack) 3) .issue
+  let b := step tiny 1 a.cell (.call (.rehold 0 0 0))
+  let z := step tiny 1 a.cell finish0
+  (a.audit,b.audit,record a.cell,record b.cell,z.work,left z.cell,z.commits)
+#eval oneFee
+example : oneFee = (1,1,[],[],1,1,[zeroStack]) := by rfl
+
+def slots : Cell v → Nat
+  | .active s => s.extra
+  | _ => 0
+
+-- One free hold restores a spent allowance under a balance-only equality test.
+def balanceOnly (old : Bool) :=
+  let a := step tiny 1 (.fresh (v:=zeroStack) 2) .issue
+  let b := step tiny 1 a.cell (.call (.rehold 0 9 0))
+  let c := if old && decide (left a.cell = left b.cell) then a.cell else b.cell
+  let z := step tiny 1 c finish0
+  (left a.cell,left b.cell,slots b.cell,slots c,ticket b.cell,ticket c,z.commits)
+
+example : balanceOnly true = (1,1,0,1,some 2,some 1,[zeroStack]) := by rfl
+example : balanceOnly false = (1,1,0,0,some 2,some 2,[]) := by rfl
+
+-- Under equality to an earlier snapshot a positive charge is detectable.
+theorem equalBalance (r : Raw) (k : Nat) (c : Cell v) (xs : List Cmd)
+    (e : left (run r k c xs).cell = left c) :
+    (run r k c xs).audit = 0 ∧ (run r k c xs).work = 0 := by
+  have h := (many r k c xs).1
+  omega
+
+#eval restoredVM tiny 0 1
+#eval restoredVM plus 1 2
+#eval independent
+#eval recordOnly false
+#eval recordOnly true
+#eval balanceOnly false
+#eval balanceOnly true
+#print axioms equalBalance
+#print axioms indistinguishable
+end AxiomVM.Kernel.SingleIssuer.Checkpoint
