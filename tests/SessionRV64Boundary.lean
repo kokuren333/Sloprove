@@ -134,6 +134,26 @@ end SessionRV64Boundary
 
 namespace SessionRV64Boundary
 
+theorem subLimbBorrow (x y b : Int) (hx : 0 ≤ x ∧ x < 2^64)
+    (hy : 0 ≤ y ∧ y < 2^64) (hb : b = 0 ∨ b = 1) :
+    let k : Int := if x < y + b then 1 else 0
+    let r := x - y - b + 18446744073709551616 * k
+    (0 ≤ r ∧ r < 2^64) ∧
+      r - 18446744073709551616 * k = x - y - b := by
+  dsimp
+  split <;> omega
+
+example : (2^192 : Int) - (2^128 + 1) = (2^64 - 2) * 2^128 + (2^128 - 1) ∧
+    (-(2^128) : Int) - (-(2^128) + 2147483648) = -2147483648 ∧
+    (2^128 : Int) - (2^128 - 2147483648) = 2147483648 := by decide
+
+example : trace (.litInt ((2^192 : Int) - (2^192 - 19))) 0 = some (0,1,[]) ∧
+    trace (.litInt ((2^192 : Int) - (2^192 - 20))) 0 = none := by decide
+
+end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
 theorem addByBorrowedSub (a b : Int) :
     a - (-b) = a + b ∧ b - (-a) = a + b := by omega
 
