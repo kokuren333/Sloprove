@@ -229,3 +229,158 @@ theorem singleBoundary :
 #print axioms directTooHeavy
 #print axioms singleBoundary
 end CrcDigitStream
+
+namespace CrcDigitStream.BoundInput
+
+-- One immutable reference from outside the received frame.
+-- Slot 2*i is high, 2*i+1 low. No slot is assigned by sorting the wire.
+abbrev Ref := List (Fin 16 × Fin 16)
+abbrev Wire := List (Int × Nat)
+def pairs (r : Ref) : List (Int × Int) :=
+  r.map fun p => (Int.ofNat p.1.val, Int.ofNat p.2.val)
+def digits (r : Ref) := flatten (pairs r)
+def wire (r : Ref) : Wire := (digits r).zipIdx
+def bytes (r : Ref) := (pairs r).map fun p => 16*p.1 + p.2
+
+theorem valid (r : Ref) : Valid (digits r) := by
+  induction r with
+  | nil => simp [Valid, digits, pairs, flatten]
+  | cons p r ih =>
+    change Valid (Int.ofNat p.1.val :: Int.ofNat p.2.val :: digits r)
+    intro x hx
+    simp only [List.mem_cons] at hx
+    rcases hx with h|h|h
+    · subst x; simp; omega
+    · subst x; simp; omega
+    · exact ih x h
+
+theorem size (r : Ref) : (digits r).length = 2*r.length := by
+  induction r with
+  | nil => rfl
+  | cons p r ih =>
+    change (Int.ofNat p.1.val :: Int.ofNat p.2.val :: digits r).length = _
+    simp only [List.length_cons]
+    omega
+
+-- Reject before any VM call. The caller retains unoffered credit.
+def start (r : Ref) (w : Wire) (f : Nat) : Option Trace :=
+  if w = wire r then some (drain (w.map Prod.fst) f) else none
+
+def more (t : Trace) : List Nat → Trace
+  | [] => t
+  | b::bs => more (resume t b) bs
+
+def run (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) :=
+  (start r w f).map (more · bs)
+
+theorem batches (r : Ref) (f : Nat) (bs : List Nat) :
+    more (drain (digits r) f) bs = drain (digits r) (f + bs.sum) := by
+  induction bs generalizing f with
+  | nil => simp [more]
+  | cons b bs ih =>
+    simp only [more, resumeExact _ _ _ (valid r), ih, List.sum_cons, Nat.add_assoc]
+
+theorem canonical (r : Ref) (f : Nat) (bs : List Nat) :
+    run r (wire r) f bs = some (drain (digits r) (f + bs.sum)) := by
+  simp [run, start, wire, batches]
+
+theorem reject (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) :
+    run r w f bs = none ↔ w ≠ wire r := by
+  by_cases h : w = wire r <;> simp [run,start,h]
+
+theorem ledger (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) (t : Trace)
+    (h : run r w f bs = some t) :
+    w = wire r ∧ t.left + t.spent = f + bs.sum ∧
+    t.spent = min (f + bs.sum) (2*r.length) ∧
+    t.digits ++ t.pending = digits r ∧ t.digits.length = t.spent := by
+  have eq : w = wire r := by
+    apply Decidable.byContradiction; intro ne
+    rw [(reject _ _ _ _).mpr ne] at h
+    contradiction
+  subst w
+  rw [canonical, Option.some.injEq] at h
+  subst t
+  refine ⟨rfl, conserved _ _, ?_⟩
+  rw [prefixExact _ _ (valid r)]
+  simp [size]
+
+theorem complete (r : Ref) (w : Wire) (f : Nat) (bs : List Nat) (out : List Int) :
+    (run r w f bs).bind (finish r.length) = some out ↔
+      w = wire r ∧ 2*r.length ≤ f + bs.sum ∧ out = bytes r := by
+  by_cases eq : w = wire r
+  · subst w
+    rw [canonical, Option.bind_some]
+    by_cases enough : 2*r.length ≤ f + bs.sum
+    · have k := ordered (pairs r) (valid r) (f + bs.sum) (by simpa [pairs] using enough)
+      rw [show (pairs r).length = r.length by simp [pairs]] at k
+      change finish r.length (drain (digits r) _) = some (bytes r) at k
+      rw [k]
+      simp [enough, eq_comm]
+    · have pending : ((digits r).drop (f + bs.sum)).isEmpty = false := by
+        simp [size, enough]
+      simp [finish, prefixExact _ _ (valid r), pending, enough]
+  · rw [(reject _ _ _ _).mpr eq]
+    simp [eq]
+
+#print axioms complete
+#print axioms ledger
+end CrcDigitStream.BoundInput
+
+namespace CrcDigitStream.BoundInput
+def sample : Ref := [(1,2),(3,4)]
+def read (w : Wire) (f : Nat := 4) (bs : List Nat := []) :=
+  (run sample w f bs).bind (finish 2)
+
+theorem positionTests :
+    read [(1,0),(2,1),(3,2),(4,3)] = some [18,52] ∧
+    read [(2,0),(1,1),(3,2),(4,3)] = none ∧
+    read [(3,0),(4,1),(1,2),(2,3)] = none ∧
+    read [(1,0),(3,1),(3,2),(4,3)] = none ∧
+    read [(1,0),(2,1),(2,1),(4,3)] = none ∧
+    read [(1,0),(2,1),(3,2)] = none ∧
+    read [(1,0),(2,1)] = none ∧
+    read [(1,0),(2,1),(3,2),(4,3),(5,4)] = none ∧
+    read [] = none ∧
+    start [(10,10)] [(10,1),(10,0)] 2 = none ∧
+    start [(10,10)] [(10,0),(10,0)] 2 = none ∧
+    start [(10,10)] [(10,0),(10,1)] 2 = some ⟨[10,10],[],0,2,false⟩ ∧
+    start [(0,0)] [(16,0),(0,1)] 2 = none ∧
+    start [(0,0)] [(-1,0),(0,1)] 2 = none := by
+  repeat' apply And.intro
+  all_goals decide
+
+theorem splitTests :
+    (run [] [] 0 []).bind (finish 0) = some [] ∧
+    run sample (wire sample) 0 [1,0] = some ⟨[1],[2,3,4],0,1,false⟩ ∧
+    read (wire sample) 1 [0,2] = none ∧
+    read (wire sample) 1 [0,2,1] = some [18,52] ∧
+    run sample (wire sample) 1 [0,2,2] = some ⟨[1,2,3,4],[],1,4,false⟩ ∧
+    (run [(15,15)] [(15,0),(15,1)] 1 [1]).bind (finish 1) = some [255] ∧
+    (factored 0 5).weight = 20 ∧ single 0 5 = some ([(1,[.int 5])],7) ∧
+    (factored 0 6).weight = 21 ∧ single 0 6 = none := by
+  repeat' apply And.intro
+  all_goals decide
+
+theorem fixedReady (r : Ref) (n : r.length = 1024) :
+    (run r (wire r) 2047 []).bind (finish 1024) = none ∧
+    (run r (wire r) 2047 [1]).bind (finish 1024) = some (bytes r) ∧
+    run r (wire r) 2049 [] = some ⟨digits r,[],1,2048,false⟩ := by
+  obtain ⟨_,a,_,b⟩ := fixed _ (valid r) (by rw [size,n])
+  refine ⟨?_,?_,?_⟩
+  · rw [canonical, Option.bind_some]
+    exact a
+  · rw [← n, complete]
+    simp [n]
+  · rw [canonical]
+    exact congrArg some b
+
+theorem lowCollision :
+    (0x65842ca9 : Nat) % 32768 = 11433 ∧
+    (0xe3282ca9 : Nat) % 32768 = 11433 ∧
+    (0x65842ca9 : UInt32) ≠ 0xe3282ca9 := by decide
+
+#print axioms fixedReady
+#print axioms positionTests
+#print axioms splitTests
+#print axioms lowCollision
+end CrcDigitStream.BoundInput
