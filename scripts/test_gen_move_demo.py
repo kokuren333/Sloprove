@@ -157,6 +157,52 @@ class TestGenMoveDemo(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("MISMATCH", r.stdout)
 
+    def test_check_expected_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            first = write_config(tmp, 0, 100, 2)
+            second = write_config(tmp, 0, 152, 1)
+            out = tmp / "out"
+            self.assertEqual(run_gen(str(first), str(out)).returncode, 0)
+            self.assertEqual(run_gen("--check", str(out), "--config", str(first)).returncode, 0)
+            wrong = run_gen("--check", str(out), "--config", str(second))
+            self.assertEqual(wrong.returncode, 1)
+            self.assertIn("found 0", wrong.stderr)
+            self.assertEqual(run_gen("--check", str(out), str(second)).returncode, 2)
+            self.assertEqual(run_gen(str(second), str(out)).returncode, 0)
+            self.assertEqual(run_gen("--check", str(out)).returncode, 0)
+            checked = run_gen("--check", str(out), "--config", str(second))
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertNotIn("move-100-2", checked.stdout)
+            self.assertIn("move-152-1.gb: OK", checked.stdout)
+            (out / "move-152-1.gb").unlink()
+            missing = run_gen("--check", str(out), "--config", str(second))
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("MISSING", missing.stdout)
+            self.assertEqual(run_gen("--check", str(out), "--config", str(first)).returncode, 0)
+            self.assertEqual(run_gen(str(first), str(out), "--config-name", "duplicate").returncode, 0)
+            duplicate = run_gen("--check", str(out), "--config", str(first))
+            self.assertEqual(duplicate.returncode, 1)
+            self.assertIn("found 2", duplicate.stderr)
+
+    def test_rejection_leaves_existing_output_unchanged(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            valid = tmp / "valid.json"
+            valid.write_bytes(b'{"op":"move","min":0,"max":100,"step":2}\n')
+            invalid = tmp / "invalid.json"
+            invalid.write_bytes(b'{"op":"move","min":10,"max":100,"step":2}\n')
+            out = tmp / "out"
+            self.assertEqual(run_gen(str(valid), str(out)).returncode, 0)
+            before = {p.name: p.read_bytes() for p in out.iterdir()}
+            self.assertEqual(len(before), 4)
+            for args in [(str(invalid), str(out)), ("--check", str(out), "--config", str(invalid))]:
+                refused = run_gen(*args)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("minimal GB ROM", refused.stderr)
+                self.assertEqual(refused.stdout, "")
+                self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
+
     def test_invalid_configs_refused(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

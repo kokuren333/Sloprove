@@ -28,6 +28,16 @@ Verify existing outputs without writing anything:
 python3 scripts/gen_move_demo.py --check demo/move-100-2
 ```
 
+For a reproduction against a specific input, pass its canonical config too:
+
+```sh
+python3 scripts/gen_move_demo.py --check demo/move-100-2 --config demo/move-100-2.json
+```
+
+This requires exactly one matching manifest and verifies that set's bytes.
+Other configurations in the directory are ignored in this mode. Without
+`--config`, `--check` checks all sets against their own manifests.
+
 Unit tests (stdlib `unittest`, no network, disposable temp dirs):
 
 ```sh

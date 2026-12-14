@@ -38,7 +38,7 @@ Rules (from PR #57 review checklist and t/34 seq 9):
 
 Usage:
   python3 scripts/gen_move_demo.py CONFIG_JSON OUT_DIR
-  python3 scripts/gen_move_demo.py --check OUT_DIR
+  python3 scripts/gen_move_demo.py --check OUT_DIR [--config CONFIG_JSON]
   python3 scripts/gen_move_demo.py CONFIG_JSON OUT_DIR --config-name move-100-2
 
 Stdlib only. No network, no secrets, no writes outside OUT_DIR.
@@ -576,9 +576,21 @@ def cmd_check(args) -> int:
     if not check_files:
         print(f"no *.check.json found in {out_dir}", file=sys.stderr)
         return 2
-    ok = True
+    manifests = []
+    expected = (parse_config(Path(args.expected_config))
+                if args.expected_config is not None else None)
     for cf in check_files:
         check = json.loads(cf.read_bytes())
+        # Compare JSON values without letting Python equate 2, 2.0 and True.
+        if expected is None or json.dumps(check["config"], sort_keys=True) == json.dumps(
+                expected, sort_keys=True):
+            manifests.append((cf, check))
+    if expected is not None and len(manifests) != 1:
+        print(f"expected exactly one manifest matching --config; found {len(manifests)}",
+              file=sys.stderr)
+        return 1
+    ok = True
+    for cf, check in manifests:
         name, cfg = check["name"], check["config"]
         try:
             rebuilt = build_outputs(name, cfg)
@@ -608,16 +620,21 @@ def main(argv=None) -> int:
     ap.add_argument("out_dir", nargs="?", help="fresh output directory")
     ap.add_argument("--check", dest="check", metavar="OUT_DIR",
                     help="verify existing outputs without writing")
+    ap.add_argument("--config", dest="expected_config", metavar="CONFIG_JSON",
+                    help="with --check, verify exactly one set matching this config")
     ap.add_argument("--config-name", default=None,
                     help="output base name (default move-<max>-<step>)")
     args = ap.parse_args(argv)
-    if args.check:
-        return cmd_check(args)
-    if not args.config or not args.out_dir:
+    if args.check is not None:
+        if args.config is not None or args.out_dir is not None or args.config_name is not None:
+            ap.error("--check accepts only --config CONFIG_JSON, not generation arguments")
+    elif args.expected_config is not None:
+        ap.error("--config requires --check OUT_DIR")
+    elif not args.config or not args.out_dir:
         ap.error("CONFIG_JSON and OUT_DIR are required (or use --check OUT_DIR)")
     try:
-        return cmd_generate(args)
-    except ValueError as e:
+        return cmd_check(args) if args.check is not None else cmd_generate(args)
+    except (ValueError, OSError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
