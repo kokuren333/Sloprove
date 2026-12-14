@@ -52,3 +52,44 @@ test('actual CLI exits nonzero for unknown config before CDP setup', () => {
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /unknown config unsupported/);
 });
+
+test('actual CLI fails on a clamped-left dispatch error even though x would remain zero', () => {
+  const cli = fileURLToPath(new URL('./cdp-web-input-check.mjs', import.meta.url));
+  // Inject an in-process protocol double before imports; no socket is opened.
+  const preload = `
+    globalThis.fetch = async () => ({ json: async () =>
+      [{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/mock' }] });
+    globalThis.setTimeout = (resolve) => queueMicrotask(resolve);
+    globalThis.WebSocket = class {
+      constructor() { this.dispatches = 0; queueMicrotask(() => this.onopen()); }
+      close() { console.error('mock CDP socket closed'); }
+      send(text) {
+        const { id, method, params } = JSON.parse(text);
+        let response = { id, result: {} };
+        if (method === 'Runtime.evaluate') {
+          const expression = params.expression;
+          const value = expression.includes('getBoundingClientRect') ? {x: 1, y: 1}
+            : expression === 'performance.now()' ? 1
+            : expression === "document.getElementById('pos').textContent" ? '0' : 'fixture';
+          response.result = { result: { value } };
+        }
+        if (method === 'Input.dispatchMouseEvent' && ++this.dispatches === 3) {
+          response = { id, error: { code: -32000, message: 'fixture click not delivered' } };
+        }
+        queueMicrotask(() => {
+          this.onmessage({ data: JSON.stringify({id: id + 1000, error: { message: 'unmatched' }}) });
+          this.onmessage({ data: JSON.stringify(response) });
+        });
+      }
+    };
+  `;
+  const result = spawnSync(process.execPath, [
+    '--import=data:text/javascript;base64,' + Buffer.from(preload).toString('base64'),
+    cli, 'file:///unused.html', '1', '100-2',
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /CDP Input\.dispatchMouseEvent: fixture click not delivered \(-32000\)/);
+  assert.match(result.stderr, /mock CDP socket closed/);
+  const rows = result.stdout.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(row => row.event), ['loaded']);
+});

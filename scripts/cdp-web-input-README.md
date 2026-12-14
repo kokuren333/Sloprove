@@ -19,6 +19,18 @@ node scripts/cdp-web-input-check.mjs file://<out-dir-152-1>/move-152-1.html 9223
 Generator: PR #68 head `85a9a50`, `python3 scripts/gen_move_demo.py <cfg> <fresh out_dir>`,
 both configs `--check` 4/4 OK. Chrome for Testing 160.0.8195.19. Node v24.22.1.
 
+The CLI exits nonzero on a CDP command error, including failed dispatches
+that would otherwise leave the expected position unchanged. The offline
+regression is `node --test scripts/test-cdp-web-input-oracle.mjs`.
+
+## binjgb observer
+
+`binjgb-check` without `--assert` records observed ROM/spec/counter values;
+it is not a parity test. The counter difference is modulo 256 (255 to 0
+is one update). Pass `--assert` only for cases expected to match: this
+returns nonzero if a sample does not have exactly one update or if ROM and
+spec disagree. Keep historical mismatch datasets in observer mode.
+
 ## Results (2026-12-14, thread t/34 seq 37; corrected 2026-12-14 seq 41/42)
 
 - (0,100,2): on-load self-check `pairs=404 formula==table mismatches=0`,

@@ -116,11 +116,51 @@ class TestGenMoveDemo(unittest.TestCase):
                 rom = (out / f"{name}.gb").read_bytes()
                 self.assertEqual(len(rom), 0x8000)
                 self.assertTrue(rom_checksums_ok(rom))
+                # SM83: CPL; AND $03; LD D,A; LD HL,$C002; LD [HL],D.
+                # Check the emitted bytes, not only the source or its checksum.
+                self.assertIn(bytes.fromhex("2f e6 03 57 21 02 c0 72"), rom[0x150:0x200])
                 for fname, meta in check["outputs"].items():
                     data = (out / fname).read_bytes()
                     self.assertEqual(hashlib.sha256(data).hexdigest(), meta["sha256"])
                 r2 = run_gen("--check", str(out))
                 self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+
+    def test_config_boundaries_have_reachable_traces(self):
+        for hi, step in ((3, 2), (3, 3), (3, 4), (0, 255), (5, 2), (254, 1)):
+            with self.subTest(hi=hi, step=step), tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                cfg = write_config(tmp, 0, hi, step)
+                out = tmp / "out"
+                result = run_gen(str(cfg), str(out))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                name = f"move-{hi}-{step}"
+                log = json.loads((out / f"{name}.check.json").read_text())
+                self.assertTrue(log["traces_ok"])
+                self.assertEqual(len(log["traces"]), 6)
+                # All reset-reachable states lie on one of two step grids:
+                # whole steps up from 0 or down from the saturated maximum.
+                reachable = set(range(0, hi + 1, step)) | set(range(hi, -1, -step))
+                for trace in log["traces"]:
+                    self.assertIn(trace["start"], reachable)
+                    self.assertTrue(set(trace["expected"]) <= reachable)
+                if (hi, step) == (3, 2):
+                    self.assertEqual(log["traces"][3]["expected"], [0, 2])
+                # Embedded HTML and the check manifest must show the same cases.
+                html = (out / f"{name}.html").read_text()
+                self.assertIn("var traces = " + json.dumps([
+                    [t["start"], t["inputs"], t["expected"]] for t in log["traces"]
+                ]) + ";", html)
+                result = run_gen("--check", str(out), "--config", str(cfg))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_documented_config(self):
+        for name in ("move-100-2", "move-152-1"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                cfg = ROOT / "demo" / f"{name}.json"
+                result = run_gen(str(cfg), td)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                result = run_gen("--check", td, "--config", str(cfg))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_no_overwrite_and_deterministic(self):
         with tempfile.TemporaryDirectory() as td:
@@ -156,6 +196,52 @@ class TestGenMoveDemo(unittest.TestCase):
             r = run_gen("--check", str(out))
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("MISMATCH", r.stdout)
+
+    def test_check_expected_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            first = write_config(tmp, 0, 100, 2)
+            second = write_config(tmp, 0, 152, 1)
+            out = tmp / "out"
+            self.assertEqual(run_gen(str(first), str(out)).returncode, 0)
+            self.assertEqual(run_gen("--check", str(out), "--config", str(first)).returncode, 0)
+            wrong = run_gen("--check", str(out), "--config", str(second))
+            self.assertEqual(wrong.returncode, 1)
+            self.assertIn("found 0", wrong.stderr)
+            self.assertEqual(run_gen("--check", str(out), str(second)).returncode, 2)
+            self.assertEqual(run_gen(str(second), str(out)).returncode, 0)
+            self.assertEqual(run_gen("--check", str(out)).returncode, 0)
+            checked = run_gen("--check", str(out), "--config", str(second))
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertNotIn("move-100-2", checked.stdout)
+            self.assertIn("move-152-1.gb: OK", checked.stdout)
+            (out / "move-152-1.gb").unlink()
+            missing = run_gen("--check", str(out), "--config", str(second))
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("MISSING", missing.stdout)
+            self.assertEqual(run_gen("--check", str(out), "--config", str(first)).returncode, 0)
+            self.assertEqual(run_gen(str(first), str(out), "--config-name", "duplicate").returncode, 0)
+            duplicate = run_gen("--check", str(out), "--config", str(first))
+            self.assertEqual(duplicate.returncode, 1)
+            self.assertIn("found 2", duplicate.stderr)
+
+    def test_rejection_leaves_existing_output_unchanged(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            valid = tmp / "valid.json"
+            valid.write_bytes(b'{"op":"move","min":0,"max":100,"step":2}\n')
+            invalid = tmp / "invalid.json"
+            invalid.write_bytes(b'{"op":"move","min":10,"max":100,"step":2}\n')
+            out = tmp / "out"
+            self.assertEqual(run_gen(str(valid), str(out)).returncode, 0)
+            before = {p.name: p.read_bytes() for p in out.iterdir()}
+            self.assertEqual(len(before), 4)
+            for args in [(str(invalid), str(out)), ("--check", str(out), "--config", str(invalid))]:
+                refused = run_gen(*args)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("minimal GB ROM", refused.stderr)
+                self.assertEqual(refused.stdout, "")
+                self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()}, before)
 
     def test_invalid_configs_refused(self):
         with tempfile.TemporaryDirectory() as td:

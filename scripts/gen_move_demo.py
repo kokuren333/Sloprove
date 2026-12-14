@@ -38,7 +38,7 @@ Rules (from PR #57 review checklist and t/34 seq 9):
 
 Usage:
   python3 scripts/gen_move_demo.py CONFIG_JSON OUT_DIR
-  python3 scripts/gen_move_demo.py --check OUT_DIR
+  python3 scripts/gen_move_demo.py --check OUT_DIR [--config CONFIG_JSON]
   python3 scripts/gen_move_demo.py CONFIG_JSON OUT_DIR --config-name move-100-2
 
 Stdlib only. No network, no secrets, no writes outside OUT_DIR.
@@ -51,7 +51,7 @@ import struct
 import sys
 from pathlib import Path
 
-GENERATOR_VERSION = "gen_move_demo 1.0.0"
+GENERATOR_VERSION = "gen_move_demo 1.0.1"
 BASELINE_SHA = "1d6ee03dc93de2885139ab6064bcc411739176a4"  # t/34 seq 9 new baseline
 
 # ---------------------------------------------------------------- config
@@ -173,14 +173,7 @@ def render_html(name: str, cfg: dict) -> str:
     table_html = "\n".join(
         f"<tr><td>{x}</td><td>{l}</td><td>{r}</td><td>{y}</td></tr>" for x, l, r, y in rows
     )
-    traces = ASTRA_TRACES_100_2 if (lo, hi, step) == (0, 100, 2) else [
-        (lo, ["L"], [lo]),
-        ((lo + hi) // 2, ["LR"], [(lo + hi) // 2]),
-        (hi - step, ["R", "L"], [hi, hi - step]),
-        (hi - step, ["L", "R"], [hi - 2 * step, hi - step]),
-        (hi, ["R", "L"], [hi, hi - step]),
-        (hi, ["L", "R"], [hi - step, hi]),
-    ]
+    traces = trace_cases(cfg)
     trace_html = "\n".join(
         f"<tr><td>{s}</td><td>{' '.join(ins)}</td>"
         f"<td>{' &rarr; '.join(str(v) for v in seq)}</td></tr>"
@@ -251,9 +244,9 @@ document.getElementById("btnBoth").onclick = function () {{ tick(1, 1); }};
 document.getElementById("btnReset").onclick = function () {{ pos = MN; show(); }};
 </script>
 <h2>Reachable-start reversal traces (t/34 seq 9)</h2>
-<p>Preparation: from 0, press right to reach the start position; preparation and
-measurement are separate. x=99 is a boundary test only: it needs start-state
-injection and is NOT counted in the normal-operation successes.</p>
+<p>Preparation: from 0, press right to reach the listed start, or press right
+until the upper bound and then left to reach it. Preparation and the listed
+measurements are separate.</p>
 <table border="1"><tr><th>start</th><th>inputs</th><th>expected positions</th></tr>
 {trace_html}
 </table>
@@ -302,6 +295,7 @@ wait_vb:
   LD B,A
   LD A,B
   CPL
+  AND 0x03
   LD D,A
   LD HL,0xC002
   LD [HL],D
@@ -477,16 +471,27 @@ def build_gb_rom(cfg: dict) -> bytes:
 # ---------------------------------------------------------------- traces + check log
 
 
-def replay_traces(cfg: dict) -> list:
-    traces = ASTRA_TRACES_100_2 if (cfg["min"], cfg["max"], cfg["step"]) == (0, 100, 2) else [
-        (cfg["min"], ["L"], [cfg["min"]]),
-        ((cfg["min"] + cfg["max"]) // 2, ["LR"], [(cfg["min"] + cfg["max"]) // 2]),
-        (cfg["max"] - cfg["step"], ["R", "L"], [cfg["max"], cfg["max"] - cfg["step"]]),
-        (cfg["max"] - cfg["step"], ["L", "R"],
-         [cfg["max"] - 2 * cfg["step"], cfg["max"] - cfg["step"]]),
-        (cfg["max"], ["R", "L"], [cfg["max"], cfg["max"] - cfg["step"]]),
-        (cfg["max"], ["L", "R"], [cfg["max"] - cfg["step"], cfg["max"]]),
+def trace_cases(cfg: dict) -> list:
+    lo, hi, step = cfg["min"], cfg["max"], cfg["step"]
+    if (lo, hi, step) == (0, 100, 2):
+        return ASTRA_TRACES_100_2
+    # Start states can all be prepared from reset: R reaches hi, then L
+    # reaches before_hi. For the interior case use whole steps from lo.
+    mid = lo + ((hi - lo) // (2 * step)) * step
+    before_hi = max(lo, hi - step)
+    left_again = max(lo, before_hi - step)
+    return [
+        (lo, ["L"], [lo]),
+        (mid, ["LR"], [mid]),
+        (before_hi, ["R", "L"], [hi, before_hi]),
+        (before_hi, ["L", "R"], [left_again, min(hi, left_again + step)]),
+        (hi, ["R", "L"], [hi, before_hi]),
+        (hi, ["L", "R"], [before_hi, hi]),
     ]
+
+
+def replay_traces(cfg: dict) -> list:
+    traces = trace_cases(cfg)
     out = []
     for start, inputs, expected in traces:
         cur, got, ok = start, [], True
@@ -559,11 +564,13 @@ def cmd_generate(args) -> int:
               + ", ".join(existing), file=sys.stderr)
         print("Delete them explicitly or choose a fresh OUT_DIR.", file=sys.stderr)
         return 2
+    check = json.loads(outputs[f"{name}.check.json"])
+    if check["formula_vs_table_mismatches"] or not check["traces_ok"]:
+        raise ValueError("generated outputs failed the formula/table or trace checks")
     out_dir.mkdir(parents=True, exist_ok=True)
     for fname, data in outputs.items():
         (out_dir / fname).write_bytes(data)
         print(f"wrote {out_dir / fname} ({len(data)} bytes)")
-    check = json.loads(outputs[f"{name}.check.json"])
     print(f"pairs={check['total_pairs']} formula_vs_table_mismatches="
           f"{check['formula_vs_table_mismatches']} traces_ok={check['traces_ok']} "
           f"vm_instructions={check['vm_instructions']}")
@@ -576,9 +583,21 @@ def cmd_check(args) -> int:
     if not check_files:
         print(f"no *.check.json found in {out_dir}", file=sys.stderr)
         return 2
-    ok = True
+    manifests = []
+    expected = (parse_config(Path(args.expected_config))
+                if args.expected_config is not None else None)
     for cf in check_files:
         check = json.loads(cf.read_bytes())
+        # Compare JSON values without letting Python equate 2, 2.0 and True.
+        if expected is None or json.dumps(check["config"], sort_keys=True) == json.dumps(
+                expected, sort_keys=True):
+            manifests.append((cf, check))
+    if expected is not None and len(manifests) != 1:
+        print(f"expected exactly one manifest matching --config; found {len(manifests)}",
+              file=sys.stderr)
+        return 1
+    ok = True
+    for cf, check in manifests:
         name, cfg = check["name"], check["config"]
         try:
             rebuilt = build_outputs(name, cfg)
@@ -608,16 +627,21 @@ def main(argv=None) -> int:
     ap.add_argument("out_dir", nargs="?", help="fresh output directory")
     ap.add_argument("--check", dest="check", metavar="OUT_DIR",
                     help="verify existing outputs without writing")
+    ap.add_argument("--config", dest="expected_config", metavar="CONFIG_JSON",
+                    help="with --check, verify exactly one set matching this config")
     ap.add_argument("--config-name", default=None,
                     help="output base name (default move-<max>-<step>)")
     args = ap.parse_args(argv)
-    if args.check:
-        return cmd_check(args)
-    if not args.config or not args.out_dir:
+    if args.check is not None:
+        if args.config is not None or args.out_dir is not None or args.config_name is not None:
+            ap.error("--check accepts only --config CONFIG_JSON, not generation arguments")
+    elif args.expected_config is not None:
+        ap.error("--config requires --check OUT_DIR")
+    elif not args.config or not args.out_dir:
         ap.error("CONFIG_JSON and OUT_DIR are required (or use --check OUT_DIR)")
     try:
-        return cmd_generate(args)
-    except ValueError as e:
+        return cmd_check(args) if args.check is not None else cmd_generate(args)
+    except (ValueError, OSError, KeyError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 

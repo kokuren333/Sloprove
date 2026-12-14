@@ -19,13 +19,25 @@ let id = 0;
 const pending = new Map();
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  const request = pending.get(m.id);
+  if (!request) return;
+  pending.delete(m.id);
+  if (m.error) {
+    request.reject(new Error(`CDP ${request.method}: ${m.error.message} (${m.error.code})`));
+  } else {
+    request.resolve(m);
+  }
 };
 function send(method, params = {}) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const mid = ++id;
-    pending.set(mid, resolve);
-    ws.send(JSON.stringify({ id: mid, method, params }));
+    pending.set(mid, { method, resolve, reject });
+    try {
+      ws.send(JSON.stringify({ id: mid, method, params }));
+    } catch (error) {
+      pending.delete(mid);
+      reject(error);
+    }
   });
 }
 async function evalJs(expr) {
@@ -44,20 +56,21 @@ async function clickBtn(btnId) {
   const p1 = await evalJs('performance.now()');
   return { btn: btnId, wall_ms: t0, perf_ms_before: p0, perf_ms_after: p1, x: typeof pos === 'string' && /^(0|[1-9][0-9]*)$/.test(pos) ? Number(pos) : NaN };
 }
-await send('Page.enable');
-await send('Runtime.enable');
-await send('Page.navigate', { url });
-await sleep(1500);
-const selfCheck = await evalJs(`document.getElementById('result').textContent`);
-const title = await evalJs('document.title');
-console.log(JSON.stringify({ event: 'loaded', title, self_check: selfCheck }));
-
 async function runCase(name, steps) {
   const row = await observeCase(cfg, name, steps, clickBtn);
   console.log(JSON.stringify(row));
 }
 
 try {
+  await send('Page.enable');
+  await send('Runtime.enable');
+  const navigation = await send('Page.navigate', { url });
+  if (navigation.result?.errorText) throw new Error('CDP Page.navigate: ' + navigation.result.errorText);
+  await sleep(1500);
+  const selfCheck = await evalJs(`document.getElementById('result').textContent`);
+  const title = await evalJs('document.title');
+  console.log(JSON.stringify({ event: 'loaded', title, self_check: selfCheck }));
+
   if (cfg.max === 100) {
     await runCase('0 L -> 0', ['btnL']);
     await runCase('50 Both -> 50', [...Array(25).fill('btnR'), 'btnBoth']);
