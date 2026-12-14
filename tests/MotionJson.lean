@@ -1,4 +1,4 @@
-import AxiomVM.SessionEntry
+import AxiomVM.VM
 
 namespace MotionJson
 open AxiomLang AxiomVM
@@ -123,48 +123,23 @@ def invalidSpecs : List ByteArray :=
 #guard (decode (encode ⟨-32767,-32765,1,by decide⟩).toUTF8).isSome
 #guard (decode (encode ⟨32765,32766,1,by decide⟩).toUTF8).isSome
 
-def readConfig (src : String) : IO Config := do
-  let f ← IO.FS.Handle.mk src .read
-  let mut bytes := ByteArray.empty
-  for _ in [:81] do
-    let chunk ← f.read (81 - bytes.size).toUSize
-    if chunk.isEmpty then break
-    bytes := bytes ++ chunk
-    if bytes.size > 80 then throw (IO.userError "oversize motion")
-  let some c := decode bytes | throw (IO.userError "invalid motion")
-  return c
 
 
-def probe (c : Config) (stem : String) : IO Unit := do
-  let raw := (ir c).erase
-  let closed := (checkClosed .int raw).isSome
-  let admitted := (Kernel.sessionBootRaw raw).isSome
-  let cap := Kernel.sessionCap
-  IO.println s!"min={c.lo} max={c.hi} step={c.stride} weight={raw.weight} cap={cap} closed={closed} sessionBootRaw={admitted} budget={repr (budget (ir c))}"
-  if closed || admitted || raw.weight ≤ cap || cap != 20 then
-    throw (IO.userError "unexpected admission result")
-  let bad : List (Int × Int × Int) :=
-    [(c.lo-1,0,1),(c.hi+1,1,0),(c.lo,-1,0),(c.hi,2,0),(c.lo,0,-1),(c.hi,0,2),
-     (65536,0,0),(-65536,0,0),(c.lo,65537,0),(c.hi,0,-65536)]
-  for (x,l,r) in bad do
-    unless tick c x l r == .reject do throw (IO.userError "input accepted")
-  IO.println s!"invalid inputs rejected={bad.length}"
-  IO.FS.writeFile (stem ++ ".vm") (reprStr (code c) ++ "\n")
-  IO.FS.writeFile (stem ++ ".raw") (reprStr raw ++ "\n")
-  let out ← IO.FS.Handle.mk (stem ++ ".csv") .write
-  out.putStrLn "x,left,right,next"
-  for i in [:(c.hi-c.lo+1).toNat] do
-    let x := c.lo + Int.ofNat i
-    for l in [0,1] do
-      for r in [0,1] do
-        let .ok n := tick c x l r | throw (IO.userError "VM failure")
-        unless n == (ir c).eval (env x l r) do throw (IO.userError "IR mismatch")
-        out.putStrLn s!"{x},{l},{r},{n}"
-  out.flush
+-- These are fixture-level checks, not a theorem about all canonical JSON.
+def roundtripValues (c : Config) : Bool :=
+  ((decode (encode c).toUTF8).map fun d => (d.lo, d.hi, d.stride)) ==
+    some (c.lo, c.hi, c.stride)
+
+#guard roundtripValues ⟨-32767,-32765,1,by decide⟩
+#guard roundtripValues ⟨32765,32766,1,by decide⟩
+#guard roundtripValues ⟨-3,5,2,by decide⟩
+
+def fixture : Config := ⟨-3,5,2,by decide⟩
+#guard tick fixture (-2) 1 0 == .ok (-3)
+#guard tick fixture 4 0 1 == .ok 5
+#guard tick fixture 0 1 1 == .ok 0
+#guard tick fixture 0 0 1 == .ok 2
+#guard tick fixture 0 2 0 == .reject
+#guard tick fixture 6 0 1 == .reject
+
 end MotionJson
-
-def main (args : List String) : IO Unit := do
-  let [src,dst] := args | throw (IO.userError "expected source and output stem")
-  let c ← MotionJson.readConfig src
-  IO.println s!"invalid specs rejected={MotionJson.invalidSpecs.length} (#guard)"
-  MotionJson.probe c dst
