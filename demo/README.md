@@ -5,6 +5,7 @@ generate the same move rule for three environments:
 
 ```sh
 python3 scripts/gen_move_demo.py demo/move-100-2.json demo/move-100-2
+python3 scripts/gen_move_demo.py demo/move-152-1.json demo/move-152-1
 ```
 
 The config file must be the canonical one-line wire format
@@ -35,10 +36,12 @@ python3 scripts/gen_move_demo.py --check demo/move-100-2 --config demo/move-100-
 ```
 
 This requires exactly one matching manifest and verifies that set's bytes.
-Other configurations in the directory are ignored in this mode. Without
-`--config`, `--check` checks all sets against their own manifests.
+Parseable manifests for other configurations do not select another set.
+An unreadable or malformed manifest fails the check because it cannot be
+classified. Without `--config`, `--check` checks all sets against their own
+manifests.
 
-Unit tests (stdlib `unittest`, no network, disposable temp dirs):
+Unit tests (Python stdlib plus Node.js for the HTML script; no network):
 
 ```sh
 python3 scripts/test_gen_move_demo.py
@@ -46,15 +49,25 @@ python3 scripts/test_gen_move_demo.py
 
 ## The VM instruction list, verified against Lean
 
-The 29-instruction list in the `.vm.txt` output was verified verbatim against
-Lean. With the repository checked out at the t/34 seq 9 baseline, run:
+The generated listing is an expected instruction list, not a VM execution
+trace. Reproduce the comparison against Lean's compiler from this checkout:
 
 ```sh
-lake env lean /dev/stdin <<'LEAN'
-import AxiomVM.SessionEntry
--- (copy Config / ir / code from tests/MotionJson.lean, PR #57, here)
-#eval MotionJson.code ⟨0, 100, 2, by decide⟩
-#eval MotionJson.code ⟨0, 152, 1, by decide⟩
+lake build AxiomVM
+lake env lean --stdin <<'LEAN'
+import AxiomVM.VM
+open AxiomLang AxiomVM
+
+def motion (hi stride : Int) : Expr [Ty.int, Ty.int, Ty.int] .int :=
+  let y := Expr.add (.var .zero)
+    (.mul (.litInt stride) (.sub (.var (.succ (.succ .zero))) (.var (.succ .zero))))
+  .ite (.lt y (.litInt 0)) (.litInt 0)
+    (.ite (.lt (.litInt hi) y) (.litInt hi) y)
+
+#eval (compile (motion 100 2)).getD []
+#eval budget (motion 100 2)
+#eval (compile (motion 152 1)).getD []
+#eval budget (motion 152 1)
 LEAN
 ```
 
@@ -81,8 +94,9 @@ and `budget (ir c) = some (29, 8)` for both configs.
    `traces: 6/6 ok` at the top. Both must hold.
 3. Click through the reachable-start traces: Left at the left edge stays,
    Both at 50 stays, Right then Left from 98 goes 100 then 98, and the
-   mirror cases from 100. Preparation (pressing right from 0 to reach the
-   start position) and measurement are separate steps.
+   mirror cases from 100. Prepare the start separately from the measurement:
+   move right from 0, or reach the upper bound and then move left to the
+   listed start.
 4. x=99 (max=100, step=2) is a boundary test only: it is not reachable from
    reset by step-2 moves, needs start-state injection, and is not counted
    in the normal-operation successes.
@@ -114,8 +128,11 @@ The update counter at WRAM 0xC001 increments once per VBlank; read x at
   with a clear error instead of silently changing semantics.
 - The generated ROM is a minimal re-implementation from the spec text only.
   It is not the (unpublished) project generator's ROM; the two are counted
-  separately (t/34 seq 8/9).
+  separately (t/34 seq 8/9). Generator 1.0.1 masks the stored direction
+  bits at 0xC002, so its ROM hashes differ from earlier generator runs.
+  Earlier emulator logs apply only to the ROM hashes recorded in those runs.
 - The Lean proofs behind the VM list (PR #57, `MotionJson.correct`) cover
   the IR-to-spec correspondence, not the Python generator itself. The
-  generator's outputs are checked by re-derivation (`--check`) and by the
-  independent formula-vs-table comparison inside each output.
+  generator's outputs are checked by byte-for-byte re-derivation (`--check`).
+  The generator and HTML also compare the formula against the button table.
+  Neither check executes the VM listing or the ROM.

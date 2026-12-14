@@ -51,7 +51,7 @@ import struct
 import sys
 from pathlib import Path
 
-GENERATOR_VERSION = "gen_move_demo 1.0.0"
+GENERATOR_VERSION = "gen_move_demo 1.0.1"
 BASELINE_SHA = "1d6ee03dc93de2885139ab6064bcc411739176a4"  # t/34 seq 9 new baseline
 
 # ---------------------------------------------------------------- config
@@ -173,14 +173,7 @@ def render_html(name: str, cfg: dict) -> str:
     table_html = "\n".join(
         f"<tr><td>{x}</td><td>{l}</td><td>{r}</td><td>{y}</td></tr>" for x, l, r, y in rows
     )
-    traces = ASTRA_TRACES_100_2 if (lo, hi, step) == (0, 100, 2) else [
-        (lo, ["L"], [lo]),
-        ((lo + hi) // 2, ["LR"], [(lo + hi) // 2]),
-        (hi - step, ["R", "L"], [hi, hi - step]),
-        (hi - step, ["L", "R"], [hi - 2 * step, hi - step]),
-        (hi, ["R", "L"], [hi, hi - step]),
-        (hi, ["L", "R"], [hi - step, hi]),
-    ]
+    traces = trace_cases(cfg)
     trace_html = "\n".join(
         f"<tr><td>{s}</td><td>{' '.join(ins)}</td>"
         f"<td>{' &rarr; '.join(str(v) for v in seq)}</td></tr>"
@@ -251,9 +244,9 @@ document.getElementById("btnBoth").onclick = function () {{ tick(1, 1); }};
 document.getElementById("btnReset").onclick = function () {{ pos = MN; show(); }};
 </script>
 <h2>Reachable-start reversal traces (t/34 seq 9)</h2>
-<p>Preparation: from 0, press right to reach the start position; preparation and
-measurement are separate. x=99 is a boundary test only: it needs start-state
-injection and is NOT counted in the normal-operation successes.</p>
+<p>Preparation: from 0, press right to reach the listed start, or press right
+until the upper bound and then left to reach it. Preparation and the listed
+measurements are separate.</p>
 <table border="1"><tr><th>start</th><th>inputs</th><th>expected positions</th></tr>
 {trace_html}
 </table>
@@ -302,6 +295,7 @@ wait_vb:
   LD B,A
   LD A,B
   CPL
+  AND 0x03
   LD D,A
   LD HL,0xC002
   LD [HL],D
@@ -477,16 +471,27 @@ def build_gb_rom(cfg: dict) -> bytes:
 # ---------------------------------------------------------------- traces + check log
 
 
-def replay_traces(cfg: dict) -> list:
-    traces = ASTRA_TRACES_100_2 if (cfg["min"], cfg["max"], cfg["step"]) == (0, 100, 2) else [
-        (cfg["min"], ["L"], [cfg["min"]]),
-        ((cfg["min"] + cfg["max"]) // 2, ["LR"], [(cfg["min"] + cfg["max"]) // 2]),
-        (cfg["max"] - cfg["step"], ["R", "L"], [cfg["max"], cfg["max"] - cfg["step"]]),
-        (cfg["max"] - cfg["step"], ["L", "R"],
-         [cfg["max"] - 2 * cfg["step"], cfg["max"] - cfg["step"]]),
-        (cfg["max"], ["R", "L"], [cfg["max"], cfg["max"] - cfg["step"]]),
-        (cfg["max"], ["L", "R"], [cfg["max"] - cfg["step"], cfg["max"]]),
+def trace_cases(cfg: dict) -> list:
+    lo, hi, step = cfg["min"], cfg["max"], cfg["step"]
+    if (lo, hi, step) == (0, 100, 2):
+        return ASTRA_TRACES_100_2
+    # Start states can all be prepared from reset: R reaches hi, then L
+    # reaches before_hi. For the interior case use whole steps from lo.
+    mid = lo + ((hi - lo) // (2 * step)) * step
+    before_hi = max(lo, hi - step)
+    left_again = max(lo, before_hi - step)
+    return [
+        (lo, ["L"], [lo]),
+        (mid, ["LR"], [mid]),
+        (before_hi, ["R", "L"], [hi, before_hi]),
+        (before_hi, ["L", "R"], [left_again, min(hi, left_again + step)]),
+        (hi, ["R", "L"], [hi, before_hi]),
+        (hi, ["L", "R"], [before_hi, hi]),
     ]
+
+
+def replay_traces(cfg: dict) -> list:
+    traces = trace_cases(cfg)
     out = []
     for start, inputs, expected in traces:
         cur, got, ok = start, [], True
@@ -559,11 +564,13 @@ def cmd_generate(args) -> int:
               + ", ".join(existing), file=sys.stderr)
         print("Delete them explicitly or choose a fresh OUT_DIR.", file=sys.stderr)
         return 2
+    check = json.loads(outputs[f"{name}.check.json"])
+    if check["formula_vs_table_mismatches"] or not check["traces_ok"]:
+        raise ValueError("generated outputs failed the formula/table or trace checks")
     out_dir.mkdir(parents=True, exist_ok=True)
     for fname, data in outputs.items():
         (out_dir / fname).write_bytes(data)
         print(f"wrote {out_dir / fname} ({len(data)} bytes)")
-    check = json.loads(outputs[f"{name}.check.json"])
     print(f"pairs={check['total_pairs']} formula_vs_table_mismatches="
           f"{check['formula_vs_table_mismatches']} traces_ok={check['traces_ok']} "
           f"vm_instructions={check['vm_instructions']}")

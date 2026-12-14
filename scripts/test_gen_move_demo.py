@@ -116,11 +116,51 @@ class TestGenMoveDemo(unittest.TestCase):
                 rom = (out / f"{name}.gb").read_bytes()
                 self.assertEqual(len(rom), 0x8000)
                 self.assertTrue(rom_checksums_ok(rom))
+                # SM83: CPL; AND $03; LD D,A; LD HL,$C002; LD [HL],D.
+                # Check the emitted bytes, not only the source or its checksum.
+                self.assertIn(bytes.fromhex("2f e6 03 57 21 02 c0 72"), rom[0x150:0x200])
                 for fname, meta in check["outputs"].items():
                     data = (out / fname).read_bytes()
                     self.assertEqual(hashlib.sha256(data).hexdigest(), meta["sha256"])
                 r2 = run_gen("--check", str(out))
                 self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+
+    def test_config_boundaries_have_reachable_traces(self):
+        for hi, step in ((3, 2), (3, 3), (3, 4), (0, 255), (5, 2), (254, 1)):
+            with self.subTest(hi=hi, step=step), tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                cfg = write_config(tmp, 0, hi, step)
+                out = tmp / "out"
+                result = run_gen(str(cfg), str(out))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                name = f"move-{hi}-{step}"
+                log = json.loads((out / f"{name}.check.json").read_text())
+                self.assertTrue(log["traces_ok"])
+                self.assertEqual(len(log["traces"]), 6)
+                # All reset-reachable states lie on one of two step grids:
+                # whole steps up from 0 or down from the saturated maximum.
+                reachable = set(range(0, hi + 1, step)) | set(range(hi, -1, -step))
+                for trace in log["traces"]:
+                    self.assertIn(trace["start"], reachable)
+                    self.assertTrue(set(trace["expected"]) <= reachable)
+                if (hi, step) == (3, 2):
+                    self.assertEqual(log["traces"][3]["expected"], [0, 2])
+                # Embedded HTML and the check manifest must show the same cases.
+                html = (out / f"{name}.html").read_text()
+                self.assertIn("var traces = " + json.dumps([
+                    [t["start"], t["inputs"], t["expected"]] for t in log["traces"]
+                ]) + ";", html)
+                result = run_gen("--check", str(out), "--config", str(cfg))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_documented_config(self):
+        for name in ("move-100-2", "move-152-1"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
+                cfg = ROOT / "demo" / f"{name}.json"
+                result = run_gen(str(cfg), td)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                result = run_gen("--check", td, "--config", str(cfg))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_no_overwrite_and_deterministic(self):
         with tempfile.TemporaryDirectory() as td:
