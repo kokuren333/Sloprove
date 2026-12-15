@@ -1,56 +1,116 @@
-# Distinguish QEMU entry traces from RV64 guest effects for PR 1
+# Check Sloprove PR 66 verification targets against divergent base evidence
 
-2026-12-15 · [日本語の判定書](pr/entry.ja.md) · [Independent test](pr/entry.py)
+2026-12-15 · [日本語の判定書](pr/revision.ja.md) · [Offline regression](pr/revision.py)
 
-Reviewed the preliminary literature comparison, local research, RV64
-contract and prior PR checks. Independently checked both sources.
+Reviewed the preliminary comparison, local research, RV64 contract and
+previous PR results. Independently checked these primary references.
 
-- [QEMU 10.2.1 cpu-exec.c](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/accel/tcg/cpu-exec.c)
-  lines 395–440 log before dispatch and can restore the PC of a block
-  that never started. Lines 841–859 cap the refill at 65535. Keep
-  stop events and enter a six-instruction block after 65525 or 65533
-  instructions. [Direct chaining](https://www.qemu.org/docs/master/devel/tcg.html#direct-block-chaining)
-  can also bypass the main loop. Compare exec with exec,nochain.
-- [RISC-V 20260120 RV32I §§1.1.5–6](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
-  specifies BNE on unequal registers and naturally aligned word accesses.
-  Use an aligned LW, increment and SW on a separate page, then branch
-  back for real revisits. Reload the count for UART. This measures a
-  guest effect independent of the dispatch log, limited to one hart
-  and completed stores. Reject inferring initialization count from
-  trace cardinality or subtracting stops from the total.
+- [GitHub Get a pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)
+  identifies the pre-merge `merge_commit_sha` as a test merge when
+  mergeable. Pin it separately from head and require the tested SHA.
+  Mergeability supplies no verification result.
+- [Git merge-base](https://git-scm.com/docs/git-merge-base) distinguishes
+  a best common ancestor from a branch tip. Use `--is-ancestor` on
+  local objects and compare that history with the branch resolved by
+  [GitHub Compare two commits](https://docs.github.com/en/rest/commits/commits#compare-two-commits).
+  Its commit range follows `git log BASE..HEAD`. Checking only the PR
+  file list or the README blobs would miss changes on the base branch.
 
-## PR 1 remains open
+## PR 66 remains on hold
 
-Public Draft head `58046ee2e38b46b333ffb008da48e09724dffb9f` against
-`6799cb662e3c7ceb512a73f80b574d3d643e701b` differs from the handoff
-in base SHA. No reported conflict. The public board checks entry PC
-presence. Only that condition was compared with independent fixtures.
+At head `966dd97f94748624ec2a9217675d267913f892f0` the PR metadata
+reported base `af8c545fa556663c3e803fa115690daf52b3f01e`. Comparing
+main to head resolved main to `0660c88cf34e251d14f93e3826314a8765c17309`
+and the common ancestor to `af8c545f`. The test merge
+`742fcc12ede7eff02b07184dbdf575760f27dd5e` differed by one file
+from that main, 15 from the ancestor and 14 from head. The two base
+snapshots share both README and SessionRV64Boundary blobs. The latter
+does not distinguish them despite its change in the ancestor commit.
 
-- `timeout 60s python3 -I -B marketing/pr/entry.py` passed 108 foreground
-  QEMU 10.2.1 boots. All eight application bytes per boot matched for
-  the actual Lean 4.36.0 pair and single. Presence missed all 36 forced
-  reentries. Two Trace lines accompanied one, two or four stores.
-  With icount at the later boundary all six boots logged Trace, stop,
-  Trace for one store. Hold these as inconclusive. Without chaining
-  four visits produced four traces. Nine altered observations including
-  timeout, exit and UART errors were refused. No PR code was run.
+`timeout 30s python3 -I -B marketing/pr/revision.py` exited 0. Local
+Git confirmed four commits and 14 added files. The offline fixture
+matched one synthetic complete record and refused nine controls.
+README-only comparison missed seven. The actual conflicting metadata
+stayed on hold even after substituting main because no integration run
+was supplied. Actions returned no runs for head or test merge. The
+observations were separate reads. Neither the reason for the discrepancy
+nor the outcome of any external gate is known. Integration should
+refresh both refs and merge parents together and tie the uncached
+gate log and audit totals to the exact final SHA. No PR code executed.
+
+PRs 1, 24 and 28 retained the previously assessed revisions below.
+PRs 67 and 70 through 73 were still drafts. No readiness inferred.
+[OS review](os-evaluation.ja.md) distinguishes Product `b5ba4c73`
+timeout fallback from Runtime `84a0aac8` operator input separation.
+Both are published observations only. A shared end-to-end replay,
+measured model cost and release evidence remain open.
+
+## Repair of the PR 24 host trial
+
+2026-12-15 · [日本語の判定書](pr/publication.ja.md) · [Independent test](pr/contention.py)
+
+Preserved the two-thread caller as fixed test input in Python. No
+standalone C file is needed. Rechecked the installed runtime contract
+and compiler input handling before the repair.
+
+- [GCC overall options](https://gcc.gnu.org/onlinedocs/gcc/Overall-Options.html)
+  applies `-x c` to subsequent inputs until reset. Use `-x none` after
+  stdin so the pinned shared library remains a linker input.
+  [Lean 4.36.0 lean.h](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/include/lean/lean.h)
+  lines 3467–3474 return the slot directly at state 1. Keep this real
+  inline warm call alongside B's explicit cold entry.
+
+- [Lean 4.36.0 object.cpp](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/object.cpp)
+  lines 2701–2724 wait and compare-exchange the lock, then load state.
+  Only an unpublished cell calls the initializer, stores the pointer,
+  marks it persistent and publishes 1. Both paths unlock. Arrange B's
+  observation inside A's initializer and count callbacks even on equal
+  tagged results. These are standard runtime semantics only.
+- [GDB watchpoints](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html)
+  require hardware for rwatch and awatch. A value-change watch cannot
+  establish an unchanged read. Child tracing was denied before any
+  watchpoint could be tested. Keep the internal load unobserved.
+- [GNU objdump](https://sourceware.org/binutils/docs/binutils/objdump.html)
+  limits --disassemble=symbol to the named function for a function
+  symbol. Use Intel syntax on the pinned x86-64 library to check the
+  successful CAS path, branch targets and publication order separately
+  from the two-thread observations. No dynamic trace follows from this.
+
+## PR 24 remains open
+
+Public draft head `8582fab2beec6e7cccde46a5456be878c78b0bd6` against
+`0660c88cf34e251d14f93e3826314a8765c17309` remains mergeable. No PR code
+was run. The earlier conflict check stands. All three commands exited 0.
+
+- `timeout 60s python3 -I -B marketing/pr/contention.py` saw state 0
+  and lock 1 in both threads in 16 shared trials. B observed 1 on
+  return, both results and warm reuse were 7, one callback. All 16
+  separate-cell controls also returned 7 three times but were rejected
+  for two callbacks. Four altered listings failed, including a missing
+  reread. No runtime instructions were changed.
+- `timeout 60s python3 -I -B marketing/pr/publication.py` passed the
+  existing serialized controls and generated entry checks. Runtime
+  should identify the linked guest implementation, establish whether
+  overlap is possible and record B's acquisition, state load, branch
+  and unlock on that cell. B can be delayed after its initial
+  observation here. Actual waiting and the internal read remain open.
 - `timeout 60s python3 -I -B marketing/rv64-evaluation.py` passed 21
-  cases. Cold at 17 after profiling was 232 versus 233 for the pair.
-  Fault at 48 lost 565 to 543. No static-best advantage established.
-- OS hold. Published Runtime `42a32791` reports adaptive n at 27675
-  versus fixed e at 22506 instructions on matched l. Product `79987392`
-  reports 171 versus fixed 166 modeled units for the enabled sample.
-  Different measures. Neither sibling was imported or run. No model
-  trial, full verification gate or publication.
-
-**Runtime handoff.** Preserve ELF and UART checks on the original
-image. Flag duplicates and stops. In a separate diagnostic build record
-entry before initialization can clear the counter and count READY
-separately. Repeat the same input with both clocks and chaining settings.
-The original duplicate, receiver coverage and runtime semantics remain
-unresolved. Lean block proofs do not cover these observations.
+  boots. Cold at 17 after profiling was 232 versus 233 for the pair.
+  Recovery at 48 lost 565 to 543. [OS hold and trust limits](os-evaluation.ja.md).
+  Published Runtime `1a7932be` saved 2837 instructions against best
+  fixed on long phases but lost 2059 on short ones. Product `24627036`
+  lost 10 modeled units with continuous activation. Neither was imported
+  or executed. Compact input through offline recovery remains untested.
+  No model trial, full gate, release or posting.
 
 ## Earlier evaluations retained
+
+2026-12-15 · [PR 1](pr/entry.ja.md) at `58046ee2` on `6799cb66` was
+unchanged. [108 independent boots](pr/entry.py) with QEMU 10.2.1
+showed that entry presence missed all 36 forced reentries. Six icount
+boots logged Trace, stop, Trace for one guest store. Nine altered
+observations failed. Keep ELF and UART checks and measure READY
+separately. The original duplicate and receiver coverage remain open.
 
 2026-12-15 · [PR 28](pr/allocation.ja.md) at `6b52271c` on `0660c88c`
 added 45 lines and preserved the heartbeat trace. The [host test](pr/allocation.py)
@@ -63,8 +123,8 @@ checks. The host small allocator charged once for each valid core size.
 base as #28 retained 485 lines and added 45. Conflict cleanup confirmed.
 The [host test](pr/publication.py) saw one initializer per shared cell.
 Two of four split-cell controls escaped return-only comparison. Generated
-C marked end before testing success. Only success dispatched. The linked
-guest, lock contention and post-lock reread remain unobserved.
+C marked end before testing success. Only success dispatched. See the new two-thread
+check above for the remaining limitations.
 
 2026-12-15 · [RV64](os-evaluation.ja.md) at `744b7d6` used
 [typed Mask, VM and RV64](RV64Evaluation.lean) with signed inputs, live
