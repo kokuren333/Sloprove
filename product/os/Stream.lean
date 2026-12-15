@@ -17,12 +17,15 @@ private def block (bs : Bytes) (fuel : Nat) : Json :=
   Json.mkObj [("hex", toJson hex), ("fuel", toJson fuel)]
 
 -- Internal interface. Only canonical integers from the bounded launcher.
-def run (args : List String) : Option Json := do
+def run (args : List String) (width : Option Nat := none) : Option Json := do
   let pin :: candidate :: stream := args | none
   guard (!stream.isEmpty && stream.length ≤ 64)
   let intent ← Mask.ofCut (← pin.toInt?)
   let proposed ← compileMask (← candidate.toInt?)
-  let matched := proposed == intent
+  -- ROLL has an independently fixed requirement, even on a rejected offer.
+  if width.isSome then
+    guard (intent.cut == 7 && stream.length ≥ 8)
+  let matched := proposed == intent && width.getD 8 == 8
   let p ← if matched then some proposed else compileMask intent.cut
   guard (p == intent)
   let pair := RV64.emit p .pair
@@ -39,13 +42,22 @@ def run (args : List String) : Option Json := do
       t == RV64.word intent.cut && u == 100 && spare == 0 && left == 0)
     original := original.push a.toNat
     compact := compact.push b.toNat
-  return Json.mkObj [("matched", toJson matched), ("original", block pair 2),
+  let fields := [("matched", toJson matched), ("original", block pair 2),
     ("compact", block out fuel), ("pair_bits", toJson original),
     ("compact_bits", toJson compact)]
+  if width.isSome then
+    -- Compute every full window directly, independent of reuse and dispatch.
+    let counts := (List.range (stream.length - 7)).map fun i =>
+      (original.extract i (i + 8)).toList.sum
+    return Json.mkObj (("counts", toJson counts) :: fields)
+  return Json.mkObj fields
 
 end AlertStream
 
 def main (args : List String) : IO UInt32 := do
-  let some report := AlertStream.run args | return 2
+  let result := match args with
+    | "roll" :: width :: rest => width.toNat?.bind fun w => AlertStream.run rest (some w)
+    | _ => AlertStream.run args
+  let some report := result | return 2
   IO.println report.compress
   return 0

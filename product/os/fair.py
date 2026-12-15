@@ -4,13 +4,10 @@ import re
 from dataclasses import dataclass
 from typing import Tuple
 
+from lifecycle import TRANSITIONS, parse_controls
+
 WAIT = 2
 GRANTS = (4, 1, 2)  # Peer queue has zero, one or at least two ready samples.
-TRANSITIONS = {
-    "empty": {"add": "staged"},
-    "staged": {"enable": "active", "revert": "empty"},
-    "active": {"disable": "staged", "revert": "empty"},
-}
 
 
 @dataclass(frozen=True)
@@ -50,23 +47,8 @@ def requirement(generation, cut, samples, arrivals, controls):
     if totals != dict(A=len(samples), B=len(samples)):
         raise ValueError("invalid_arrivals")
 
-    if len(controls) > 79 or controls.count(",") >= 8:
-        raise ValueError("invalid_controls")
-    actions = []
-    state = "empty"
-    for token in ([] if controls == "-" else controls.split(",")):
-        m = re.fullmatch(r"(0|[1-9][0-9]{0,2})(add|enable|disable|revert)", token)
-        if not m:
-            raise ValueError("invalid_controls")
-        at, action = int(m[1]), m[2]
-        if (at > 2 * len(samples) or (actions and at < actions[-1][0])
-                or action not in TRANSITIONS[state]):
-            raise ValueError("invalid_controls")
-        state = TRANSITIONS[state][action]
-        actions.append((at, action))
-    if state != "empty":
-        raise ValueError("invalid_controls")
-    return Intent(generation, cut, samples, tuple(releases), tuple(actions))
+    actions = parse_controls(controls, 2 * len(samples))
+    return Intent(generation, cut, samples, tuple(releases), actions)
 
 
 def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, original=False):

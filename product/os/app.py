@@ -8,6 +8,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 
 import fair
+import roll
 import schedule
 from plan import COMMON, LEAN, RV64, imports
 
@@ -25,9 +26,9 @@ def integer(s, lo, hi, reason):
 def requirement(args):
     if len(args) < 6:
         raise ValueError("usage")
-    staged = args[0] == "fair"
-    if staged:
-        _, generation, threshold, csv, arrivals, controls, *flags = args
+    profile = {"fair": fair, "roll": roll}.get(args[0], schedule)
+    if profile is not schedule:
+        _, generation, threshold, csv, work, controls, *flags = args
     else:
         generation, threshold, csv, batch, delay, ready, *flags = args
     if not re.fullmatch("[0-9a-f]{8}", generation):
@@ -39,8 +40,8 @@ def requirement(args):
         raise ValueError("invalid_stream")
     samples = tuple(integer(s, -2147483648, 2147483647, "invalid_sample") for s in fields)
     cut = integer(threshold, -64, 63, "unsupported_threshold")
-    if staged:
-        pin = fair.requirement(generation, cut, samples, arrivals, controls)
+    if profile is not schedule:
+        pin = profile.requirement(generation, cut, samples, work, controls)
     else:
         if len(fields) != len(ready) or not re.fullmatch("[01]+", ready):
             raise ValueError("invalid_stream")
@@ -51,10 +52,12 @@ def requirement(args):
         flags = flags[1:]
     veto = None
     if len(flags) == 2 and flags[0] == "--veto":
-        if staged:
+        if profile is fair:
             if not re.fullmatch("[AB]:(0|[1-9][0-9]?)", flags[1]):
                 raise ValueError("invalid_veto")
             veto = (flags[1][0], integer(flags[1][2:], 0, len(samples) - 1, "invalid_veto"))
+        elif profile is roll:
+            veto = integer(flags[1], 0, len(pin.starts) - 1, "invalid_veto")
         else:
             veto = integer(flags[1], 0, len(samples) - 1, "invalid_veto")
     elif flags:
@@ -69,8 +72,7 @@ def proposal(pin, stdin):
         raise ValueError("proposal_io") from None
     if len(data) > MAX_OFFER:
         raise ValueError("proposal_too_large")
-    staged = isinstance(pin, fair.Intent)
-    policy = b"FAIR" if staged else b"COOP"
+    policy = {fair.Intent: b"FAIR", roll.Intent: b"ROLL", schedule.Intent: b"COOP"}[type(pin)]
     m = re.fullmatch(rb"os1:([0-9a-f]{8}):COUNT_LT:(0|-?[1-9][0-9]?):"
                      + policy + rb":([1-9])\n?", data)
     if not m:
@@ -80,7 +82,9 @@ def proposal(pin, stdin):
         raise ValueError("stale_generation")
     if not -64 <= int(threshold) <= 63:
         raise ValueError("unsupported_threshold")
-    if staged:
+    if isinstance(pin, roll.Intent):
+        return roll.Extension(int(threshold), int(value))
+    if isinstance(pin, fair.Intent):
         if int(value) != fair.WAIT:
             raise ValueError("over_budget" if int(value) > fair.WAIT else "unsupported_policy")
         return fair.Extension(int(threshold), int(value))
@@ -91,13 +95,23 @@ def proposal(pin, stdin):
 
 def checked_blocks(pin, candidate, env):
     cut = candidate.threshold if candidate else pin.threshold
-    args = [*STREAM, str(pin.threshold), str(cut), *map(str, pin.samples)]
+    args = [*STREAM]
+    matches = cut == pin.threshold
+    if isinstance(pin, roll.Intent):
+        width = candidate.width if candidate else pin.width
+        args.extend(["roll", str(width)])
+        matches = matches and width == pin.width
+    args.extend([str(pin.threshold), str(cut), *map(str, pin.samples)])
     proc = subprocess.run(args, input=b"", env=env, capture_output=True, timeout=30, check=True)
     blocks = json.loads(proc.stdout)
     expected = [int(x < pin.threshold) for x in pin.samples]
-    if (blocks["matched"] is not (cut == pin.threshold) or
+    if (blocks["matched"] is not matches or
             blocks["pair_bits"] != expected or blocks["compact_bits"] != expected):
         raise ValueError("inconsistent_reference")
+    if isinstance(pin, roll.Intent):
+        counts = [sum(expected[i:i + pin.width]) for i in range(len(expected) - pin.width + 1)]
+        if blocks["counts"] != counts:
+            raise ValueError("inconsistent_reference")
     return blocks
 
 
@@ -112,16 +126,20 @@ def run(args, stdin, env=None):
     with (imports(COMMON + RV64) if env is None else nullcontext(env)) as local:
         blocks = checked_blocks(pin, candidate, local)
     if not blocks["matched"]:
-        candidate, reason = None, "wrong_threshold"
-    staged = isinstance(pin, fair.Intent)
-    scheduler = fair if staged else schedule
-    comparison = scheduler.compare(pin, blocks, candidate, veto, offered)
+        reason = "wrong_threshold"
+        if isinstance(pin, roll.Intent) and candidate.width != pin.width:
+            reason = "over_budget" if candidate.width > pin.width else "wrong_width"
+        candidate = None
+    profile = {fair.Intent: fair, roll.Intent: roll, schedule.Intent: schedule}[type(pin)]
+    comparison = profile.compare(pin, blocks, candidate, veto, offered)
     matched = (candidate is not None) if offered else None
     if veto is not None:
         candidate, reason = None, reason or "rollback"
     plan = dict(version="os1", generation=pin.generation, app="COUNT_LT",
                 threshold=pin.threshold, block=blocks["original" if veto is not None else "compact"])
-    if staged and candidate:
+    if profile is roll:
+        plan.update(policy="ROLL" if candidate else "DIRECT", width=pin.width)
+    elif profile is fair and candidate:
         plan.update(policy="FAIR", wait=fair.WAIT)
     else:
         plan.update(policy="COOP" if candidate else "FIXED",

@@ -1,77 +1,89 @@
-# Replay staged FAIR 2 scheduling and private rollback across two RV64 alert queues
+# Check ROLL 8 alert proposals and compare direct and rolling RV64 counts
 
-2026-12-15 · [Launcher](os/FAIR.md) · [Interchange fixture](os/os1.json)
+2026-12-15 · [Launcher](os/ROLL.md) · [Fixture and crossover](os/os1.json)
 
 Reviewed the preliminary comparison, local recompilation research and
-RV64 contract before editing. Independently checked two primary sources.
+RV64 block contract before editing. Independently checked both sources.
 
-- [Zephyr workqueue control](https://docs.zephyrproject.org/latest/kernel/services/threads/workqueue.html#defining-and-controlling-a-workqueue)
-  allows worker resubmission during `k_work_queue_drain()` while blocking
-  other submissions. A delayed submission can silently fail while
-  plugged. `k_work_queue_unplug()` lifts the block. Keep arrivals outside
-  the extension slot so a disable or revert preserves pending work.
-- [Linux 6.17 NAPI datapath](https://docs.kernel.org/6.17/networking/napi.html#datapath-api)
-  limits receive work per poll. Returning the full budget asks for
-  another poll. Exact completion requires deferring `napi_complete_done()`
-  or returning one less. Track actual consumption and queue exhaustion
-  separately. Test two four-sample grants with no extra dispatch.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  requires an exact inverse and restarts aggregation on a null result
+  from `minvfunc`. Its float8 example loses 1 after subtracting 1e20.
+  Keep contributions integral and reseed after lost continuity.
+- [SQLite §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  shows `xInverse(4)` followed by `xStep(8)` changing 12 to 16.
+  `xValue()` reads the result while preserving context. Separate the
+  private update from observation and replacement of the saved count.
 
-Zephyr controls admission during a transition while NAPI resolves
-completion at a budget boundary. Neither establishes FIFO recovery or
-a numerical wait bound here. Use global publication counts for arrivals
-and operator actions. Rejected a dispatch clock because changing a
-grant would move arrivals relative to useful work.
+PostgreSQL specifies a recomputation path while SQLite illustrates
+callback order. Neither supplies a veto protocol or an MCU cost model.
+Reject preserving a count through disable. In the sample, reusing 4
+from start 1 at start 3 would subtract 1 and add 1, yielding 4 where
+the direct reference gives 3. Clear state even on same-tick reactivation.
 
 ## Results
 
-`python3 -B product/smoke.py` passed on Python 3.14.4 and Lean 4.36.0,
-including prior checks. The typed COUNT_LT proposal passed the existing
-VM round trip, `RV64.recompile` and both execution traces. A stale
-generation, COOP, malformed bytes, excessive size, FAIR 1 and FAIR 3
-fell back. Cut 8 failed even on six matching outputs. Invalid release
-and lifecycle sequences failed before staging.
+`python3 -B product/smoke.py` passed all five groups on Python 3.14.4
+and Lean 4.36.0 with warnings as errors for Lean. The app uses the
+typed Mask round trip, actual `RV64.recompile` and both execution traces.
+Lean checked the threshold and width and generated direct reference
+counts. The staged trial published **4, 4, 3, 3, 2** with modes seed,
+update, direct, seed, update. All five veto positions recovered. The
+last veto left three stores, six attempts and five publications.
+The maximum trial reached 58 attempts and 1,856 modeled block steps on
+fixed original direct including the reference checks.
 
-Both FIFOs published `111100` once each in order. The fixture exercised
-grants 4, 1 and 2, two activations, a guard stop on a mid-grant
-arrival and an empty slot after revert. All 12 veto locations recovered.
-At A:3 the retry retained index 3 at global tick 4, charged 21 block
-steps in total and completed with 13 attempts for 12 publications.
-The maximum fixture reached 129 attempts and 258 steps on the pair.
-Tests reconstructed waits and releases independently for every row.
+No offer used compact direct. Stale, malformed, wrong-width, excessive
+width, oversized and wrong-threshold offers fell back. Cut 8 failed
+even on an indistinguishable stream. Invalid starts, lifecycle, pins
+and veto were refused. The tests independently recomputed counts and
+charged attempts, loads, arithmetic, stores and block steps per row.
 
-| Same arrivals | Trial units | Best fixed units | Excess |
-| --- | ---: | ---: | ---: |
-| No proposal, fixed 2 | 71 | 65 | 6 |
-| Add, enable, disable, enable, revert | 91 | 65 | 26 |
-| Same with veto A:3 | 101 | 81 | 20 |
-| Active throughout | 73 | 65 | 8 |
-| Active throughout with veto A:3 | 86 | 81 | 5 |
+| Work | Selected | Compact direct | Compact rolling | Excess over best fixed |
+| --- | ---: | ---: | ---: | ---: |
+| Five dense, no offer | 306 | 306 | 244 | 62 |
+| Five dense, always enabled | 249 | 306 | 244 | 5 |
+| Disable at 2, enable at 3 | 286 | 306 | 244 | 42 |
+| Same with veto at 4 | 352 | 373 | 310 | 42 |
+| Nine, zero adjacent pairs | 572 | 550 | 568 | 22 |
+| Nine, one adjacent pair | 555 | 550 | 550 | 5 |
+| Nine, two adjacent pairs | 537 | 550 | 532 | 5 |
 
-The separate continuous trial used `0add,0enable,12revert`. Even with
-four dispatches matching fixed compact 4, it paid one proposal check,
-three transitions and four decisions. With controls `-` a valid offer
-gave zero activations and cost 72 without veto. All eight fixed rows
-share the two-commit guard and recovery rule. These equal-weight
-[operation counts](os/FAIR.md#comparison-and-bounds) show no advantage
-on this workload. Only block steps measure modeled instructions.
+The last three trials hold the 24 samples and nine publications fixed.
+One adjacent pair saves 18 units, exactly covering nine probes and
+nine stores. With continuous activation each isolated start trades
+a store for a lookahead at equal weight. Seeding also costs a lookahead.
+**No adaptive advantage** under these [weights](os/ROLL.md#execution-and-costs).
+The crossover concerns only the fixed alternatives.
 
-Ran the launcher example with GNU time including temporary imports,
-Lean checks, replay and output. Single observations without offer, with
-synthetic offer and with veto A:3 gave exits 0, 0 and 1, elapsed 11.84,
-11.85 and 11.69 s and peak RSS 661068, 654728 and 651664 KiB. Invalid
-veto A:6 gave exit 2 with no plan. Both blocks total 12 bytes and the
-shared packed input is at most 256 bytes. No guest image, RAM or speed
-measurement, boot, persistent reuse, model inference or full gate.
-Only the restricted fresh block has the cited proof.
+GNU time observations for the documented launcher included temporary
+imports, Lean checks, replay and output. No offer, synthetic offer,
+final veto and width 7 gave exits 0, 0, 1, 1, elapsed 12.26, 11.88,
+11.84, 11.62 s and peak RSS 667360, 655112, 662044, 670880 KiB.
+Veto 5 exited 2 with no plan. One saved start and count, 12 block bytes,
+up to 256 packed sample bytes and 57 start bytes are payload bounds.
+No guest boot, RAM, image, speed, persistent reuse, inference, deployment
+or full gate. Only the restricted fresh block has a cited local proof.
 
-**Runtime handoff.** The supplied `f0148210` summary informed the grant
-table. This local os1 profile treats peer depth as ready samples and
-each sample as one publication. Wire compatibility and window semantics
-remain unconfirmed. Replay the pinned releases and A:3 veto in isolation,
-check both cursors before retry and compare full retired instructions,
-image bytes and peak RAM against guarded fixed 4. Research should prove
-the two-queue wait invariant with a last-grant arrival and private retry
-before extending guarantees beyond individual blocks.
+**Runtime handoff.** The supplied Runtime `5832ae77` and Research
+`b2d14246` summaries informed the replay. Their changes are separate.
+Replay `roll.crossover` with the same checks and compare retired
+instructions, image bytes and peak RAM for all three strategies. Check
+the staged fixture with a private final retry separately. Confirm the
+request ordinal and start offset before considering interchange.
+Research should connect gap invalidation and a fresh seed to the
+single-publication result before extending coverage to this lifecycle.
+
+## Earlier FAIR 2 replay
+
+2026-12-15 · [Launcher](os/FAIR.md) · [Zephyr workqueues](https://docs.zephyrproject.org/latest/kernel/services/threads/workqueue.html#defining-and-controlling-a-workqueue)
+separate draining and resubmission. [Linux 6.17 NAPI](https://docs.kernel.org/6.17/networking/napi.html#datapath-api)
+distinguishes exact budget use from completion. Kept releases outside
+the slot on a publication clock. Both FIFOs published `111100` with
+one guard stop. All 12 veto positions recovered. At A:3 the private
+retry stayed at tick 4. Staged cost was 91 versus 65 best fixed and
+101 versus 81 with that veto. Continuous service cost 73 versus 65.
+The largest trial used 129 attempts and 258 pair steps. Earlier host
+examples took 11.69–11.85 s. Guest compatibility remains unconfirmed.
 
 ## Earlier single stream replay
 

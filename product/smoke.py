@@ -437,6 +437,142 @@ def check_fair(env):
             raise AssertionError(bad)
 
 
+def check_roll(env):
+    contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))["roll"]
+    f, limits = contract["fixture"], contract["limits"]
+    args = f["args"]
+    good = b"os1:00000003:COUNT_LT:7:ROLL:8"
+    assert f["proposal"] == good.decode()
+
+    def invoke(offer=None, *, pin=args, veto=None, reason=None):
+        source = BytesIO(b"ignored" if offer is None else offer)
+        flags = [] if offer is None else ["--proposal"]
+        if veto is not None:
+            flags += ["--veto", str(veto)]
+        report = app.run(pin + flags, source, env)
+        assert source.tell() == (0 if offer is None else min(len(offer), 34))
+        assert report["reason"] == reason and report["status"] == ("refused" if reason else "accepted")
+        assert report["matched"] == (None if offer is None else reason in (None, "rollback"))
+        samples = list(map(int, pin[3].split(",")))
+        starts = list(range(len(samples) - 7)) if pin[4] == "all" else list(map(int, pin[4].split(",")))
+        expected = [sum(x < 7 for x in samples[i:i+8]) for i in starts]
+        n = len(starts)
+        assert report["intent"]["width"] == report["plan"]["width"] == 8
+        assert list(report["intent"]["starts"]) == starts
+        assert [(r["block"], r["policy"]) for r in report["fixed"]] == [
+            (b, p) for b in ("compact", "original") for p in ("direct", "rolling")]
+        for row in [report["selected"], *report["fixed"]]:
+            trace, costs = row["trace"], row["costs"]
+            assert [r["start"] for r in trace] == starts and row["counts"] == expected
+            assert not row["active"] and not row["occupied"]
+            assert row["retry"] == (None if veto is None else
+                                   dict(tick=veto, start=starts[veto], block="original"))
+            attempts = n + int(veto is not None)
+            assert costs["checks"] == costs["lookup"] == row["attempts"] == attempts
+            assert costs["commits"] == costs["dispatch"] == costs["yields"] == n
+            assert costs["recovery"] == int(veto is not None)
+            assert costs["lifecycle"] + costs["recovery"] == len(row["events"])
+            # Each try includes an eight-call original check. Retry adds a full pair recount.
+            steps = attempts * 16 + 16 * int(veto is not None)
+            loads = attempts * 8 + 8 * int(veto is not None)
+            stores = 0
+            for i, r in enumerate(trace):
+                assert r["veto"] == (i == veto)
+                after = veto is not None and i > veto
+                assert r["block"] == ("original" if after else row["block"])
+                if after or row["policy"] == "direct":
+                    assert r["mode"] == "direct"
+                elif row["policy"] == "rolling":
+                    adjacent = i > 0 and starts[i] == starts[i-1] + 1
+                    assert r["mode"] == ("update" if adjacent else "seed")
+                if r["mode"] == "update":
+                    assert i and starts[i] == starts[i-1] + 1 and trace[i-1]["mode"] != "direct"
+                calls = 2 if r["mode"] == "update" else 8
+                loads += calls
+                steps += calls * (2 if r["block"] == "original" else 1)
+                stores += int(r["mode"] != "direct" and i != veto)
+            assert costs["stores"] == stores and costs["block_steps"] == steps
+            assert costs["loads"] == costs["arithmetic"] == loads
+            assert row["units"] == sum(costs.values())
+        best = min(report["fixed"], key=lambda row: row["units"])
+        assert report["best_fixed"] == best
+        assert report["delta_units"] == report["selected"]["units"] - best["units"]
+        return report
+
+    base = invoke()
+    assert base["plan"] == dict(f["plan"], policy="DIRECT")
+    assert base["selected"] == base["fixed"][0] and base["selected"]["units"] == 306
+    trial = invoke(good + b"\n")
+    row = trial["selected"]
+    assert trial["plan"] == f["plan"] and trial["fixed"] == base["fixed"]
+    assert row["counts"] == f["counts"] == [4, 4, 3, 3, 2]
+    assert [r["mode"] for r in row["trace"]] == ["seed", "update", "direct", "seed", "update"]
+    assert row["events"] == [["add", 0], ["enable", 0], ["disable", 2], ["enable", 3], ["revert", 5]]
+    assert row["activations"] == 2 and row["units"] == 286 and trial["delta_units"] == 42
+    for reason, offer in f["refusals"].items():
+        refused = invoke(offer.encode(), reason=reason)
+        assert refused["plan"] == base["plan"] and refused["selected"]["events"] == []
+        assert refused["selected"]["trace"] == base["selected"]["trace"]
+    for bad in [b"", good + b"\x00", good + b"\n\n", good[:-1] + b"08", b"\xff"]:
+        invoke(bad, reason="malformed_proposal")
+    invoke(good * 2, reason="proposal_too_large")
+    invoke(good.replace(b":7:", b":8:"), pin=args[:3] + ["1,2,3,4,5,6,8,9", "all", "-"],
+           reason="wrong_threshold")
+    assert f["veto"] == 4
+    for veto in range(5):
+        failed = invoke(good, veto=veto, reason="rollback")
+        assert failed["plan"] == dict(base["plan"], block=dict(hex="930570003325b500", fuel=2))
+        recovery = failed["selected"]
+        assert recovery["events"][-2:] == [["rollback", veto], ["revert", veto]]
+        if veto == f["veto"]:
+            assert recovery["units"] == 352 and failed["delta_units"] == 42
+            assert recovery["costs"]["stores"] == 3 and recovery["attempts"] == 6
+    invoke(b"bad", veto=0, reason="malformed_proposal")
+    assert invoke(good, pin=args[:-1] + ["0add,5revert"])["selected"]["activations"] == 0
+    reset = invoke(good, pin=args[:-1] + ["0add,0enable,1disable,1enable,5revert"])
+    assert reset["selected"]["trace"][1]["mode"] == "seed"
+    for starts, n, modes, totals in [
+        ("all", 5, ["seed"] + ["update"] * 4, [249, 306, 244]),
+        ("0,2,4", 3, ["direct"] * 3, [194, 184, 190]),
+        ("0,2,3", 3, ["direct", "seed", "update"], [177, 184, 172]),
+        ("0,1,3,4", 4, ["seed", "update"] * 2, [223, 245, 217]),
+    ]:
+        test = invoke(good, pin=args[:4] + [starts, f"0add,0enable,{n}revert"])
+        assert [r["mode"] for r in test["selected"]["trace"]] == modes
+        assert [r["units"] for r in [test["selected"], *test["fixed"][:2]]] == totals
+    # Same nine publications and input stream, with zero, one and two reusable edges.
+    cross = contract["crossover"]
+    assert len(cross["starts"]) == 3
+    for reuse, starts in enumerate(cross["starts"]):
+        generation = f"{4 + reuse:08x}"
+        pin = ["roll", generation, "7", cross["samples"], starts, cross["controls"]]
+        test = invoke(f"os1:{generation}:COUNT_LT:7:ROLL:8".encode(), pin=pin)
+        assert [r["units"] for r in test["fixed"][:2]] == [550, 568 - 18 * reuse]
+        assert test["selected"]["units"] == [572, 555, 537][reuse]
+        assert test["delta_units"] == [22, 5, 5][reuse]
+    starts = ",".join(map(str, range(57)))
+    assert len(starts) == limits["max_start_bytes"]
+    full = invoke(good, pin=args[:3] + [",".join(["-2147483648", "2147483647"] * 32),
+                                        starts, "0add,0enable,57revert"], veto=56, reason="rollback")
+    assert full["selected"]["attempts"] == limits["max_attempts"] == 58
+    assert full["fixed"][2]["costs"]["block_steps"] == limits["max_block_steps"] == 1856
+    for pos, value, reason in [
+        (2, "8", "unsupported_threshold"), (3, "1,2,3", "invalid_stream"),
+        (4, "", "invalid_starts"), (4, "01", "invalid_starts"), (4, "5", "invalid_starts"),
+        (4, "1,1", "invalid_starts"), (4, "2,1", "invalid_starts"), (4, starts + ",", "invalid_starts"),
+        (5, "0enable,1revert", "invalid_controls"), (5, "0add,6revert", "invalid_controls"),
+        (5, "0add,0enable", "invalid_controls"), (7, "5", "invalid_veto"),
+    ]:
+        bad = args + ["--veto", "0"]
+        bad[pos] = value
+        try:
+            app.requirement(bad)
+        except ValueError as error:
+            assert str(error) == reason
+        else:
+            raise AssertionError(bad)
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
@@ -446,7 +582,9 @@ if __name__ == "__main__":
         check_rv64(env)
         check_app(env)
         check_fair(env)
+        check_roll(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
+    print("PASS Sloprove OS — ROLL 8 creation, gaps, fixed crossover and private retry checked")

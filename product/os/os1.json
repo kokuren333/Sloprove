@@ -3,7 +3,7 @@
   "entry": "Recompile.RV64.recompile",
   "proof": "AxiomProofs.Recompile.RV64.recompile_sound",
   "scope": "One fresh COUNT_LT block per signed i32 sample, a1 dead, source fuel 2. See rv1 for caller obligations.",
-  "outside_proof": ["intent", "CLI", "stream count", "monitor", "scheduler", "reuse", "recovery", "costs", "guest"],
+  "outside_proof": ["intent", "CLI", "stream count", "rolling windows", "monitor", "scheduler", "reuse", "recovery", "costs", "guest"],
   "limits": {
     "cut": [-64, 63],
     "samples": [1, 64],
@@ -21,6 +21,49 @@
     "max_attempts": 65,
     "max_block_steps": 130,
     "max_fixed_rows": 16
+  },
+  "roll": {
+    "scope": "Offline simulation. Stream.lean checks the typed threshold and width and computes full pair counts. No rolling proof in this tree.",
+    "limits": {
+      "threshold": 7,
+      "width": 8,
+      "samples": [8, 64],
+      "max_starts": 57,
+      "max_start_bytes": 160,
+      "max_controls": 8,
+      "max_control_bytes": 79,
+      "max_saved_counts": 1,
+      "max_attempts": 58,
+      "max_block_steps": 1856,
+      "max_fixed_rows": 4
+    },
+    "crossover": {
+      "samples": "-8,-1,0,6,7,8,9,10,5,11,6,7,-8,-1,0,6,7,8,9,10,5,11,6,7",
+      "controls": "0add,0enable,9revert",
+      "starts": ["0,2,4,6,8,10,12,14,16", "0,1,4,6,8,10,12,14,16", "0,1,2,6,8,10,12,14,16"]
+    },
+    "fixture": {
+      "args": ["roll", "00000003", "7", "-8,-1,0,6,7,8,9,10,5,11,6,7", "all", "0add,0enable,2disable,3enable,5revert"],
+      "proposal": "os1:00000003:COUNT_LT:7:ROLL:8",
+      "plan": {
+        "version": "os1",
+        "generation": "00000003",
+        "app": "COUNT_LT",
+        "threshold": 7,
+        "policy": "ROLL",
+        "width": 8,
+        "block": {"hex": "13257500", "fuel": 1}
+      },
+      "counts": [4, 4, 3, 3, 2],
+      "veto": 4,
+      "refusals": {
+        "stale_generation": "os1:00000002:COUNT_LT:7:ROLL:8",
+        "wrong_threshold": "os1:00000003:COUNT_LT:8:ROLL:8",
+        "wrong_width": "os1:00000003:COUNT_LT:7:ROLL:7",
+        "over_budget": "os1:00000003:COUNT_LT:7:ROLL:9",
+        "malformed_proposal": "os1:00000003:COUNT_LT:7:FAIR:2"
+      }
+    }
   },
   "fair": {
     "scope": "Local replay of two copies of the same verified block trace. Only the fresh block proof above applies.",
