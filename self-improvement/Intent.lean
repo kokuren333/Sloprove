@@ -6,4 +6,10 @@ namespace Alerts
 def count (xs : List Recompile.RV64.Reg) : Nat :=
   (xs.filter fun x => decide (x.toInt < 7)).length
 
+/-- Diagnostic bit i means exact equality to the preceding input.
+Position zero compares to the previous batch's last key, if retained. -/
+def hitMask (prev : Option Recompile.RV64.Reg) : List Recompile.RV64.Reg → Nat
+  | [] => 0
+  | x :: xs => (if prev = some x then 1 else 0) + 2 * hitMask (some x) xs
+
 end Alerts

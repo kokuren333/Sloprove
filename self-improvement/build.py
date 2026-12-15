@@ -14,6 +14,12 @@ LANE = Path(__file__).resolve().parent
 ROOT = LANE.parent
 BLOCKS = (bytes.fromhex("930570003325b500"), bytes.fromhex("13257500"))
 SNAPSHOT = "42a32791e6a4e162545fad807e285998a512f19a"
+REPEATED = (6, 6, 7, 7, 6, 6)
+
+
+def hit_masks(row):
+    cold = sum(1 << i for i in range(1, len(row)) if row[i] == row[i-1])
+    return cold, cold | int(row[0] == row[-1])
 
 
 @dataclass(frozen=True)
@@ -35,7 +41,8 @@ class Trial:
         if type(self.policy) is not int or self.policy != 1:
             raise ValueError("stale application policy")
         if self.probe not in ("", "clean", "single", "compound") or (
-                self.probe and (self.mode != "periodic" or len(self.rows) != 1 or
+                self.probe and (self.mode not in ("periodic", "memo") or len(self.rows) != 1 or
+                                (self.mode == "memo" and self.rows != (REPEATED,)) or
                                 self.runs != 4 or not self.audit or self.inject)):
             raise ValueError("invalid recovery probe")
         if (not 1 <= len(self.rows) <= 4 or
@@ -47,10 +54,10 @@ class Trial:
             return parse(self.plan, live=self.live, fuel=self.fuel)
         # Static controls have no model plan. Use the pair as the count
         # oracle for the hot switch, whose sequence is checked by tracing.
-        if (self.mode not in ("profile", "reference", "compact", "hot") or self.plan
+        if (self.mode not in ("profile", "reference", "compact", "hot", "memo") or self.plan
                 or self.live is not False or type(self.fuel) is not int or self.fuel != 2):
             raise ValueError("invalid control")
-        return bytes([int(self.mode == "compact")])
+        return bytes([int(self.mode in ("compact", "memo"))])
 
 
 @dataclass(frozen=True)
@@ -116,14 +123,21 @@ def prove(tmp):
 
 def replay_model(tmp, trial):
     slots, rows = trial.slots(), trial.rows
+    memo = trial.mode == "memo"
     result = command("lean", "-DwarningAsError=true", "--run", LANE / "Replay.lean",
-                     trial.source, "".join(map(str, slots)), *(",".join(map(str, row)) for row in rows),
+                     trial.source, "memo" if memo else "".join(map(str, slots)),
+                     *(",".join(map(str, row)) for row in rows),
                      env=dict(os.environ, LEAN_PATH=str(tmp)))
     if result == "REFUSED\n":
         raise ValueError("Lean refused typed predicate")
     header = f"BLOCKS {list(BLOCKS[0])} {list(BLOCKS[1])}"
-    check(trial.source == SOURCE and
-          result.splitlines() == [header, *(str(sum(x < 7 for x in row)) for row in rows)],
+    expected = [header]
+    for row in rows:
+        fields = [sum(x < 7 for x in row)]
+        if memo:
+            fields.extend(hit_masks(row))
+        expected.append(" ".join(map(str, fields)))
+    check(trial.source == SOURCE and result.splitlines() == expected,
           "Lean replay disagrees with intent")
     return slots
 

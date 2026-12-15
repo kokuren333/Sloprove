@@ -1,4 +1,4 @@
-import Stream
+import Memo
 import AxiomProofs.RecompileRV64
 
 open Recompile Recompile.RV64
@@ -102,4 +102,66 @@ theorem compact_charge (i n : Nat) :
     rw [charge, ih]
     simp [Plan.atIndex, cost, Nat.add_comm]
 
+namespace Memo
+
+theorem reset_valid : Valid none := by
+  simp [Valid, lookup]
+
+theorem filled_valid (x : Reg) : Valid (some (x, expected x)) := by
+  simp [Valid, lookup]
+
+theorem hit (x b t : Reg) : choose (some (x, b)) x t = some b := by
+  simp [choose, lookup]
+
+theorem evicted {x y : Reg} (h : x ≠ y) (b t : Reg) :
+    lookup (some (y, b)) x = none ∧
+    choose (some (y, b)) x t = some (expected x) := by
+  simp [choose, lookup, Ne.symm h, block, expected]
+
+theorem choose_exact {cache : Entry} (ok : Valid cache) (x t : Reg) :
+    choose cache x t = some (expected x) := by
+  unfold choose
+  cases h : lookup cache x with
+  | some b => rw [ok x b h]
+  | none => simp [block, expected]
+
+theorem lookup_flag (cache : Entry) (x : Reg) :
+    (lookup cache x).isSome.toNat = if cache.map Prod.fst = some x then 1 else 0 := by
+  cases cache with
+  | none => rfl
+  | some pair =>
+    obtain ⟨y, b⟩ := pair
+    by_cases h : y = x <;> simp [lookup, h]
+
+theorem scan_exact (scratch : Nat → Reg) (i : Nat) (xs : List Reg)
+    {cache : Entry} (ok : Valid cache) :
+    ∃ last, scan scratch i cache xs = some (count xs, last, hitMask (cache.map Prod.fst) xs) ∧
+      Valid last ∧ last.map Prod.fst = xs.foldl (fun _ x => some x) (cache.map Prod.fst) := by
+  induction xs generalizing i cache with
+  | nil => exact ⟨cache, rfl, ok, rfl⟩
+  | cons x xs ih =>
+    obtain ⟨last, runTail, valid, key⟩ := ih (i+1) (filled_valid x)
+    refine ⟨last, ?_, valid, key⟩
+    rw [scan, choose_exact ok]
+    simp [guard, runTail, lookup_flag, hitMask]
+    by_cases h : x.toInt < 7 <;> simp [count, h, expected, Nat.add_comm]
+
+theorem bad_hit {x b : Reg} (bad : b ≠ expected x) (scratch : Nat → Reg)
+    (i : Nat) (xs : List Reg) :
+    scan scratch i (some (x, b)) (x :: xs) = none := by
+  simp [scan, hit, guard, bad]
+
+theorem retry_exact (prior : Nat) (xs : List Reg) (scratch : Nat → Reg) :
+    recover prior xs (run reference scratch 0 xs) = (prior + count xs, true, none) := by
+  simp [run_count, recover]
+
+theorem retry_refused (prior : Nat) (xs : List Reg) (retry : Option Nat)
+    (bad : retry ≠ some (count xs)) :
+    recover prior xs retry = (prior, false, none) := by
+  simp [recover, bad]
+
+example : scan (fun _ => 0) 0 (some (6, 0)) [6, 6, 7, 7, 6, 6] = none := by decide
+example : recover 8 [6, 6, 7, 7, 6, 6] (some 5) = (8, false, none) := by decide
+
+end Memo
 end Alerts

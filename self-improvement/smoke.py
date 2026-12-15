@@ -10,13 +10,19 @@ import sys
 import tempfile
 from time import perf_counter_ns
 
-from build import BLOCKS, LANE, ROOT, SNAPSHOT, Trial, boot, check, image, prove, replay_model, verify
+from build import (BLOCKS, LANE, REPEATED, ROOT, SNAPSHOT, Trial, boot, check,
+                   hit_masks, image, prove, replay_model, verify)
 from plan import MAX_I64, MIN_I64, SOURCE, bounded_source, envelope, parse, stream, synthesize
 
 TRAIN = ((-8, 8, 3), (7, 4, 2, 5, 6), (11, 8, 9, 7, -6, 0, 1, 2))
 SAMPLE = (MIN_I64, 6, 7, MAX_I64)
 HELD_OUT = (SAMPLE, tuple(range(-2, 15)),
             tuple((i * 37) % 97 - 42 for i in range(64)))
+# Independent diagnostic panel. Include keys whose low 32 bits alias
+# across the threshold, and one row with every possible warm hit.
+REUSE_ROWS = (REPEATED, (6, 7) * 3,
+              (MIN_I64, MIN_I64, 0, MAX_I64, -1, -1, MAX_I64, MAX_I64),
+              (6,) * 64)
 BASES = ("reference", "compact", "hot")
 BAD = b'{"v":1,"task":"count_lt","threshold":8,"plan":["compact"]}'
 
@@ -57,6 +63,21 @@ def controls():
             continue
         raise RuntimeError("invalid requirement accepted")
     print("rejected", BAD.decode(), "and", len(invalid) + 1, "other proposal/context controls")
+    memo = Trial("memo", (REPEATED,), audit=True, probe="single")
+    for invalid_trial in (replace(memo, plan=good), replace(memo, live=True),
+                          replace(memo, fuel=1), replace(memo, rows=(SAMPLE,)),
+                          replace(memo, audit=False), replace(memo, runs=1)):
+        try:
+            invalid_trial.slots()
+        except ValueError:
+            continue
+        raise RuntimeError("invalid memo fixture accepted")
+    try:
+        admit_plan(good.replace(b"compact", b"memo"))
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("memo exposed as a v1 symbol")
     for source in ("1:i64:bool:x<07", "1:i32:bool:x<7", "1:i64:int:x<7",
                    "2:i64:bool:x<7", "1:i64:bool:y<7", SOURCE + "\n", "("*513,
                    "1:i64:bool:io()", "1:i64:bool:x<７"):
@@ -121,6 +142,8 @@ def validate(report, trial):
                     mask = (1 << len(xs)) - 1
                 elif mode == "periodic" and k != 3:
                     mask = sum(slots[i % len(slots)] << i for i in range(len(xs)))
+                elif mode == "memo" and k <= fault:
+                    mask = hit_masks(xs)[int(k > 0)]
             check(used == mask, "dispatch order or post-fault fallback mismatch")
             totals.append(cost)
     return tuple(totals)
@@ -173,16 +196,26 @@ def recovery(tmp):
     print("private fault, retries 1 commits 1 count 2, prior output preserved")
 
 
-def probe_boot(artifact, trial):
-    # Only this diagnostic expects a failing virt test exit. A generic
-    # failure, a missing event or an extra commit must still fail smoke.
-    try:
-        report = boot(artifact, trial)
-        status = 0
-    except subprocess.CalledProcessError as err:
-        if trial.probe != "compound" or err.returncode != 1:
-            raise
-        report, status = err.output, err.returncode
+def memo_events(probe):
+    # Independent literal trace for REPEATED. Commit fields are index,
+    # total, retries, disabled, valid and attempted-hit mask.
+    prefix = [(3, 1, 4, 0, 0, 1, 42), (3, 2, 8, 0, 0, 1, 43)]
+    if probe == "clean":
+        return prefix + [(3, 3, 12, 0, 0, 1, 43), (3, 4, 16, 0, 0, 1, 42),
+                         (4, 4, 16, 0, 0, 1)]
+    failed = probe == "compound"
+    prefix.extend([
+        (6, 2, 1, 6, 1, 0),  # retained valid key 6, bit flipped from 1 to 0
+        (7, 2, 0, 1, 0, 0),  # rejected item zero, attempted hit, entry cleared
+        (2, 2, 6, 4, 5 if failed else 4),  # full original-pair retry
+    ])
+    if failed:
+        return prefix + [(5, 2, 8, 1, 1, 0)]
+    return prefix + [(3, 3, 12, 1, 1, 0, 1), (3, 4, 16, 1, 1, 0, 0),
+                     (4, 4, 16, 1, 1, 0)]
+
+
+def periodic_events(trial):
     slots = trial.slots()
     mask = sum(slots[i % len(slots)] << i for i in range(len(SAMPLE)))
     # Commit records carry publications, sum, retries, disabled and mask.
@@ -199,15 +232,29 @@ def probe_boot(artifact, trial):
         expected.extend([(3, 3, 6, fault, fault, mask),
                          (3, 4, 8, fault, fault, 0 if fault else mask),
                          (4, 4, 8, fault, fault)])
-    check(status == int(failed) and
+    return expected
+
+
+def probe_boot(artifact, trial):
+    # Only this diagnostic expects a failing virt test exit. A generic
+    # failure, a missing event or an extra commit must still fail smoke.
+    try:
+        report = boot(artifact, trial)
+        status = 0
+    except subprocess.CalledProcessError as err:
+        if trial.probe != "compound" or err.returncode != 1:
+            raise
+        report, status = err.output, err.returncode
+    expected = memo_events(trial.probe) if trial.mode == "memo" else periodic_events(trial)
+    check(status == int(trial.probe == "compound") and
           report == "".join(" ".join(map(str, row)) + "\n" for row in expected),
           f"unexpected {trial.probe} recovery trace or exit")
     return report
 
 
-def compound_recovery(tmp, plan):
+def compound_recovery(tmp, clean):
     start = perf_counter_ns()
-    clean = Trial("periodic", (SAMPLE,), plan, audit=True, probe="clean")
+    label = "memo" if clean.mode == "memo" else "generated"
     prior, _, _ = image(tmp, clean)
     prior = replace(prior, path=prior.path.rename(tmp / "clean.elf"))
     before = probe_boot(prior, clean)
@@ -223,13 +270,13 @@ def compound_recovery(tmp, plan):
         report = probe_boot(artifact, trial)
         check(probe_boot(artifact, trial) == report, "recovery replay unstable")
         events = [tuple(map(int, line.split())) for line in report.splitlines()]
-        changes = [(r[-2], r[-1]) for r in events if r[0] in (1, 2) and r[-2] != r[-1]]
-        tag, commits, total, retries, disabled = events[-1]
-        print("generated", probe, "batch 3 injections", len(changes), changes, "retries", retries,
+        changes = [(r[-2], r[-1]) for r in events if r[0] in (1, 2, 6) and r[-2] != r[-1]]
+        tag, commits, total, retries, disabled = events[-1][:5]
+        print(label, probe, "batch 3 injections", len(changes), changes, "retries", retries,
               "commits", commits, "count", total, "disabled", disabled, "refused", tag == 5,
               "image", size, "reserved", reserved, "binding", artifact.binding)
     check(probe_boot(prior, clean) == before, "faults changed clean replay")
-    print("generated clean replay unchanged, recovery controls ms",
+    print(label, "clean replay unchanged, recovery controls ms",
           (perf_counter_ns() - start) // 1000000)
 
 
@@ -247,10 +294,10 @@ def dominates(trial, base):
             and max(trial.host_ns) < min(base.host_ns))
 
 
-def measure(tmp, label, mode, plan=b"", setup_ns=0, train_cost=0, source=SOURCE):
+def measure(tmp, label, mode, plan=b"", setup_ns=0, train_cost=0, source=SOURCE, rows=HELD_OUT):
     elapsed = []
     measures = []
-    trial = Trial(mode, HELD_OUT, plan, source)
+    trial = Trial(mode, rows, plan, source)
     for _ in range(2):
         start = perf_counter_ns()
         elf, size, reserved = image(tmp, trial)
@@ -264,12 +311,26 @@ def measure(tmp, label, mode, plan=b"", setup_ns=0, train_cost=0, source=SOURCE)
     print(label, "image reserved total", *measures[0][:3], "cold/warm/fault/post",
           [phases[i:i+4] for i in range(0, len(phases), 4)],
           "host ms", [t // 1000000 for t in elapsed])
-    if plan:
+    if plan or mode == "memo":
         print(label, "timed binding", elf.binding, "audit binding", audit_elf.binding)
     if measures[0] != measures[1]:
         print(label, "unstable measurements, no promotion")
         return None
     return Measurement(measures[0], tuple(elapsed))
+
+
+def reuse_comparison(tmp, plan, setup_ns, cost):
+    # Keep the original selection workload and v1 policy frozen. Memo is
+    # an internal experiment only, with the same componentwise test.
+    compound_recovery(tmp, Trial("memo", (REPEATED,), audit=True, probe="clean"))
+    bases = [measure(tmp, "reuse " + m, m, rows=REUSE_ROWS) for m in BASES]
+    bases.append(measure(tmp, "reuse generated", "periodic", plan, setup_ns, cost,
+                         rows=REUSE_ROWS))
+    result = measure(tmp, "reuse memo", "memo", rows=REUSE_ROWS)
+    won = bool(result and all(b and dominates(result, b) for b in bases))
+    print("memo counts/cold hits/warm hits", [
+        (sum(x < 7 for x in row), *(mask.bit_count() for mask in hit_masks(row)))
+        for row in REUSE_ROWS], "diagnostic Pareto gain", won)
 
 
 def run(tmp, xs, proposal, source):
@@ -303,7 +364,8 @@ def run(tmp, xs, proposal, source):
             candidates[requested] = (offered, perf_counter_ns() - start, 0)
 
     # Freeze candidates before looking at any held-out results.
-    compound_recovery(tmp, raw)
+    compound_recovery(tmp, Trial("periodic", (SAMPLE,), raw, audit=True, probe="clean"))
+    reuse_comparison(tmp, raw, setup_ns, cost)
     baselines = [measure(tmp, mode, mode) for mode in BASES]
     selected = b""
     zero_model = None

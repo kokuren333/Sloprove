@@ -41,6 +41,17 @@ def dispatch(mode, audit):
         return ["call original"]
     if mode == "compact":
         return [*mark, "call compact"]
+    if mode == "memo":
+        # Only the two exact linked blocks are callable. They leave t1
+        # (oracle) and a2..a4 (valid, full key, result) untouched.
+        # The audit mask records attempted hits, including a vetoed hit.
+        return [
+            "bnez s4,pair", "beqz a2,miss", "bne a0,a3,miss",
+            *mark, "mv a0,a4", "bne a0,t1,bad_bit", "j counted",
+            "miss:", "li a2,0", "mv a3,a0", "call compact",
+            "bne a0,t1,bad_bit", "mv a4,a0", "li a2,1", "j counted",
+            "pair:", "call original", "counted:",
+        ]
     if mode == "hot":
         select = ["beqz s3,pair"]
     elif mode == "periodic":
@@ -68,6 +79,9 @@ def batches(mode, runs, audit, fault, probe):
     # batches (commits, disabled, retries, total). s7 starts the interval.
     # s8..s11 private result, independent oracle, audit mask and index.
     load = ["slli t0,s11,3", "add t0,s0,t0", "ld a0,8(t0)"]
+    memo = mode == "memo"
+    invalidate = ["li a2,0"] if memo else []
+    before_items = []
     corrupt = "xori s8,s8,1"
     candidate = [f"li t0,{fault}", "bne s3,t0,compare", corrupt]
     retry = []
@@ -82,7 +96,7 @@ def batches(mode, runs, audit, fault, probe):
         # Record completed private passes before comparing, including the
         # unmodified retry in the single-fault control. Probe timings
         # include UART and are never exported as benchmark measurements.
-        candidate = [] if probe == "clean" else [
+        candidate = [] if memo or probe == "clean" else [
             f"li t0,{fault}", "bne s3,t0,compare", "mv t4,s8", corrupt,
             *event(1, "s3", "s11", "s10", "t4", "s8"),
         ]
@@ -92,22 +106,42 @@ def batches(mode, runs, audit, fault, probe):
         ]
         mismatch = "refused"
         state = ("s3", "s6", "s5", "s4")
+        if memo:
+            state += ("a2",)
+            # Clean control resets the warm entry before batch four.
+            # Fault controls flip the retained bit before batch three.
+            before_items = (["li t0,3", "bne s3,t0,item", *invalidate]
+                            if probe == "clean" else [
+                                f"li t0,{fault}", "bne s3,t0,item",
+                                "mv t4,a4", "xori a4,a4,1",
+                                *event(6, "s3", "a2", "a3", "t4", "a4"),
+                            ])
         committed = event(3, *state, "s10")
         done = [*event(4, *state), "li t0,0x5555", "j finish",
                 "refused:", *event(5, *state), "j fail"]
+    # An invalid bit must veto even if two errors would cancel in the
+    # sum. Finish only the oracle, then retry the entire row once.
+    tail = [
+        "j compare", "bad_bit:", *invalidate,
+        *(event(7, "s3", "s11", "s10", "a2", "a4") if probe else []),
+        "rest:", "addi s11,s11,1", "bgeu s11,s2,rollback",
+        *load, "slti t1,a0,7", "add s9,s9,t1", "j rest",
+    ] if memo else []
     return [
         "row:", "rdinstret s7",
         "ld s2,0(s0)", "addi t0,s2,-1", "li t1,64", "bgeu t0,t1,fail",
-        "li s3,0", "li s4,0", "li s5,0", "li s6,0",
+        "li s3,0", "li s4,0", "li s5,0", "li s6,0", *invalidate,
         *(activate() if mode == "periodic" else []),
         "batch:", "li s8,0", "li s9,0", "li s10,0", "li s11,0",
+        *before_items,
         "item:", *load, "slti t1,a0,7", "add s9,s9,t1",
         *dispatch(mode, audit), "add s8,s8,a0",
         "addi s11,s11,1", "bltu s11,s2,item",
         # The benchmark faults on batch three. A single-shot control
         # faults on its only batch. Never publish the corrupted sum.
-        *candidate,
+        *candidate, *tail,
         "compare:", "beq s8,s9,commit",
+        *(["rollback:", *invalidate] if memo else []),
         "addi s5,s5,1", "li s4,1", "li s8,0", "li s11,0",
         "retry:", *load, "call original", "add s8,s8,a0",
         "addi s11,s11,1", "bltu s11,s2,retry", *retry, f"bne s8,s9,{mismatch}",
