@@ -15,29 +15,51 @@ emulator, network, prior build or game download is needed.
 python3 -B product/retro/smoke.py
 ```
 
-This runs the actual CLI in fresh temporary storage, checks byte equality
-and an edit at offset `0x305`, tests refusals and cleans up. To keep your own
+This runs the actual CLI in fresh temporary storage, checks byte equality,
+replays routes before and after edits, tests refusals and cleans up. To keep your own
 files, run these commands with fresh output names.
 
 ```sh
 python3 -B product/retro/harness.py sample product/retro/maze.gba
+python3 -B product/retro/harness.py inspect product/retro/maze.gba
 python3 -B product/retro/harness.py export product/retro/maze.gba product/retro/maze.pck
 python3 -B product/retro/harness.py import product/retro/maze.pck product/retro/copy.gba
 python3 -B product/retro/harness.py unpack product/retro/maze.pck product/retro/maze.json
 ```
 
-Expect **1,024 → 352 → 1,024 bytes** and identical GBA files. In
-`maze.json`, change the first row from `"...#...."` to `"........"`
-to open a shortcut. Save as UTF-8, then run
+Expect **1,024 → 352 → 1,024 bytes** and identical GBA files. The shortest
+route takes 14 moves. In `maze.json`, open the wall at column 3 by changing
+the first row from `"...#...."` to `"........"`. Save as UTF-8, then run
 
 ```sh
+python3 -B product/retro/harness.py inspect product/retro/maze.json
 python3 -B product/retro/harness.py pack product/retro/maze.json product/retro/edit.pck
+python3 -B product/retro/harness.py inspect product/retro/edit.pck
 python3 -B product/retro/harness.py import product/retro/edit.pck product/retro/edit.gba
 ```
 
-Only the fourth cell byte changes from 1 to 0. To design a new level, keep
-the template fields, edit the rows and endpoints, and repeat with fresh
-names. Keep generated files out of source control.
+Only byte `0x305` changes from 1 to 0. The route changes from
+`RRDDRRDDRRDDDR` to `RRRRDDDDRRDDDR`. Both take **14 moves**, the minimum
+possible between opposite corners. Keep generated files out of source control.
+
+## Measure an edit
+
+To try a shorter route, keep `start` at 0, set `goal` to 2 and make all eight
+rows `"........"` except the first, `".#......"`. Run the JSON inspection
+above. It reports `"shortest_moves": 4` and `"directions": "DRRU"`. Open
+the wall at index 1 and inspect again for **2 moves** (`RR`). Blocking both
+1 and 8 isolates the start and gives `no_route` with exit 1.
+
+`inspect` takes one regular file and prints JSON to stdout. The final suffix
+selects the decoder (`.gba`, `.pck` or `.json`, case insensitive). Unknown
+or missing suffixes give `unsupported_extension`. The same board in any
+supported format gives the same report with the profile, start, goal,
+`shortest_moves` and `directions`. No destination is accepted or created.
+
+Each letter moves one cell. Breadth-first search tries left, right, up,
+then down (`L R U D`) in that order to break ties. Each search visits at
+most 64 cells and returns at most 63 moves. Only a complete route counts.
+The report measures board steps, excluding button releases and timing.
 
 ## Board contract
 
@@ -74,9 +96,10 @@ different pack layouts are unsupported. MD5 checks consistency only.
 The harness never mounts a pack, executes an input, follows an archive
 path, uploads data or recovers source. Never run untrusted packs.
 
-Each action reads at most the corresponding cap plus one byte from a regular
-file and creates its destination exclusively after validation. Success
-exits 0 and reports the profile, action and byte counts as JSON. Refusals
+Each input read stops at the corresponding cap plus one byte. Commands
+that write files create their destination exclusively after validation
+and include input and output byte counts in the JSON report. Success
+exits 0 and reports the profile and action. Refusals
 exit 1 with a JSON reason and leave the destination untouched.
 
 - `unknown_template` means a fixed byte differs. Start with `sample`.

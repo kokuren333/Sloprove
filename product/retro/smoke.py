@@ -38,6 +38,35 @@ def invoke(action, *paths, reason=None, code=0):
     return output
 
 
+def inspect(path, reason=None):
+    original = path.read_bytes()
+    files = set(path.parent.iterdir())
+    proc = subprocess.run([*CLI, "inspect", path], capture_output=True, timeout=10)
+    assert proc.returncode == (1 if reason else 0) and not proc.stderr, proc
+    assert set(path.parent.iterdir()) == files and path.read_bytes() == original
+    report = json.loads(proc.stdout)
+    if reason:
+        assert report == dict(status="refused", reason=reason), report
+    return report
+
+
+def check_route(level, expected, *paths):
+    for path in paths:
+        report = inspect(path)
+        assert report == dict(status="accepted", action="inspect", **PROFILE,
+                              start=level["start"], goal=level["goal"],
+                              shortest_moves=len(expected), directions=expected), report
+        # Replay flat offsets independently and reject a horizontal row crossing.
+        pos = level["start"]
+        for step in report["directions"]:
+            assert pos != level["goal"]
+            new = pos + {"L": -1, "R": 1, "U": -8, "D": 8}[step]
+            assert 0 <= new < 64 and abs(new % 8 - pos % 8) <= 1
+            assert level["cells"][new // 8][new % 8] == "."
+            pos = new
+        assert pos == level["goal"]
+
+
 def inspect_pack(pack, expected):
     # Walk the Godot 4.3 directory independently of the writer.
     assert len(pack) == 352
@@ -68,6 +97,37 @@ def changed(data, offset, value):
     return data[:offset] + bytes([value]) + data[offset + 1:]
 
 
+def check_detour(root):
+    text = root / "detour.JSON"
+    clear = dict(PROFILE, start=0, goal=2, cells=["........"] * 8)
+    detour = dict(clear, cells=[".#......"] + ["........"] * 7)
+    for name, level, route in [("detour", detour, "DRRU"), ("clear", clear, "RR")]:
+        text.write_bytes(json.dumps(level).encode())
+        pack, rom = root / (name + ".pck"), root / (name + ".gba")
+        invoke("pack", text, pack)
+        invoke("import", pack, rom)
+        check_route(level, route, text, pack, rom)
+
+    # Isolate start with walls at 1 and 8, leaving a diagonal floor at 9.
+    blocked = dict(clear, cells=[".#......", "#......."] + ["........"] * 6)
+    payload = json.dumps(blocked, sort_keys=True, separators=(",", ":")).encode()
+    text.write_bytes(payload)
+    inspect(text, "no_route")
+    pack, rom = root / "blocked.pck", root / "blocked.gba"
+    pack.write_bytes(with_payload((root / "detour.pck").read_bytes(), payload))
+    rom.write_bytes(changed((root / "detour.gba").read_bytes(), 770 + 8, 1))
+    inspect(pack, "no_route")
+    inspect(rom, "no_route")
+
+    # Even on open ground, adjacent indices across a row break are eight moves apart.
+    edge = dict(clear, start=8, goal=7)
+    text.write_bytes(json.dumps(edge).encode())
+    check_route(edge, "RRRRRRRU", text)
+    unknown = root / "level.bin"
+    unknown.write_bytes(text.read_bytes())
+    inspect(unknown, "unsupported_extension")
+
+
 def check(root):
     src, pack, dst = (root / name for name in ("my maze.gba", "board.pck", "copy.gba"))
     rom = invoke("sample", src)
@@ -88,16 +148,20 @@ def check(root):
     editable = invoke("unpack", pack, text)
     assert json.loads(editable) == SAMPLE
     assert invoke("pack", text, root / "same.pck") == pck
+    check_route(SAMPLE, "RRDDRRDDRRDDDR", text, pack, src)
 
     # Open the wall at (3,0). Only cell 3 changes, including after re-export.
     edited = root / "edit.pck"
     edit_rom = root / "edit.gba"
     text.write_bytes(editable.replace(b"...#....", b"........"))
     new_pack = invoke("pack", text, edited)
-    inspect_pack(new_pack, dict(SAMPLE, cells=["........", *ROWS[1:]]))
+    opened = dict(SAMPLE, cells=["........", *ROWS[1:]])
+    inspect_pack(new_pack, opened)
     new_rom = invoke("import", edited, edit_rom)
     assert rom[773] == 1 and new_rom == changed(rom, 773, 0)
     assert invoke("export", edit_rom, root / "check.pck") == new_pack
+    check_route(opened, "RRRRDDDDRRDDDR", text, edited, edit_rom)
+    check_detour(root)
 
     # A second, independently constructed board exercises two-digit starts.
     fresh = dict(SAMPLE, start=62, goal=10, cells=["........"] * 8)
@@ -106,6 +170,7 @@ def check(root):
     inspect_pack(invoke("pack", text, fresh_pack), fresh)
     expected = rom[:768] + bytes([62, 10]) + bytes(64) + rom[834:]
     assert invoke("import", fresh_pack, root / "fresh.gba") == expected
+    check_route(fresh, "LLLLUUUUUU", text, fresh_pack, root / "fresh.gba")
 
     count = 0
 
@@ -115,6 +180,10 @@ def check(root):
         path.write_bytes(data)
         invoke(action, path, root / "absent", code=1, reason=reason)
         assert path.read_bytes() == data
+        suffix = {"export": ".gba", "import": ".pck", "unpack": ".pck", "pack": ".json"}[action]
+        named = path.with_suffix(suffix)
+        named.write_bytes(data)
+        inspect(named, reason)
         count += 1
 
     for offset in (0, 4, 189, 200, 761, 767, 834, 1023):
@@ -165,7 +234,8 @@ def check(root):
     invoke("sample", src, code=2, reason="output_exists")
     assert src.read_bytes() == dst.read_bytes() == rom and pack.read_bytes() == pck
     print(f"PASS Crossing v1 | 1024 -> 352 -> 1024 bytes | edit at 0x305 | "
-          f"{count} invalid files refused | existing files preserved")
+          f"routes 14 -> 14 and 4 -> 2 | {count} invalid files refused by conversion "
+          f"and inspection | existing files preserved")
 
 
 if __name__ == "__main__":

@@ -1,73 +1,78 @@
-# Round trip an original GBA maze through a Godot board data pack
+# Inspect shortest Crossing routes in GBA images Godot packs and JSON
 
-2026-12-15 · [Retro Harness v0.1](retro/README.md). Reviewed the preliminary
-comparison and checked these primary works before editing.
+2026-12-15 · [Retro Harness guide](retro/README.md). Reviewed the preliminary
+comparison and checked both primary sources before editing.
 
-- [Godot 4.3 stable PCKPacker](https://github.com/godotengine/godot/blob/4.3-stable/core/io/pck_packer.cpp)
-  defaults to 32-byte alignment. `flush` pads UTF-8 paths to four bytes,
-  writes 64-bit relative offsets and lengths, and pads even the final file.
-  [PackedSourcePCK](https://github.com/godotengine/godot/blob/4.3-stable/core/io/file_access_pack.cpp)
-  adds the data base to the entry offset and rejects unsupported format
-  versions. We pin format 2 and engine 4.3.0, reconstruct the single-entry
-  directory and check every byte including MD5 and padding. A readable pack
-  alone says nothing about board semantics or authorship.
-- [devkitPro gbafix v1.05](https://github.com/devkitPro/gba-tools/blob/master/src/gbafix.c)
-  computes `HeaderComplement` as the low byte of minus 0x19 minus the sum
-  over 0xA0 through 0xBC. Its `-p` option pads to a power of two with 0xFF.
-  A changed game instruction or board can leave that complement intact.
-  Use a fixed 1,024-byte template and compare every byte outside the
-  66-byte board. No header repair or extra padding is accepted.
-- [mGBA 0.10.5 GBAIsROM](https://github.com/mgba-emu/mgba/blob/0.10.5/src/gba/gba.c)
-  checks 0xEA at byte 3 and 0x96 at 0xB2 on its ordinary cartridge path.
-  Recognition does not establish BIOS boot. The generated game leaves
-  logo bytes zero and targets direct cartridge entry only.
+- [Godot 4.3 AStarGrid2D](https://docs.godotengine.org/en/4.3/classes/class_astargrid2d.html)
+  uses A* with `diagonal_mode` defaulting to 0 (always allowed).
+  `DIAGONAL_MODE_NEVER` restricts moves to four directions. With
+  `allow_partial_path=true`, `get_id_path` can end short of the target.
+  For a future host, mark walls solid, disable diagonals, keep partial
+  paths off and require the last cell to equal the goal.
+- [NetworkX 3.7 shortest_path_length](https://networkx.org/documentation/stable/_modules/networkx/algorithms/shortest_paths/generic.html)
+  uses `bidirectional_shortest_path` for an unweighted source and target,
+  returning `len(p) - 1`. The [API](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.shortest_paths.generic.shortest_path_length.html)
+  raises `NetworkXNoPath` for disconnected endpoints. Count edges and retain
+  `no_route`. The graph API leaves grid boundaries and wall rules to callers.
 
 ## Decision and local results
 
-No matching harness appeared in this checkout or the targeted public
-search. Unpublished work remains unknown. Used the handoff's first-use
-priority for a cold offline CLI test. The marketing replay suggestion
-concerns the separate GB/GBC runtime and remains with that lane.
+The prior sample edit opened a wall without saving a move. Prioritized
+that first-use ambiguity. The marketing replay suggestion concerns the
+separate GB/GBC runtime. No existing Crossing route report surfaced in
+the local product tree or targeted public search. Unindexed work is unknown.
 
-Export only canonical `board-v1` JSON as `res://board.json` and rebuild
-from the local `crossing-v1` source. Rejected embedding a recovery ROM
-because it could mask a broken board decoder. Each endpoint has its own
-byte, followed by 64 row-major floor or wall bytes. Require a walkable
-route and fresh output names.
+Replaced the connectivity walk with one shared breadth-first search
+algorithm for validation and inspection. Each search queues at most 64
+cells, trying left, right, up and down in order. Unit costs make the
+first route to the goal shortest. Rejected a Godot runtime dependency
+for this fixed grid. The filename suffix selects the existing bounded
+decoder. Reports omit filenames and envelope sizes so authors can compare
+the same board across formats.
 
-- `python3 -B product/retro/smoke.py` exited 0 on Python 3.14.4. A fresh
-  GBA → PCK → GBA yielded 1,024 → 352 → 1,024 bytes with identical ROMs.
-  Re-export and unchanged JSON repacking reproduced the pack. Opening
-  (3, 0) changed exactly byte 0x305 from 1 to 0. An independent directory
-  read found 185 JSON bytes. The CLI accepted a second level with a
-  2,048-byte JSON input and refused 48 invalid files without output,
-  including truncation, changed instructions, extra entries, encryption
-  flags, bad offsets, invalid cells with a correct MD5 and a blocked goal
-  route. Existing destinations survived. All six guide actions passed in
-  temporary storage.
-- Additional in-memory checks round-tripped all 4,032 ordered distinct
-  endpoint pairs on an open board. Packed JSON spanned 184–186 bytes.
-  Flipping bit zero separately at all 958 fixed ROM positions gave
-  `unknown_template` each time.
-- One-off local LLVM disassembly decoded all 67 ARM instructions. A small
-  independent instruction model on the generated source fixture checked
-  tile colors, blocked moves, edge handling, reaching the goal, movement
-  lock, reset and the shortcut. These development checks are outside
-  the portable smoke test. No engine, emulator, stock BIOS or physical
-  console was run. A compatible Godot host is still required.
+- `python3 -B product/retro/smoke.py` exited 0 on Python 3.14.4.
+  JSON, PCK and GBA reports agreed. Independent replay reached the goal.
+  Opening `0x305` changed the chosen route at 14 moves. Opening cell 1
+  on the 0-to-2 fixture reduced `DRRU` to `RR`. Blocking cells 1 and 8
+  gave exit 1 and `no_route` in all three formats. Inspection preserved
+  the input and directory entries. The 48 malformed conversion fixtures
+  also produced matching inspection refusals.
+- Replayed the guide in temporary storage. An extra destination argument
+  exited 2 without creating a file. A separate in-memory Floyd–Warshall
+  comparison covered every wall pattern in a 3×3 corner with all other
+  cells blocked and all ordered distinct floor endpoints. All 6,792 routes
+  replayed at the expected length and 2,424 pairs gave `no_route`.
+  This sweep is outside smoke and covers only that subgrid.
 - `python3 -B product/smoke.py` exited 0 with Lean 4.36.0. The optimizer
-  folded 38 to 36 bytes with result 8192 and passed its refusal checks.
-  `node product/nes/smoke.js` exited 0 with Node 26.13.1, 16 accepted and
-  63 refused cases through both byte and Blob interfaces. Some shell
-  invocations printed sandbox stream warnings without failing.
+  folded 38 to 36 bytes with result 8192 and passed refusal checks.
+  Some shell invocations printed stream warnings without failing.
 
-No supplied code was executed. No Lean proof covers the harness, game,
-pack compatibility or CLI. Full verification and commit remain external.
+No input was executed or mounted. No engine, emulator or hardware was
+tested. Neither source establishes game equivalence. No Lean proof covers
+the CLI, search or playback. Full verification and commit remain external.
 
-**Research request** — prove decode after encode for a 66-byte record with
-two bounded endpoint bytes and 64 binary cells. For a legal change at
-index i below 64, prove bytes other than 2 + i are unchanged. Keep route
-search, file envelopes and gameplay outside this first lemma.
+**Research request** — prove soundness of a replay checker for up to 63
+`L R U D` steps on an 8×8 binary board. Acceptance should imply every
+step stays on an orthogonally adjacent floor cell without wrapping and
+the final index equals the goal. Defer shortest-path optimality.
+
+## Earlier Crossing round trip
+
+2026-12-15 · [Godot 4.3 PCKPacker](https://github.com/godotengine/godot/blob/4.3-stable/core/io/pck_packer.cpp)
+pads paths to four bytes and data to 32 by default.
+[PackedSourcePCK](https://github.com/godotengine/godot/blob/4.3-stable/core/io/file_access_pack.cpp)
+adds the data base to entry offsets. Reconstruct the complete one-entry
+format 2 envelope including MD5 and padding. Store only canonical board
+JSON and rebuild from source. [gbafix](https://github.com/devkitPro/gba-tools/blob/master/src/gbafix.c)
+covers only 0xA0–0xBC in the header complement calculation. Compare all
+958 fixed bytes instead. [mGBA recognition](https://github.com/mgba-emu/mgba/blob/0.10.5/src/gba/gba.c)
+does not establish BIOS boot. The blank-logo sample targets direct entry.
+
+The earlier 1,024 → 352 → 1,024 byte round trip preserved both formats.
+All 4,032 ordered open-board endpoint pairs round-tripped and single-bit
+changes at each fixed position were refused. Local instruction checks
+covered the generated sample only. A separate proof request covered
+66-byte record recovery and isolating cell edits to offset 2 + i.
 
 ## Earlier NES inspector
 

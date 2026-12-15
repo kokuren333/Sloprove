@@ -1,5 +1,6 @@
 """Crossing board-v1 validation and deterministic data formats."""
 
+from collections import deque
 import hashlib
 import json
 import struct
@@ -30,6 +31,12 @@ class Refusal(ValueError):
 
 
 def check(board):
+    shortest_route(board)
+    return board
+
+
+def shortest_route(board):
+    """Validate a board and return one shortest sequence of floor steps."""
     if type(board) is not dict or board.keys() != SAMPLE.keys():
         raise Refusal("board_fields")
     for key, expected in PROFILE.items():
@@ -47,18 +54,20 @@ def check(board):
         raise Refusal("board_endpoints")
 
     seen = {start}
-    pending = [start]
+    # Unit costs and FIFO order make the first visit to a cell shortest.
+    pending = deque([(start, "")])
     while pending:
-        i = pending.pop()
+        i, route = pending.popleft()
         if i == goal:
-            return board
+            return route
         y, x = divmod(i, 8)
-        for col, row in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+        for step, col, row in (("L", x - 1, y), ("R", x + 1, y),
+                               ("U", x, y - 1), ("D", x, y + 1)):
             if 0 <= col < 8 and 0 <= row < 8:
                 j = row * 8 + col
                 if j not in seen and cells[j] == ".":
                     seen.add(j)
-                    pending.append(j)
+                    pending.append((j, route + step))
     raise Refusal("no_route")
 
 
