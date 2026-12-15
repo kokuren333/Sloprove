@@ -1,10 +1,20 @@
 {
-  "milestone": "Prove atomic RV64 alarm publication with one original-pair retry and terminal refusal",
-  "commit_title": "Verify atomic RV64 alarm recovery and terminal refusal",
+  "milestone": "Verify atomic numeric publication and terminal refusal across mixed-stride RV64 windows",
+  "commit_title": "Verify RV64 rolling count recovery and terminal refusal",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "count_draft_exact": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.draft_exact",
+    "count_attempt_exact": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.attempt_exact",
+    "count_resources": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.resources",
+    "count_refusal": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.refusal",
+    "count_rollback": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.rollback",
+    "count_run_exact": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.run_exact",
+    "count_terminal": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.terminal",
+    "count_committed_prefix": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.committed_prefix",
+    "count_run_bounds": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.run_bounds",
+    "count_break_even": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.break_even",
     "recovery_pairs_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.Recovery.pairs_exact",
     "recovery_attempt_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.Recovery.attempt_exact",
     "recovery_faults_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.Recovery.faults_exact",
@@ -809,6 +819,20 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_count_recovery_bounds": {
+    "scope": "limits.rv64_count_recovery. Three signed windows at 0,2,4 from empty. Compare only within a row with identical suspension, faults and observations.",
+    "metric": "Illustrative total units including admission, dispatch, independent recount, checks, shifts, both passes, publication or refusal. RecompileRV64CountRecovery.md",
+    "search_budget": "Four preset modes per row. Fixed rolling best found throughout. No optimality proof.",
+    "clean": {"U": 322, "L": null, "gap": null},
+    "recover": {"U": 516, "L": null, "gap": null},
+    "refuse": {"U": 515, "L": null, "gap": null},
+    "clear_clean": {"U": 421, "L": null, "gap": null},
+    "clear_recover": {"U": 615, "L": null, "gap": null},
+    "clear_refuse": {"U": 614, "L": null, "gap": null},
+    "evidence": ["count_committed_prefix", "count_run_bounds", "count_break_even"],
+    "reproduce": "RecompileRV64CountRecovery.md and targeted_checks.passed",
+    "unknown": ["caller instructions", "image", "peak RAM", "latency", "energy", "area", "lifetime payback"]
+  },
   "rv64_recovery_bounds": {
     "scope": "limits.rv64_recovery. Three preset policies from zero. Same stopped Boolean prefix, refusal and reached faults for each input.",
     "metric": "Illustrative probe units including setup, admission, visits, veto, selector fees and successful publications. Add 16 per admitted oracle, 2 per comparison, 183 per retry including second comparison, 3 per refusal.",
@@ -1172,6 +1196,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_count_recovery": {
+      "entry": "Recompile.RV64.Adaptive.Rolling.Stride.CountRecovery.replay",
+      "domain": "One empty slot, serialized admitted FAIR entries or suspension. Width 8, signed i32 < 7, mixed strides 1..3. Reliable independent count, optional private UInt8 substitutions, first-pass veto. Fund both passes.",
+      "observation": "Publish once on agreement. Retry once on original pairs at fuel 2. Failed retry preserves slot and selector and ends replay with committed prefix. Suspension clears both.",
+      "commands_max": 16, "per_window": {"retries_max": 1, "calls_max": 16, "body_words_max": 32, "count_comparisons_max": 2, "validations_with_credit_max": 1, "validations_without_credit": 0},
+      "block_bytes_combined": 12, "packed_slot_bits": 263,
+      "excludes": ["faults outside private counts", "untrusted cache", "concurrency", "guest atomicity", "caller traps", "post-commit recovery", "FAIR scheduling after refusal"],
+      "evidence": ["count_draft_exact", "count_attempt_exact", "count_resources", "count_refusal", "count_rollback", "count_run_exact", "count_terminal", "count_committed_prefix", "count_run_bounds", "mixed_installed", "mixed_resources", "rolling_cache_bound", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_recovery": {
       "entry": "Recompile.RV64.Predicate.Monitor.Probe.Recovery.attempt",
       "domain": "rv64_probe with immutable serialized batches, private alarm flips and reliable signed check. Pre-reserve both passes. Offline replay stops on denial or failed retry.",
@@ -1581,6 +1614,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64CountRecovery.md. Lean offline, 24 comparisons with encoded AxiomVM. Third count 2 changed to 3, retry optionally to 0. Repeat after suspension.",
+      "clean": [2,1,2], "recovered": [2,1,2], "refused": [2,1], "retries": [0,1,1],
+      "order": ["pair","compact","rolling","adaptive"],
+      "units": [[646,460,322,330],[840,654,516,524],[839,653,515,523]],
+      "clear_units": [[655,475,421,437],[849,669,615,631],[848,668,614,630]],
+      "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
       "fixture": "RecompileRV64Recovery.md. Lean offline B x 3 from zero, third batch mismatch.",
       "one_fault": {"alarms": [true,true,true], "selectors": [3,2,1], "consumed": 1, "retries": 1},
       "two_faults": {"alarms": [true,true], "selectors": [3,2,2], "consumed": 2, "retries": 1, "terminal": true},
@@ -1830,6 +1871,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64CountRecovery",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64CountRecovery.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64CountRecovery.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64CountRecovery.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64CountRecovery.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Recovery",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Recovery.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Recovery.lean",
@@ -2086,8 +2132,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Serialized retry and terminal refusal now have proofs and controls. Fixed full wins both fault runs. Switch to guest publication evidence before tuning selection.",
+  "switch": "Numeric retry and prefix proofs now cover suspension and terminal refusal. Fixed rolling wins all six rows. Switch to validating the caller boundary before more selector experiments.",
   "next": [
+    "Check guest COUNT_LT 7 against RecompileRV64CountRecovery.md, including both private counts, reset, terminal suffix, slot and selector, actual publication effects, image, RAM and costs against both fixed policies.",
     "Replay RecompileRV64Recovery.md on the isolated guest. Check both reached faults, prefix, selector and terminal refusal against fixed full and early, including grouped and alternating instructions, image and peak RAM.",
     "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",
     "When authorized resources are available, compare held-out compact and existing representations including instructions, retries, repairs and zero-model fallback."

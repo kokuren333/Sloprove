@@ -69,6 +69,7 @@ import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
 import AxiomProofs.RecompileRV64Adaptive
 import AxiomProofs.RecompileRV64Cooldown
+import AxiomProofs.RecompileRV64CountRecovery
 import AxiomProofs.RecompileRV64Fair
 import AxiomProofs.RecompileRV64Frame
 import AxiomProofs.RecompileRV64Lifecycle
