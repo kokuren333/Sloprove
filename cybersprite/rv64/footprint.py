@@ -13,6 +13,8 @@ else:
 
 
 FORMAT = "rv64-count-lt7-elf-v1"
+STACK_FORMAT = "rv64-count-lt7-stack-v1"
+MAX_STACK_BYTES = 16 * 1024
 MAX_ELF = 256 * 1024
 MAX_INPUT = 2 * 1024 * 1024
 U64 = (1 << 64) - 1
@@ -28,7 +30,7 @@ def unsigned(value, name):
     return value
 
 
-def inspect(elf, pair, single, budget, blocks):
+def inspect(elf, pair, single, budget, blocks, *, with_ranges=False):
     """Measure one contiguous RAM reservation without materializing the image."""
     rv.require(HEADER.size <= len(elf) <= MAX_ELF, "ELF size")
     ident, kind, machine, ver, entry, table, _, flags, size, stride, count, *_ = HEADER.unpack_from(elf)
@@ -37,7 +39,8 @@ def inspect(elf, pair, single, budget, blocks):
                and table >= size and table % 8 == 0 and table + count * stride <= len(elf),
                "program header table")
     base = end = None
-    initialized = zero = writable_zero = 0
+    initialized = zero = 0
+    writable = []
     executable = []
     for i in range(count):
         tag, perms, offset, addr, phys, data, memory, align = PROGRAM.unpack_from(elf, table + i * stride)
@@ -55,8 +58,8 @@ def inspect(elf, pair, single, budget, blocks):
         end = addr + memory
         initialized += data
         zero += memory - data
-        if perms & 2:
-            writable_zero += memory - data
+        if perms & 2 and memory > data:
+            writable.append([addr + data, addr + memory])
         if perms & 1:
             executable.append((addr, addr + data, offset))
 
@@ -77,13 +80,94 @@ def inspect(elf, pair, single, budget, blocks):
         offsets.append(offset)
     span = end - base
     rv.require(span <= unsigned(budget, "RAM budget"), "resident budget")
-    return dict(elf_bytes=len(elf), base=base, initialized=initialized, zero_fill=zero,
-                writable_zero=writable_zero, gaps=span - initialized - zero, resident=span,
-                remaining=budget - span, pair_file=offsets[0], single_file=offsets[1])
+    layout = dict(elf_bytes=len(elf), base=base, initialized=initialized, zero_fill=zero,
+                  writable_zero=sum(b - a for a, b in writable),
+                  gaps=span - initialized - zero, resident=span,
+                  remaining=budget - span, pair_file=offsets[0], single_file=offsets[1])
+    if with_ranges:
+        layout["writable_ranges"] = writable
+    return layout
 
 
-def check_run(run, policy, blocks, inputs, monitored, stack, reserved, budget):
-    rv.fields(run, "calls stack_used peak_ram instructions")
+def stack_layout(stacks, other, layout, budget):
+    """Check map intervals and charge the entire occupied span, including holes."""
+    rv.require(type(stacks) is list and 1 <= len(stacks) <= 8, "stack count")
+    rv.require(type(other) is list and len(other) <= 64, "other reservations")
+    base = layout["base"]
+    end = base + layout["resident"]
+    rv.require(base + budget <= 1 << 64, "RAM address overflow")
+    ranges = []
+    physical = 0
+    for stack in stacks:
+        rv.fields(stack, "start low top end")
+        start, low, top, stop = (unsigned(stack[k], "stack address")
+                                 for k in ("start", "low", "top", "end"))
+        rv.require(start + 4 <= low < top <= stop and top % 16 == 0, "stack geometry")
+        physical += stop - start
+        ranges.append((start, stop))
+    rv.require(physical <= MAX_STACK_BYTES, "stack byte limit")
+    for interval in other:
+        rv.require(type(interval) is list and len(interval) == 2, "reservation interval")
+        ranges.append(tuple(unsigned(x, "reservation address") for x in interval))
+    cursor = base
+    inside = 0
+    for a, b in sorted(ranges):
+        rv.require(base <= a < b <= base + budget, "reservation outside RAM budget")
+        rv.require(cursor <= a, "overlapping reservations")
+        if a < end:
+            rv.require(any(lo <= a and b <= hi for lo, hi in layout["writable_ranges"]),
+                       "expected one writable zero-fill range")
+            inside += b - a
+        cursor = b
+    rv.require(inside == layout["writable_zero"], "incomplete writable zero-fill map")
+    return physical, max(cursor, end) - base
+
+
+def stack_observation(stack, snapshot):
+    rv.fields(snapshot, "start before after min_sp")
+    start, low, top = stack["start"], stack["low"], stack["top"]
+    rv.expect(snapshot["start"], start, "snapshot address")
+    guard, size = low - start, top - low
+
+    def buffer(key):
+        raw = snapshot[key]
+        rv.require(type(raw) is str and len(raw) == 2 * (top - start), "snapshot byte length")
+        data = bytes.fromhex(raw)
+        rv.require(data.hex() == raw, "snapshot hex encoding")
+        rv.require(data[:guard] == b"\xa5" * guard, "stack guard")
+        return data[guard:]
+
+    rv.require(buffer("before") == b"\xaa" * size, "initial stack fill")
+    # For a descending stack, one changed byte at the low end spans the whole buffer.
+    depth = len(buffer("after").lstrip(b"\xaa"))
+    sp = snapshot["min_sp"]
+    if sp is not None:
+        rv.require(rv.integer(sp, low, top) and sp % 16 == 0, "stack pointer")
+    pointer = None if sp is None else top - sp
+    observed = max(depth, pointer or 0)
+    return dict(start=start, reserved=stack["end"] - start, guard=guard, usable=size,
+                unchanged_prefix=size - depth, fill_depth=depth, sp_depth=pointer,
+                sp_minus_fill=None if pointer is None else pointer - depth,
+                observed=observed, remaining_usable=size - observed)
+
+
+def queue_peak(arrivals, count):
+    """Reconstruct backlog before each removal, with one removal per committed call."""
+    rv.require(type(arrivals) is list and len(arrivals) == count, "arrival count")
+    pending = peak = 0
+    for n in arrivals:
+        rv.require(rv.integer(n, 0, count), "arrival size")
+        pending += n
+        rv.require(pending > 0, "empty queue")
+        peak = max(peak, pending)
+        pending -= 1
+    rv.require(pending == 0, "unfinished work")
+    return peak
+
+
+def check_run(run, policy, blocks, inputs, monitored, stack_bytes, reserved, budget, stacks=None):
+    evidence = "stack_used" if stacks is None else "arrivals snapshots"
+    rv.fields(run, "calls peak_ram instructions " + evidence)
     calls = run["calls"]
     rv.require(type(calls) is list and 1 <= len(calls) <= rv.MAX_CALLS, "call count")
     rv.require(inputs is None or len(calls) == len(inputs), "stream length")
@@ -106,8 +190,7 @@ def check_run(run, policy, blocks, inputs, monitored, stack, reserved, budget):
     if policy in ("adaptive", "veto"):
         rv.require(0 < singles < len(calls), "expected both selections")
 
-    used, peak = run["stack_used"], run["peak_ram"]
-    rv.require(used is None or rv.integer(used, 0, stack), "stack high water")
+    peak = run["peak_ram"]
     rv.require(peak is None or rv.integer(peak, reserved, budget), "peak RAM")
     cost = run["instructions"]
     total = None
@@ -116,8 +199,20 @@ def check_run(run, policy, blocks, inputs, monitored, stack, reserved, budget):
         total = unsigned(cost["total"], "total")
         rv.require(body + sum(unsigned(cost[k], k) for k in CHARGES) == total, "instruction total")
         rv.require(monitored == (cost["monitor"] > 0), "monitor charge")
-    return dict(alerts=alerts, body=body, total=total, stack_used=used, peak_ram=peak,
-                remaining_at_peak=None if peak is None else budget - peak)
+    result = dict(alerts=alerts, body=body, total=total, peak_ram=peak,
+                  remaining_at_peak=None if peak is None else budget - peak)
+    if stacks is None:
+        used = run["stack_used"]
+        rv.require(used is None or rv.integer(used, 0, stack_bytes), "stack high water")
+        result["stack_used"] = used
+    else:
+        rv.require(cost is not None, "missing instruction costs")
+        snapshots = run["snapshots"]
+        rv.require(type(snapshots) is list and len(snapshots) == len(stacks), "snapshot count")
+        result["stacks"] = [stack_observation(s, obs) for s, obs in zip(stacks, snapshots)]
+        result["queue_peak"] = queue_peak(run["arrivals"], len(calls))
+        result["monitor"] = cost["monitor"]
+    return result
 
 
 def delta(run, baseline):
@@ -127,35 +222,48 @@ def delta(run, baseline):
 
 
 def audit(doc, blocks):
-    rv.fields(doc, "format elf pair single budget loads")
-    rv.require(doc["format"] == FORMAT, "format")
+    rv.require(type(doc) is dict and doc.get("format") in (FORMAT, STACK_FORMAT), "format")
+    detailed = doc["format"] == STACK_FORMAT
+    rv.fields(doc, "format elf pair single budget loads" + (" unit stacks" if detailed else ""))
+    if detailed:
+        rv.require(doc["unit"] == "bytes", "stack unit")
     raw = doc["elf"]
     rv.require(type(raw) is str and len(raw) <= 2 * MAX_ELF, "ELF hex length")
     elf = bytes.fromhex(raw)
     rv.require(elf.hex() == raw, "ELF hex encoding")
     budget = doc["budget"]
-    layout = inspect(elf, doc["pair"], doc["single"], budget, blocks)
+    layout = inspect(elf, doc["pair"], doc["single"], budget, blocks, with_ranges=detailed)
     result = dict(layout=layout, loads=None)
-    if doc["loads"] is None:
+    if not detailed and doc["loads"] is None:
         return result
     rv.fields(doc["loads"], "off on")
     result["loads"] = {}
     inputs = None
+    arrivals = None
     for mode in ("off", "on"):
         load = doc["loads"][mode]
-        rv.fields(load, "stack_in_elf stack_extra other_extra runs")
-        inside = unsigned(load["stack_in_elf"], "stack in ELF")
-        rv.require(inside <= layout["writable_zero"], "embedded stack capacity")
-        extra = unsigned(load["stack_extra"], "extra stack")
-        reserved = layout["resident"] + extra + unsigned(load["other_extra"], "extra RAM")
-        rv.require(reserved <= budget, mode + " reservation exceeds budget")
+        if detailed:
+            rv.fields(load, "other runs")
+            stack, reserved = stack_layout(doc["stacks"], load["other"], layout, budget)
+        else:
+            rv.fields(load, "stack_in_elf stack_extra other_extra runs")
+            inside = unsigned(load["stack_in_elf"], "stack in ELF")
+            rv.require(inside <= layout["writable_zero"], "embedded stack capacity")
+            extra = unsigned(load["stack_extra"], "extra stack")
+            stack = inside + extra
+            reserved = layout["resident"] + extra + unsigned(load["other_extra"], "extra RAM")
+            rv.require(reserved <= budget, mode + " reservation exceeds budget")
         rv.fields(load["runs"], " ".join(POLICIES))
         runs = {}
         for policy in POLICIES:
             run = load["runs"][policy]
             try:
                 runs[policy] = check_run(run, policy, blocks, inputs, mode == "on",
-                                         inside + extra, reserved, budget)
+                                         stack, reserved, budget, doc.get("stacks"))
+                if detailed:
+                    if arrivals is None:
+                        arrivals = run["arrivals"]
+                    rv.expect(run["arrivals"], arrivals, "different arrivals")
             except ValueError as exc:
                 raise ValueError(f"{mode} {policy} {exc}") from exc
             if inputs is None:
@@ -166,8 +274,14 @@ def audit(doc, blocks):
                 before = doc["loads"]["off"]["runs"][policy]["calls"]
                 after = load["runs"][policy]["calls"]
                 rv.require(before == after, policy + " changed with monitor")
-                run["minus_off"] = delta(run, result["loads"]["off"]["runs"][policy])
-        result["loads"][mode] = dict(calls=len(inputs), stack_reserved=inside + extra,
+                off = result["loads"]["off"]["runs"][policy]
+                run["minus_off"] = delta(run, off)
+            if detailed:
+                for i, obs in enumerate(run["stacks"]):
+                    obs["minus_fixed"] = obs["observed"] - runs["fixed"]["stacks"][i]["observed"]
+                    if mode == "on":
+                        obs["minus_off"] = obs["observed"] - off["stacks"][i]["observed"]
+        result["loads"][mode] = dict(calls=len(inputs), stack_reserved=stack,
                                      reserved=reserved, remaining=budget - reserved, runs=runs)
     return result
 
@@ -201,20 +315,55 @@ def sample(blocks):
                 pair=start, single=start + 8, budget=64, loads=loads)
 
 
+def stack_sample(blocks):
+    """Synthetic changing arrivals with one shared downward-growing stack."""
+    doc = sample(blocks)
+    base = doc["pair"]
+    start = base + 32
+    low = start + 16
+    top = low + 4096
+    header = HEADER.pack(IDENT, 2, 243, 1, base, 64, 0, 0, 64, 56, 2, 0, 0, 0)
+    code = PROGRAM.pack(1, 5, 176, base, base, 12, 12, 8)
+    data = PROGRAM.pack(1, 6, 188, base + 16, base + 16, 0, top - (base + 16), 4)
+    doc.update(format=STACK_FORMAT, unit="bytes", budget=4224,
+               elf=(header + code + data + b"".join(blocks)).hex(),
+               stacks=[dict(start=start, low=low, top=top, end=top)])
+    before = "a5" * 16 + "aa" * 4096
+    depths = dict(reference=640, fixed=768, adaptive=768, veto=1152)
+    for mode, load in doc["loads"].items():
+        runs = load["runs"]
+        other = [[base + 16, start]]
+        if mode == "on":
+            other.append([top + 16, top + 48])
+        doc["loads"][mode] = dict(other=other, runs=runs)
+        for policy, run in runs.items():
+            depth = depths[policy] + (32 if mode == "on" else 0)
+            sp = top - depth - (256 if policy == "adaptive" else 0)
+            after = before[:-2 * depth] + "00" * depth
+            del run["stack_used"]
+            run["snapshots"] = [dict(start=start, before=before, after=after, min_sp=sp)]
+            run["arrivals"] = [4, 0, 0, 0, 1, 2, 0, 1]
+    return doc
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sample", action="store_true", help="emit a synthetic input document")
+    examples = parser.add_mutually_exclusive_group()
+    examples.add_argument("--sample", dest="example", action="store_const", const=sample,
+                          help="emit a synthetic input document")
+    examples.add_argument("--stack-sample", dest="example", action="store_const", const=stack_sample,
+                          help="emit synthetic stack evidence and changing arrivals")
     args = parser.parse_args()
     try:
-        if not args.sample:
+        if not args.example:
             raw = sys.stdin.buffer.read(MAX_INPUT + 1)
             rv.require(len(raw) <= MAX_INPUT, "document exceeds 2 MiB")
             doc = json.loads(raw.decode("utf-8"), object_pairs_hook=rv.unique)
         blocks = rv.lean_blocks()
-        if args.sample:
-            doc = sample(blocks)
+        if args.example:
+            doc = args.example(blocks)
         report = audit(doc, blocks)
-        print(json.dumps(doc if args.sample else report, separators=(",", ":")))
+        print(json.dumps(doc if args.example else report, separators=(",", ":")))
     except (ValueError, RecursionError, OSError, subprocess.SubprocessError) as exc:
         print(f"RV64 footprint failed: {exc}", file=sys.stderr)
         return 2

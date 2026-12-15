@@ -1,7 +1,8 @@
 # Compare signed RV64 threshold traces
 
 For a linked COUNT_LT 7 image and monitor comparisons see the
-[ELF audit](#audit-a-shared-count_lt-7-elf).
+[ELF audit](#audit-a-shared-count_lt-7-elf) and
+[stack evidence](#compare-stack-evidence-under-changing-load).
 
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
 the matching prebuilt `AxiomLang.RecompileRV64` modules in the normal
@@ -173,3 +174,77 @@ This compares policies within one shared binary. A dedicated compact build
 could have a different footprint. Logs, high-water observations and counters
 are supplied evidence. The audit cannot establish their provenance, the
 actual control flow, or execution of the surrounding counting loop.
+
+## Compare stack evidence under changing load
+
+Run this offline example with the same local Lean build and Python 3.
+
+```sh
+python3 -B cybersprite/rv64/footprint.py --stack-sample | python3 -B cybersprite/rv64/footprint.py
+```
+
+The fixture uses the current Lean bytes in a synthetic 188-byte ELF.
+All eight runs drain the same arrivals `[4,0,0,0,1,2,0,1]` and count three
+alerts. With monitoring off, fixed and adaptive each change the highest
+768 bytes of a 4096-byte buffer. The minimum sampled pointer reaches
+1024 bytes deep on adaptive. The audit charges all 4112 physical bytes
+including the guard. A 4224-byte budget leaves 80 bytes off and 32 on.
+These values exercise the arithmetic only.
+
+### Stack input for runtime
+
+Use one UTF-8 JSON object up to 2 MiB, with exact keys as in the sample.
+The same ELF, block checks, 256 KiB ELF limit, 30 second Lean timeout,
+2–512 calls per run and failure behavior apply. The separate
+`rv64-count-lt7-stack-v1` format keeps `elf`, `pair`, `single`, `budget`
+and both `loads` modes. Set `unit` to `bytes`. Supply unsigned 64-bit
+absolute addresses and half-open intervals from the same linker map.
+
+- Top-level `stacks` lists 1–8 stacks shared across runs, at most 16384
+  physical bytes combined. Each object describes a downward stack.
+  Reserve `[start,end)`, guard `[start,low)` with at least four bytes,
+  use `[low,top)` for the nonempty buffer and charge `[top,end)` for
+  any excluded space such as alignment padding. Align `top` to 16 bytes.
+- Each mode contains `runs` and `other`. Supply up to 64 additional
+  nonempty `[start,end]` address pairs in `other`. Account for every
+  writable zero-fill byte exactly once across stacks and other intervals.
+  Each interval must lie wholly within one such ELF tail or start at or
+  beyond the resident end. All intervals must be disjoint and fit in
+  `[base,base+budget)`. This assumes contiguous writable external RAM.
+  The reservation extends through the last load or reservation, whichever
+  ends later. External alignment holes count too.
+- Keep the four policies and their `calls`, `peak_ram` and `instructions`.
+  Require all instruction records. Charge common guest instrumentation
+  to `other` in the instruction record and additional monitor work to
+  `monitor`. Include setup and shutdown in each total. Record any guest
+  buffers in the RAM map. Keep `peak_ram` null if unknown.
+- Replace each run's `stack_used` with `arrivals` and `snapshots`.
+  Entry i of `arrivals` counts newly available samples just before call i.
+  Start empty, add arrivals, then remove one per commit including a retried
+  call. Require identical arrivals across runs, no underflow and no
+  leftovers. `queue_peak` is the largest backlog just before removal.
+  This checks aggregate work only. It cannot reconstruct task order,
+  service delay or the phase that caused the deepest stack use.
+- For each stack in map order, give one snapshot object with matching
+  `start`, `before`, `after` and `min_sp`. Both strings cover `[start,top)`
+  in increasing address order, two lowercase hex digits per byte.
+  Initialize every guard byte to `a5` and every usable byte to `aa`
+  before first use. Both snapshots must preserve the guard. Capture
+  after the run before reuse. Supply the lowest sampled stack pointer,
+  16-byte aligned from `low` through `top` inclusive, or null.
+
+### Interpreting the comparison
+
+`unchanged_prefix` counts contiguous fill bytes from `low`. The rest of the
+usable buffer gives `fill_depth`, including holes above the lowest changed
+byte. `sp_depth` is `top - min_sp`. Positive `sp_minus_fill` exposes depth
+missed by the fill scan. Pointer samples can miss excursions too. Take the
+larger available depth as `observed`. Compare `minus_fixed` and `minus_off`
+in bytes inside each stack record and in total instructions at run level.
+Use the same pointer sampling method for each comparison.
+
+`remaining_usable` subtracts observed depth from usable capacity. It never
+increases RAM available for admission. Fill-matching or restored bytes,
+transient guard changes and unobserved pointer movement can escape both
+checks. The audit assumes accurate map labels and observations. It supplies
+no worst-case bound or evidence that the reservation can safely shrink.

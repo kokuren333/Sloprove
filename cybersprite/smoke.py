@@ -646,5 +646,163 @@ class FootprintChecks(unittest.TestCase):
             self.assertEqual(result.stdout, b"")
 
 
+class StackEvidenceChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blocks = rv.lean_blocks()
+
+    def setUp(self):
+        self.doc = footprint.stack_sample(self.blocks)
+        self.stack = self.doc["stacks"][0]
+        self.load = self.doc["loads"]["on"]
+        self.run = self.load["runs"]["adaptive"]
+        self.obs = self.run["snapshots"][0]
+
+    def audit(self):
+        return footprint.audit(self.doc, self.blocks)["loads"]
+
+    def test_changing_arrivals(self):
+        loads = self.audit()
+        off, on = loads["off"], loads["on"]
+        self.assertEqual((off["remaining"], on["remaining"]), (80, 32))
+        self.assertEqual((on["stack_reserved"], on["reserved"]), (4112, 4192))
+        fixed = off["runs"]["fixed"]["stacks"][0]
+        self.assertEqual((fixed["usable"], fixed["guard"], fixed["observed"],
+                          fixed["unchanged_prefix"]), (4096, 16, 768, 3328))
+        adaptive = off["runs"]["adaptive"]["stacks"][0]
+        self.assertEqual((adaptive["fill_depth"], adaptive["sp_depth"], adaptive["sp_minus_fill"],
+                          adaptive["observed"], adaptive["remaining_usable"]),
+                         (768, 1024, 256, 1024, 3072))
+        for policy, extra, depth in (("reference", 8, -128), ("fixed", 0, 0),
+                                     ("adaptive", 6, 256), ("veto", 12, 384)):
+            run = on["runs"][policy]
+            self.assertEqual((run["queue_peak"], run["alerts"]), (4, 3))
+            self.assertEqual((run["monitor"], run["minus_off"], run["minus_fixed"]), (8, 8, extra))
+            stack = run["stacks"][0]
+            self.assertEqual((stack["minus_off"], stack["minus_fixed"]), (32, depth))
+            self.assertIsNone(run["remaining_at_peak"])
+
+    def test_sparse_and_untouched(self):
+        top = self.stack["top"]
+        self.obs.update(after=self.obs["before"], min_sp=top - 2048)
+        obs = self.audit()["on"]["runs"]["adaptive"]["stacks"][0]
+        self.assertEqual((obs["fill_depth"], obs["observed"]), (0, 2048))
+        self.obs["min_sp"] = None
+        for depth in (0, 1, 7, 9, 769, 4095, 4096):
+            after = bytearray.fromhex(self.obs["before"])
+            if depth:
+                after[-depth] = 0
+            self.obs["after"] = after.hex()
+            obs = self.audit()["on"]["runs"]["adaptive"]["stacks"][0]
+            self.assertEqual((obs["observed"], obs["unchanged_prefix"]), (depth, 4096 - depth))
+            self.assertIsNone(obs["sp_minus_fill"])
+        self.obs["min_sp"] = top
+        obs = self.audit()["on"]["runs"]["adaptive"]["stacks"][0]
+        self.assertEqual((obs["sp_minus_fill"], obs["remaining_usable"]), (-4096, 0))
+
+    def test_second_stack_and_alignment_gap(self):
+        # Outside PT_LOAD, at the monitor reservation's end. Include unused top padding.
+        start = self.stack["top"] + 48
+        self.doc["stacks"].append(dict(start=start, low=start + 4, top=start + 16, end=start + 32))
+        before = "a5" * 4 + "aa" * 12
+        for load in self.doc["loads"].values():
+            for run in load["runs"].values():
+                run["snapshots"].append(dict(start=start, before=before, after=before, min_sp=None))
+        on = self.audit()["on"]
+        self.assertEqual((on["stack_reserved"], on["reserved"], on["remaining"]), (4144, 4224, 0))
+        second = on["runs"]["fixed"]["stacks"][1]
+        self.assertEqual((second["reserved"], second["usable"], second["guard"]), (32, 12, 4))
+        self.doc["budget"] -= 1
+        with self.assertRaisesRegex(ValueError, "outside RAM budget"):
+            self.audit()
+
+    def test_reservation_map(self):
+        base, top = self.doc["pair"], self.stack["top"]
+        for other, error in (
+            ([], "incomplete"),
+            ([[base + 12, base + 32]], "writable zero-fill"),
+            ([[base + 16, base + 33]], "overlap"),
+            ([[base + 16, base + 32], [top, top + 32], [top + 31, top + 33]], "overlap"),
+            ([[base + 16, base + 32], [top, top + 81]], "outside RAM"),
+        ):
+            self.load["other"] = other
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, error):
+                self.audit()
+        self.doc["stacks"].append(self.stack.copy())
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            self.audit()
+
+    def test_reject_misplaced_stack(self):
+        # Leave the aggregate writable capacity unchanged, but move the stack into RX.
+        self.stack["start"] = self.doc["pair"]
+        with self.assertRaisesRegex(ValueError, "writable zero-fill"):
+            self.audit()
+        self.stack["start"] = self.stack["low"] - 16
+        self.stack["end"] += 16
+        with self.assertRaisesRegex(ValueError, "writable zero-fill"):
+            self.audit()
+        self.stack["end"] += 16384
+        with self.assertRaisesRegex(ValueError, "stack byte limit"):
+            self.audit()
+
+    def test_reject_bad_snapshots(self):
+        before, after = self.obs["before"], self.obs["after"]
+        for key, value, error in (
+            ("before", "00" + before[2:], "guard"), ("after", "00" + after[2:], "guard"),
+            ("before", before[:-2] + "00", "initial stack fill"),
+            ("after", after[::2], "byte length"), ("after", after.upper(), "hex encoding"),
+            ("start", self.stack["start"] + 16, "snapshot address"),
+            ("min_sp", self.stack["low"] - 16, "pointer"),
+            ("min_sp", self.stack["top"] + 16, "pointer"),
+            ("min_sp", self.stack["top"] - 1, "pointer"), ("min_sp", False, "pointer"),
+        ):
+            original = self.obs[key]
+            self.obs[key] = value
+            with self.subTest(key=key, error=error), self.assertRaisesRegex(ValueError, error):
+                self.audit()
+            self.obs[key] = original
+        self.doc["unit"] = "words"
+        with self.assertRaisesRegex(ValueError, "stack unit"):
+            self.audit()
+
+    def test_mismatched_work_or_cost(self):
+        for arrivals, error in (([1] * 8, "different arrivals"), ([0] * 8, "empty queue"),
+                                ([2] * 8, "unfinished work"), ([True] * 8, "arrival size")):
+            self.run["arrivals"] = arrivals
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.audit()
+        self.run["arrivals"] = self.load["runs"]["fixed"]["arrivals"]
+        self.run["instructions"] = None
+        with self.assertRaisesRegex(ValueError, "missing instruction"):
+            self.audit()
+
+    def test_same_calls_at_different_queue_depths(self):
+        self.doc["budget"] = 4192
+        for arrivals in ([1] * 8, [8] + [0] * 7):
+            for load in self.doc["loads"].values():
+                for run in load["runs"].values():
+                    run["arrivals"] = arrivals
+            on = self.audit()["on"]
+            self.assertEqual(on["remaining"], 0)
+            self.assertEqual([r["queue_peak"] for r in on["runs"].values()], [arrivals[0]] * 4)
+        self.run["peak_ram"] = 4191
+        with self.assertRaisesRegex(ValueError, "peak RAM"):
+            self.audit()
+        self.run["peak_ram"] = None
+        self.doc["budget"] -= 1
+        with self.assertRaisesRegex(ValueError, "outside RAM budget"):
+            self.audit()
+
+    def test_stack_cli(self):
+        cmd = [sys.executable, "-B", footprint.__file__]
+        sample = subprocess.run([*cmd, "--stack-sample"], capture_output=True, timeout=35, check=True)
+        result = subprocess.run(cmd, input=sample.stdout, capture_output=True, timeout=35, check=True)
+        self.assertEqual(json.loads(result.stdout)["loads"], self.audit())
+        bad = sample.stdout.replace(b"13257500", b"13258500", 1)
+        result = subprocess.run(cmd, input=bad, capture_output=True, timeout=35)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"stale threshold", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
