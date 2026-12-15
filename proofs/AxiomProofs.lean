@@ -80,6 +80,8 @@ import AxiomProofs.RecompileRV64Monitor
 import AxiomProofs.RecompileRV64Poll
 import AxiomProofs.RecompileRV64Predicate
 import AxiomProofs.RecompileRV64PredicateCountReplay
+import AxiomProofs.RecompileRV64PredicateInterleave
+import AxiomProofs.RecompileRV64PredicateScores
 import AxiomProofs.RecompileRV64Probe
 import AxiomProofs.RecompileRV64Recovery
 import AxiomProofs.RecompileRV64Resume

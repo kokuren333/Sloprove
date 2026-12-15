@@ -1,10 +1,30 @@
 {
-  "milestone": "Connect compact AxiomLang admission to bounded recoverable rolling RV64 COUNT_LT 7",
-  "commit_title": "Verify compact AxiomLang admission through RV64 rolling count recovery",
+  "milestone": "Interleave two admitted RV64 COUNT_LT 7 queues with global refusal and completion-only scores",
+  "commit_title": "Verify interleaved RV64 count replay and terminal score retention",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "interleave_trace_exact": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.trace_exact",
+    "interleave_terminal_pair": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.terminal_pair",
+    "interleave_projection": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.projection",
+    "interleave_fair_plan": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.fair_plan",
+    "interleave_wait_bound": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.wait_bound",
+    "interleave_job_prefix": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.job_prefix",
+    "interleave_aggregate": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.aggregate",
+    "interleave_denial": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.denial",
+    "interleave_publication": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.publication",
+    "interleave_last_completed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.last_completed",
+    "interleave_break_even": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.break_even",
+    "scores_score_exact": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.score_exact",
+    "scores_rechecked": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.rechecked",
+    "scores_denial": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.denial",
+    "scores_job_exact": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.job_exact",
+    "scores_publication": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.publication",
+    "scores_terminal_slot": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.terminal_slot",
+    "scores_last_completed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.last_completed",
+    "scores_same_effects": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.same_effects",
+    "scores_break_even": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.break_even",
     "count_replay_admission_iff": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.admission_iff",
     "count_replay_refused_unchanged": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.refused_unchanged",
     "count_replay_published_exact": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.published_exact",
@@ -826,6 +846,27 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_predicate_interleave_bounds": {
+    "scope": "limits.rv64_predicate_interleave. Five admitted requests from cold in fixture order. Same chronological marks and terminal boundary for every policy. Internal scores excluded.",
+    "metric": "Illustrative total units. Score tariff with both setups at entry, dispatch per reached grant and 4 per job change starting from A.",
+    "search_budget": "Learned and four fixed rolling/compact pairs. RR best found. No optimum proved.",
+    "U": 5640, "L": null, "gap": null,
+    "body_words": {"U": 215, "L": null, "gap": null},
+    "break_even": "Learning loses 450 units before acquisition. No cold repetition repays the loss.",
+    "evidence": ["interleave_trace_exact", "interleave_job_prefix", "interleave_break_even"],
+    "reproduce": "RecompileRV64PredicateInterleave.md and targeted_checks.passed",
+    "unknown": ["denial cost", "host work", "guest instructions", "image", "peak RAM", "latency", "energy", "area", "lifetime savings"]
+  },
+  "rv64_predicate_scores_bounds": {
+    "scope": "limits.rv64_predicate_scores. Five admitted requests from cold in fixture order, same signed publications, retries, stops and dispatch boundaries between jobs. Internal scores excluded.",
+    "metric": "Illustrative units. CountReplay plus 1 per submitted frame for shape. Learning adds 2 selection, 4 staging and 2 per completed pair.",
+    "search_budget": "One learned policy and four fixed rolling/compact pairs. RR best found. No optimum proved.",
+    "U": 5358, "L": null, "gap": null,
+    "break_even": "Learned loses 386 before acquisition. No positive setup cost recovered by repeating the cold fixture.",
+    "evidence": ["scores_job_exact", "scores_same_effects", "scores_last_completed", "scores_break_even"],
+    "reproduce": "RecompileRV64PredicateScores.md and targeted_checks.passed",
+    "unknown": ["denial cost", "guest instructions", "image", "peak RAM", "latency", "energy", "area", "lifetime savings"]
+  },
   "rv64_predicate_count_replay_bounds": {
     "scope": "limits.rv64_predicate_count_replay. Four width-eight windows at starts 0,2,4,6 from empty. Same faults and observations within each row.",
     "metric": "Illustrative total units. Recovery rates plus 12 source and 3 per submitted frame including undispatched suffix.",
@@ -1215,6 +1256,25 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_predicate_interleave": {
+      "entry": "Recompile.RV64.Predicate.CountReplay.Learning.Interleave.replayPair",
+      "domain": "rv64_predicate_scores admission and pricing inputs. Both queues ready at entry. Fixed one-window FAIR grants from A, skip empty peers. Caller owns faults. Only scores survive.",
+      "observation": "Denial before service or chronological job, count and retry marks through first refusal. Preserve both slots on failed retry. Replace scores only after both finish.",
+      "jobs": 2, "frames_per_job": [1,16], "width": 8, "grant_windows": 1, "grants_max": 32,
+      "ready_service_within_grants_unless_stopped": 2, "private_retries_per_grant_max": 1,
+      "calls_max": 512, "body_words_max": 1024, "selector_validations_max": 32, "packed_retained_bits": 8,
+      "excludes": ["staged arrivals", "dynamic grants", "elapsed time", "guest stores", "concurrency", "crash recovery", "faults outside private counts"],
+      "evidence": ["interleave_fair_plan", "interleave_wait_bound", "interleave_projection", "interleave_terminal_pair", "interleave_aggregate", "interleave_denial", "interleave_publication", "interleave_last_completed", "scores_rechecked", "count_attempt_exact", "rv64_recompile_sound"]
+    },
+    "rv64_predicate_scores": {
+      "entry": "Recompile.RV64.Predicate.CountReplay.Learning.step",
+      "domain": "Two serialized CountReplay batches from empty slots. Same pinned source, independently checked frames and budgets. One stream per job from cursor 0, strides 1..3, total excess at most final ordinal.",
+      "observation": "Whole denial before dispatch. Each job publishes the exact signed prefix. Stop A skips B. Only both completions replace the score pair. No slot crosses requests.",
+      "jobs": 2, "frames_per_job": [1,16], "score_range": [0,15], "rolling_max": 11, "initial": [0,0],
+      "packed_retained_bits": 8, "calls_max": 512, "body_words_max": 1024, "selector_validations_max": 32,
+      "excludes": ["rv64_predicate_count_replay exclusions", "interleaving", "guest score store atomicity", "persistent recovery"],
+      "evidence": ["scores_score_exact", "scores_rechecked", "scores_denial", "scores_job_exact", "scores_publication", "scores_terminal_slot", "scores_last_completed", "scores_same_effects", "scores_break_even", "count_replay_published_exact", "rv64_recompile_sound"]
+    },
     "rv64_predicate_count_replay": {
       "entry": "Recompile.RV64.Predicate.CountReplay.replay",
       "domain": "Only 1:i32:x<7 from proposal. Caller revision 1, serialized width-eight signed i32 frames. Recheck every pair at fuel 2, dead a1 and single at fuel 1. Start empty or reuse only local Safe slot.",
@@ -1643,6 +1703,24 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64PredicateInterleave.md. Offline Lean. Illustrative costs, both queues ready. All 32 refusal positions on full queues passed.",
+      "rows": ["train","stop_A","stop_B","clean","retry_veto"], "order": ["learned","RR","RC","CR","CC"],
+      "stop_B_publications": [[4,3,4],[4,3]], "retained": [[1,15],[1,15],[1,15],[3,3],[3,3]],
+      "units": [[1742,1734,2834,1890,2990],[903,833,897,971,1035],[1057,913,1051,1051,1189],[1100,880,1092,1092,1304],[1288,1280,1492,1492,1704]],
+      "totals": [6090,5640,7366,6496,8222],
+      "body_words": [[49,49,139,62,152],[44,38,44,50,56],[52,40,52,52,64],[46,28,46,46,64],[60,60,78,78,96]],
+      "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
+      "fixture": "RecompileRV64PredicateScores.md. Lean offline, illustrative charges. Train, fail A then B, clean, retry and veto. No guest measurements.",
+      "rows": ["train","stop_A","stop_B","clean","retry_veto"], "order": ["learned","RR","RC","CR","CC"],
+      "retained": [[1,15],[1,15],[1,15],[3,3],[3,3]],
+      "units": [[1722,1714,2814,1870,2970],[577,571,571,709,709],[1113,969,1107,1181,1319],[1072,852,1064,1064,1276],[1260,1252,1464,1464,1676]],
+      "totals": [5744,5358,7020,6288,7950],
+      "body_words": [[49,49,139,62,152],[28,28,28,40,40],[54,42,54,60,72],[46,28,46,46,64],[60,60,78,78,96]],
+      "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
       "fixture": "RecompileRV64PredicateCountReplay.md. Lean and encoded VM, third count 4 changed to 5, retry optionally to 0. QEMU 10.2.1 matched 20 adaptive failed-retry block register pairs only.",
       "rows": ["clean","retry","veto","failed_retry"], "order": ["pair","compact","rolling","adaptive"],
       "published": [[4,3,4,4],[4,3,4,4],[4,3,4,4],[4,3]],
@@ -1908,6 +1986,16 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateInterleave",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateInterleave.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateInterleave.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64PredicateInterleave.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64PredicateInterleave.lean",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateScores",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateScores.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateScores.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64PredicateScores.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64PredicateScores.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateCountReplay",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateCountReplay.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateCountReplay.lean",
@@ -2175,8 +2263,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Compact source through rolling recovery is checked offline. Fixed rolling wins every row. Stop tuning the predicate and check guest publication effects and cost before further selector work.",
+  "switch": "Fixed-one interleaved terminal prefixes now proved. Learning lost to RR. Switch to staged releases and actual guest effects before further tuning.",
   "next": [
+    "Extend RecompileRV64PredicateInterleave.md to runtime releases at 5, 12 and 28 publications with dynamic grants. Compare both prefixes, score stores and retained slots, instructions, image and RAM against fixed rolling.",
     "Runtime handoff in RecompileRV64PredicateCountReplay.md. Verify actual guest denial, retry, terminal prefix, slot and selector, instructions, image and RAM versus fixed rolling and compact. Include reset from RecompileRV64CountRecovery.md.",
     "Replay RecompileRV64Recovery.md on the isolated guest. Check both reached faults, prefix, selector and terminal refusal against fixed full and early, including grouped and alternating instructions, image and peak RAM.",
     "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",
