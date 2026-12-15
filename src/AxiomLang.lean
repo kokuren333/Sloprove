@@ -15,6 +15,7 @@ import AxiomLang.RecompileHosted
 import AxiomLang.RecompileMask
 import AxiomLang.RecompileNES
 import AxiomLang.RecompileNESLDA
+import AxiomLang.RecompileNESLDAEOR
 import AxiomLang.RecompileNESReset
 import AxiomLang.RecompileNESWasm
 import AxiomLang.RecompileNeural
