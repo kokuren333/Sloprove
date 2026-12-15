@@ -64,15 +64,24 @@ def compare(before, after, *, side=None, reason=None, code=0):
     return report
 
 
-def comparison(before, after, delta, cells=(), **endpoints):
+def comparison(before, after, delta, cells=(), *, failure=None, **endpoints):
     def route(start, goal, directions):
         return dict(start=start, goal=goal, shortest_moves=len(directions),
                     directions=directions)
 
+    if endpoints:
+        previous = dict(valid=None, reason="endpoints_changed", completed_moves=0,
+                        first_failure=None)
+    elif failure:
+        previous = dict(valid=False, reason="blocked", completed_moves=failure["move"] - 1,
+                        first_failure=failure)
+    else:
+        previous = dict(valid=True, reason=None, completed_moves=len(before[2]),
+                        first_failure=None)
     return dict(status="accepted", action="compare", **PROFILE,
                 same_board=not cells and not endpoints, changed_endpoints=endpoints,
                 changed_cells=list(cells), before=route(*before), after=route(*after),
-                move_delta=delta)
+                move_delta=delta, previous_route=previous)
 
 
 def check_route(level, expected, *paths):
@@ -134,10 +143,20 @@ def check_detour(root):
         check_route(level, route, text, pack, rom)
 
     long_way, direct = (0, 2, "DRRU"), (0, 2, "RR")
-    assert compare(root / "detour.pck", text) == comparison(
+    wall = root / "wall.json"
+    wall.write_bytes(json.dumps(detour).encode())
+    opened = comparison(
         long_way, direct, -2, [dict(index=1, row=0, column=1, before="#", after=".")])
-    assert compare(text, root / "detour.gba") == comparison(
-        direct, long_way, 2, [dict(index=1, row=0, column=1, before=".", after="#")])
+    closed = comparison(
+        direct, long_way, 2, [dict(index=1, row=0, column=1, before=".", after="#")],
+        failure=dict(move=1, direction="R", index=1, row=0, column=1))
+    assert compare(root / "detour.pck", text) == opened
+    assert compare(text, root / "detour.gba") == closed
+    assert compare(wall, text) == opened
+    assert compare(text, wall) == closed
+    text.write_bytes(json.dumps(dict(clear, start=1)).encode())
+    assert compare(root / "clear.pck", text) == comparison(
+        direct, (1, 2, "R"), -1, start=dict(before=0, after=1))
     text.write_bytes(json.dumps(dict(clear, goal=1)).encode())
     assert compare(root / "clear.pck", text) == comparison(
         direct, (0, 1, "R"), -1, goal=dict(before=2, after=1))
@@ -147,6 +166,7 @@ def check_detour(root):
     payload = json.dumps(blocked, sort_keys=True, separators=(",", ":")).encode()
     text.write_bytes(payload)
     inspect(text, "no_route")
+    compare(root / "clear.gba", text, side="after", reason="no_route", code=1)
     pack, rom = root / "blocked.pck", root / "blocked.gba"
     pack.write_bytes(with_payload((root / "detour.pck").read_bytes(), payload))
     rom.write_bytes(changed((root / "detour.gba").read_bytes(), 770 + 8, 1))
@@ -166,6 +186,20 @@ def check_detour(root):
     assert compare(root / "clear.gba", text) == comparison(
         direct, (8, 7, "RRRRRRRU"), 6,
         start=dict(before=0, after=8), goal=dict(before=2, after=7))
+
+
+def check_multiple_walls(root):
+    # In row-major order 53 comes first, but the old route hits 61 first.
+    first, second = root / "open.json", root / "two-walls.json"
+    level = dict(PROFILE, start=63, goal=45, cells=["........"] * 8)
+    first.write_bytes(json.dumps(level).encode())
+    level["cells"][6:] = [".....#..", ".....#.."]
+    second.write_bytes(json.dumps(level).encode())
+    assert compare(first, second) == comparison(
+        (63, 45, "LLUU"), (63, 45, "LUUL"), 0,
+        [dict(index=53, row=6, column=5, before=".", after="#"),
+         dict(index=61, row=7, column=5, before=".", after="#")],
+        failure=dict(move=2, direction="L", index=61, row=7, column=5))
 
 
 def check_all_cells(root):
@@ -226,7 +260,12 @@ def check(root):
         assert compare(src, after) == comparison(
             original, (0, 63, "RRRRDDDDRRDDDR"), 0,
             [dict(index=3, row=0, column=3, before="#", after=".")])
+        assert compare(after, src) == comparison(
+            (0, 63, "RRRRDDDDRRDDDR"), original, 0,
+            [dict(index=3, row=0, column=3, before=".", after="#")],
+            failure=dict(move=3, direction="R", index=3, row=0, column=3))
     check_detour(root)
+    check_multiple_walls(root)
     check_all_cells(root)
 
     # A second, independently constructed board exercises two-digit starts.
@@ -305,7 +344,8 @@ def check(root):
     invoke("sample", src, code=2, reason="output_exists")
     assert src.read_bytes() == dst.read_bytes() == rom and pack.read_bytes() == pck
     print(f"PASS Crossing v1 | 1024 -> 352 -> 1024 bytes | edit at 0x305 | "
-          f"routes 14 -> 14 and 4 -> 2 | comparisons up to 64 changes | "
+          f"routes 14 -> 14 and 4 -> 2 | previous route replay and first wall | "
+          f"comparisons up to 64 changes | "
           f"{count} invalid files refused by conversion, inspection and comparison | "
           f"existing files preserved")
 

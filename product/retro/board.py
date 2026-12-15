@@ -9,6 +9,8 @@ import crossing
 
 
 PROFILE = dict(schema="board-v1", template="crossing-v1", width=8, height=8)
+# Row and column offsets in shortest-route tie-breaking order.
+STEPS = {"L": (0, -1), "R": (0, 1), "U": (-1, 0), "D": (1, 0)}
 SAMPLE = dict(PROFILE, start=0, goal=63, cells=[
     "...#....",
     ".#.#.##.",
@@ -61,8 +63,8 @@ def shortest_route(board):
         if i == goal:
             return route
         y, x = divmod(i, 8)
-        for step, col, row in (("L", x - 1, y), ("R", x + 1, y),
-                               ("U", x, y - 1), ("D", x, y + 1)):
+        for step, (dy, dx) in STEPS.items():
+            row, col = y + dy, x + dx
             if 0 <= col < 8 and 0 <= row < 8:
                 j = row * 8 + col
                 if j not in seen and cells[j] == ".":

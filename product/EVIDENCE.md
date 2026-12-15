@@ -1,55 +1,69 @@
-# Compare Crossing boards and shortest routes across GBA Godot packs and JSON
+# Check the previous Crossing route and report the first blocked move
 
 2026-12-15 · [Retro Harness guide](retro/README.md). Reviewed the preliminary
-comparison and independently checked both manuals before editing.
+comparison, local CLI and marketing handoff, then checked both primary
+sources before editing.
 
-- [Git diff](https://git-scm.com/docs/git-diff) accepts two filesystem
-  paths with `--no-index`, implying `--exit-code` (0 equal, 1 different).
-  Adopt the two paths. Keep exit 1 for rejected inputs so a valid edit
-  always exits 0. Read `same_board` to test decoded equality.
-- [OpenBSD cmp](https://man.openbsd.org/cmp.1) lists each difference
-  with `-l`, using one-based decimal positions and octal values.
-  This checks a rebuilt image byte by byte. Different envelopes obscure
-  the board, so report zero-based row, column and index after decoding.
-  Neither file comparison explains the effect of an edit on a route.
+- [NetworkX 3.7 is_path](https://networkx.org/documentation/stable/_modules/networkx/classes/function.html#is_path)
+  applies `all` to adjacency checks over consecutive node pairs. Its Boolean
+  result gives neither a failure location nor a required destination. Use
+  the old route in traversal order and report the first blocked target,
+  even when another edited wall has a lower cell index.
+- [Godot 4.3 AStarGrid2D](https://docs.godotengine.org/en/4.3/classes/class_astargrid2d.html)
+  uses `DIAGONAL_MODE_NEVER` for orthogonal paths. `get_id_path` searches
+  for an ordered path and can return a closest reachable endpoint with
+  `allow_partial_path=true` (default false). A fresh search can bypass a
+  newly blocked step. Require the original route to reach the same goal.
 
 ## Decision and local results
 
-Authors can now compare the editable JSON to the original before packing
-and check the rebuild with the same command. Reuse the bounded readers
-and shortest route search. Report endpoints separately from wall edits
-because moving a goal can change the distance. Rejected writing binary
-patches for this read-only workflow. The marketing replay suggestion
-belongs to the separate GB/GBC runtime. A targeted public search and
-local product review found no existing Crossing comparison command.
+`compare BEFORE AFTER` reuses the original breadth-first directions and
+the same four offsets. Both boards have fixed dimensions, so with unchanged
+endpoints only a new wall can break the route. A moved start or goal skips
+replay with `valid: null` and reason `endpoints_changed`. Rejected using
+distance or direction equality as a proxy. The paired check addresses the
+author's edit directly. Pixel and audio comparisons belong to ROM Lab.
 
 - `python3 -B product/retro/smoke.py` exited 0 on Python 3.14.4.
-  All nine format pairings agreed on the sample. Tests covered endpoint
-  changes alone, 64 cell changes together, move deltas of −2 and +2,
-  and preservation of both files. All 48 malformed fixtures gave the
-  expected refusal reason and side in comparison. Extra output arguments
-  exited 2. The shared reader now distinguishes missing files
-  (`input_error`, exit 2) from directories (`regular_file_required`, exit 1).
-- Replayed the guide in temporary storage. Opening cell 3 gave identical
-  reports for edited JSON and rebuilt GBA. Directions changed at 14 moves
-  each. Local GNU diffutils 3.12 `cmp -l` exited 1 with only `774 1 0`.
-  Corrupting the first template byte on the right gave `unknown_template`
-  on `after`, exit 1, with no file changes.
-- A separate CLI sweep changed each of the 64 cells in isolation in both
-  directions between JSON and GBA. All 128 comparisons located the sole
-  edit while both routes stayed `R`. This covers selected adjacent endpoints.
-- `python3 -B product/smoke.py` passed with Lean 4.36.0 (38 → 36 bytes,
+  `RR` hit cell 1 on move 1 and the new solution was `DRRU`. In reverse,
+  all four old steps succeeded. Blocking 1 and 8 gave `no_route`, exit 1.
+  The two-wall case hit 61 before 53. Tests also covered moved endpoints,
+  all nine format pairs, 48 invalid files and unchanged inputs.
+- Ran the guide with temporary filenames. Opening cell 3 preserved the
+  old solution. Closing it blocked move 3 at row 0, column 3 after two
+  steps. Both directions gave 14 → 14 moves and exit 0. The reverse
+  report matched the documented JSON excerpt.
+- Separately enumerated all wall masks and distinct ordered floor endpoints
+  in a 3×3 corner with the rest blocked. Of 9,216 boards, 6,792 connected.
+  For all 692,040 ordered connected pairs sharing endpoints, an independent
+  flat-index walk checked the generated route and located its first missing
+  floor cell on the second board. All in-process replay reports agreed,
+  with 579,136 successes and 112,904 blocks across all four directions.
+- `python3 -B product/smoke.py` passed on Lean 4.36.0 (38 → 36 bytes,
   result 8192 and refusals). `node product/nes/smoke.js` passed on
   Node v26.13.1 (16 accepted and 63 refused).
 
-Only Crossing v1 boards qualify. Equal boards say nothing about engine
-behavior. No input was mounted or executed. No Lean proof covers this
-comparison or CLI. Full verification and commit remain external.
+Only one generated Crossing v1 solution of at most 63 moves is checked.
+No supplied code ran and no packs were mounted. No engine behavior,
+timing or CLI correctness follows from Lean. Full verification and
+commit remain external.
 
-**Research request** — for two 64-cell binary vectors, prove that
-scanning indices 0 through 63 yields each unequal index exactly once
-in ascending order and omits all equal positions. Keep decoding and
-route calculation outside the statement. No new transform is needed.
+**Research request** — for a valid route of at most 63 orthogonal moves
+on an 8×8 board and an edited board with the same endpoints, prove that
+successful replay visits only adjacent floor cells and ends at the goal.
+For a block at move k, show that the first k − 1 steps succeed and target
+k is a wall. Leave file formats and optimality outside the statement.
+
+## Earlier Crossing comparison
+
+2026-12-15 · [Git diff](https://git-scm.com/docs/git-diff) uses two paths
+with `--no-index` and exits 1 for differences. [OpenBSD cmp](https://man.openbsd.org/cmp.1)
+lists one-based byte positions with `-l`. Compare decoded cells by zero-based
+index instead, separate endpoint edits and reserve exit 1 for refusals.
+The original tests covered 64 simultaneous changes, move deltas of ±2 and
+128 individual cell edits in both directions. Opening index 3 changed
+only byte 774 in one-based `cmp` output. The prior proof request concerned
+enumerating exactly the unequal cells once each in ascending order.
 
 ## Earlier Crossing route inspection
 

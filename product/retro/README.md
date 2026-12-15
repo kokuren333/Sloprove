@@ -43,7 +43,26 @@ python3 -B product/retro/harness.py compare product/retro/maze.gba product/retro
 Both comparisons report one changed cell at index 3, row 0, column 3
 (`#` to `.`). Only GBA byte `0x305` changes from 1 to 0. The route changes from
 `RRDDRRDDRRDDDR` to `RRRRDDDDRRDDDR`. Both take **14 moves**, the minimum
-possible between opposite corners. Keep generated files out of source control.
+possible between opposite corners. The original route still works. Reverse
+the comparison to see what happens when you close that wall again.
+
+```sh
+python3 -B product/retro/harness.py compare product/retro/edit.gba product/retro/maze.gba
+```
+
+The shortest distance stays the same, but the third right step now hits
+the wall. Look for this `previous_route` value in the report.
+
+```json
+{
+  "valid": false,
+  "reason": "blocked",
+  "completed_moves": 2,
+  "first_failure": {"move": 3, "direction": "R", "index": 3, "row": 0, "column": 3}
+}
+```
+
+Keep generated files out of source control.
 
 ## Measure an edit
 
@@ -59,6 +78,19 @@ The command writes one JSON report to stdout and accepts no destination.
 | `changed_cells` | Up to 64 entries in row-major order with zero-based `index`, `row`, `column` and the `before` and `after` characters. |
 | `before`, `after` | Each board's `start`, `goal`, `shortest_moves` and `directions`, as in `inspect`. |
 | `move_delta` | After minus before in moves. Negative means shorter. Check for moved endpoints before attributing the difference to walls. |
+| `previous_route` | Whether the exact `before.directions` still solve the edited board. A blocked route still exits 0 when both boards are valid. |
+
+Replay checks at most 63 steps of the single route selected by `inspect`.
+It accepts no user-supplied moves. Read `previous_route.valid` as follows.
+
+- `true` means every step succeeded and reached the goal. `completed_moves`
+  counts all original steps. Both `reason` and `first_failure` are null.
+- `false` means `blocked`. Only successful steps count toward `completed_moves`.
+  The first failed `move` counts from **one**. Its target cell uses the same
+  zero-based coordinates as `changed_cells`.
+- `null` means `endpoints_changed`. Replay is skipped if either endpoint
+  moved, even for identical direction strings. `completed_moves` is zero
+  and `first_failure` is null. See `changed_endpoints` for the new positions.
 
 Inputs are checked left to right. The first refusal (exit 1) or input
 error (exit 2) reports `side` (`before` or `after`) and `reason`. No partial
@@ -68,8 +100,9 @@ comparison is returned. A missing file with a supported suffix gives
 To try a shorter route, keep `start` at 0, set `goal` to 2 and make all eight
 rows `"........"` except the first, `".#......"`. Save a second copy with
 the wall at index 1 open. Comparing these JSON files gives `DRRU` → `RR`
-and `"move_delta": -2`. Blocking both 1 and 8 isolates the start and gives
-`no_route` with exit 1.
+and `"move_delta": -2`. The old four moves still work. Reverse the order
+and the first `R` is blocked at index 1. Blocking both 1 and 8 isolates
+the start and gives `no_route` with exit 1.
 
 `inspect` takes one regular file and prints JSON to stdout. The final suffix
 selects the decoder (`.gba`, `.pck` or `.json`, case insensitive). Unknown

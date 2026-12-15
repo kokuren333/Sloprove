@@ -42,6 +42,28 @@ def route_report(level):
                 shortest_moves=len(route), directions=route)
 
 
+def previous_route(first, after):
+    """Check the generated before route against the edited floor cells."""
+    if first["start"] != after["start"] or first["goal"] != after["goal"]:
+        return dict(valid=None, reason="endpoints_changed", completed_moves=0,
+                    first_failure=None)
+
+    # Same grid and endpoints. The original BFS steps stay in bounds and
+    # end at the same goal unless a new wall interrupts the route.
+    width = after["width"]
+    row, column = divmod(after["start"], width)
+    for move, direction in enumerate(first["directions"], start=1):
+        dy, dx = board.STEPS[direction]
+        row += dy
+        column += dx
+        if after["cells"][row][column] == "#":
+            return dict(valid=False, reason="blocked", completed_moves=move - 1,
+                        first_failure=dict(move=move, direction=direction,
+                                           index=row * width + column, row=row, column=column))
+    return dict(valid=True, reason=None, completed_moves=len(first["directions"]),
+                first_failure=None)
+
+
 def compare(before, after):
     endpoints = {key: dict(before=before[key], after=after[key])
                  for key in ("start", "goal") if before[key] != after[key]}
@@ -54,6 +76,7 @@ def compare(before, after):
     first, second = route_report(before), route_report(after)
     return dict(same_board=before == after, changed_endpoints=endpoints,
                 changed_cells=cells, before=first, after=second,
+                previous_route=previous_route(first, after),
                 move_delta=second["shortest_moves"] - first["shortest_moves"])
 
 
@@ -67,10 +90,11 @@ def main():
         description="Read a Crossing .gba (1024 bytes), .pck (352 bytes) or .json (up to 2048 bytes).")
     inspect.add_argument("input", type=Path)
     diff = commands.add_parser(
-        "compare", help="compare boards and shortest routes without writing files",
+        "compare", help="compare boards and check the old route without writing files",
         description="Compare two Crossing boards in any mix of .gba (1024 bytes), "
                     ".pck (352 bytes) and .json (up to 2048 bytes). "
-                    "Both equal and different boards exit 0. Check same_board in JSON.")
+                    "Valid pairs exit 0. Check same_board for equality and previous_route "
+                    "for the first blocked move. Replay skips changed endpoints.")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     for action, (help_text, suffix, _) in ACTIONS.items():
