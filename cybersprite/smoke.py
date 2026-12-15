@@ -75,6 +75,31 @@ class Checks(unittest.TestCase):
         packed = bridge.convert(fixture(pixels, RGB * 4, 8, 64))
         self.assertEqual(packed.data, bytes(range(256)))
 
+    def test_all_gba_rgb555_words(self):
+        # Four rows of mirrored stripes, repeated to fill an 8x8 tile.
+        pixels = (bytes(range(16)) + bytes(reversed(range(16)))) * 2
+        tile = bytes.fromhex("10325476 98badcfe efcdab89 67452301") * 2
+        levels = [8 * n + n // 4 for n in range(32)]
+        recovered = set()
+        for start in range(0, 32768, 16):
+            # An odd stride permutes the 15-bit words and varies all three
+            # channels within each palette, even across adjacent entries.
+            words = [(i * 0x0C41) % 32768 for i in range(start, start + 16)]
+            palette = b"".join(word.to_bytes(2, "little") for word in words)
+            rgb = bytes(levels[word // scale % 32]
+                        for word in words for scale in (1, 32, 1024))
+            with self.subTest(first_word=hex(words[0])):
+                packed = bridge.convert(fixture(pixels, rgb), "gba")
+                self.assertEqual(packed.palette, palette)
+                self.assertEqual(packed.data, tile)
+                self.assertEqual(bridge.decode(packed), bridge.Image(8, 8, rgb, pixels))
+                files = Assets(export.preview(packed)).files
+                self.assertEqual(files["tiles.4bpp"], tile)
+                self.assertEqual(files["gba.pal"], palette)
+                self.assert_preview_tile(files["image"], pixels, rgb)
+                recovered.update(struct.unpack("<16H", files["gba.pal"]))
+        self.assertEqual(len(recovered), 32768)
+
     def test_all_gb_rows(self):
         # Every possible eight-pixel row, grouped into 32 maximum-sized sheets.
         # Start with independent low/high bytes and scatter into scanlines.
@@ -135,6 +160,20 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1..4"):
             bridge.convert(fixture(rgb=RGB + RGB[:3]), "gbc")
 
+    def assert_preview_tile(self, image, pixels, rgb):
+        # Check every chunk, including tRNS and CRCs, independently of DEFLATE layout.
+        offset = 8
+        for _ in range(3):  # Skip IHDR, PLTE and tRNS by length.
+            offset += 12 + int.from_bytes(image[offset:offset + 4], "big")
+        size = int.from_bytes(image[offset:offset + 4], "big")
+        stream = image[offset + 8:offset + 8 + size]
+        self.assertEqual(image, fixture(pixels, rgb, stream=stream))
+        rows = b"".join(b"\0" + pixels[i:i + 8] for i in range(0, 64, 8))
+        decoder = zlib.decompressobj()
+        self.assertEqual(decoder.decompress(stream), rows)
+        self.assertTrue(decoder.eof)
+        self.assertEqual(decoder.unused_data, b"")
+
     def test_cli_and_offline_assets(self):
         for target, bits, row in (("gba", 4, "10321032"), ("gbc", 2, "5533")):
             args = ("--png", "-", "--target", target)
@@ -151,13 +190,7 @@ class Checks(unittest.TestCase):
             files = Assets(page.stdout.decode()).files
             self.assertEqual(files[f"tiles.{bits}bpp"], tiles)
             self.assertEqual(files[f"{target}.pal"], WORDS)
-            # Check all chunks and scanlines without assuming zlib's block layout.
-            image = files["image"]
-            offset = image.index(b"IDAT")
-            size = int.from_bytes(image[offset - 4:offset], "big")
-            stream = image[offset + 4:offset + 4 + size]
-            self.assertEqual(image, fixture(stream=stream))
-            self.assertEqual(zlib.decompress(stream), (b"\0" + STRIPES[:8]) * 8)
+            self.assert_preview_tile(files["image"], STRIPES, RGB)
 
     def test_demo(self):
         for target, size in (("gba", 288), ("gbc", 144)):
