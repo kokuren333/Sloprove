@@ -18,6 +18,7 @@ STREAM = [*LEAN, "--run", "product/os/Stream.lean"]
 MAX_OFFER = 33
 INTEGER = r"(?:0|-?[1-9][0-9]*)"
 WINDOW_INTENTS = (roll.Intent, fair_roll.Intent)
+PREDICATES = ("predicate", "predicate-roll")
 
 
 def integer(s, lo, hi, reason):
@@ -29,9 +30,9 @@ def integer(s, lo, hi, reason):
 def requirement(args):
     if not args:
         raise ValueError("usage")
-    profile = {"fair": fair, "roll": roll, "fair-roll": fair_roll,
-               "predicate": predicate}.get(args[0], schedule)
-    end = {fair_roll: 8, predicate: 4}.get(profile, 6)
+    profile, end = {"fair": (fair, 6), "roll": (roll, 6), "fair-roll": (fair_roll, 8),
+                    "predicate": (predicate, 4), "predicate-roll": (roll, 5)
+                    }.get(args[0], (schedule, 6))
     if len(args) < end:
         raise ValueError("usage")
     if profile is not schedule:
@@ -64,20 +65,19 @@ def requirement(args):
     if offered:
         flags = flags[1:]
     veto = None
-    if (profile is predicate and len(flags) == 3 and flags[0] == "--veto"
-            and flags[2] == "--fail-retry"):
-        veto = schedule.FailedRetry(integer(flags[1], 0, len(samples) - 1, "invalid_veto"))
-    elif len(flags) == 2 and flags[0] == "--veto":
+    fail_retry = args[0] in PREDICATES and flags[2:] == ["--fail-retry"]
+    if (len(flags) == 2 or fail_retry) and flags[0] == "--veto":
         if profile in (fair, fair_roll):
             if not re.fullmatch("[AB]:(0|[1-9][0-9]?)", flags[1]):
                 raise ValueError("invalid_veto")
             job = flags[1][0]
             size = len(pin.starts[job]) if profile is fair_roll else len(samples)
             veto = (job, integer(flags[1][2:], 0, size - 1, "invalid_veto"))
-        elif profile is roll:
-            veto = integer(flags[1], 0, len(pin.starts) - 1, "invalid_veto")
         else:
-            veto = integer(flags[1], 0, len(samples) - 1, "invalid_veto")
+            size = len(pin.starts) if profile is roll else len(samples)
+            veto = integer(flags[1], 0, size - 1, "invalid_veto")
+            if fail_retry:
+                veto = schedule.FailedRetry(veto)
     elif flags:
         raise ValueError("usage")
     return pin, offered, veto
@@ -117,7 +117,8 @@ def checked_blocks(pin, candidate, env, *, pure=False):
     args = [*STREAM]
     matches = cut == pin.threshold
     if pure:
-        args.extend(["predicate", pin.generation])
+        args.extend(["predicate-roll" if isinstance(pin, roll.PredicateIntent) else "predicate",
+                     pin.generation])
     elif isinstance(pin, WINDOW_INTENTS):
         width = candidate.width if candidate else pin.width
         args.extend(["roll", str(width)])
@@ -138,7 +139,7 @@ def checked_blocks(pin, candidate, env, *, pure=False):
 
 def run(args, stdin, env=None, preview=None):
     pin, offered, veto = requirement(args)
-    pure = args[0] == "predicate"
+    pure = args[0] in PREDICATES
     candidate = reason = None
     if offered:
         try:
@@ -160,10 +161,13 @@ def run(args, stdin, env=None, preview=None):
             preview(review)
     if not blocks["matched"]:
         reason = "wrong_threshold"
-        if isinstance(pin, WINDOW_INTENTS) and candidate.width != pin.width:
+        if not pure and isinstance(pin, WINDOW_INTENTS) and candidate.width != pin.width:
             reason = "over_budget" if candidate.width > pin.width else "wrong_width"
         candidate = None
-    profile = {fair.Intent: fair, roll.Intent: roll, fair_roll.Intent: fair_roll,
+    if isinstance(pin, roll.PredicateIntent) and candidate is not None:
+        # Only after exact p1 admission may the caller's pinned policy run.
+        candidate = roll.Extension(pin.threshold, pin.width)
+    profile = {fair.Intent: fair, roll.Intent: roll, roll.PredicateIntent: roll, fair_roll.Intent: fair_roll,
                fair_roll.Session: fair_roll, schedule.Intent: schedule}[type(pin)]
     comparison = profile.compare(pin, blocks, candidate, veto, offered)
     if review is not None:

@@ -27,7 +27,7 @@ class Extension:
 
 @dataclass(frozen=True)
 class FailedRetry:
-    """Caller fixture for two private mismatches at one p1 sample."""
+    """Caller fixture for two private mismatches at one p1 sample or window."""
     index: int
 
 

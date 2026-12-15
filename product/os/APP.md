@@ -1,5 +1,58 @@
 # Count signed stream alerts offline
 
+## Create and replay a rolling alert app
+
+Run from the repository root with installed Lean 4.36.0, Python 3.8+,
+a writable `product/` and a dedicated Unix pipe with `select.poll`.
+
+```sh
+printf '%s\n' 'p1:00000004:x<7' | python3 -B product/os/app.py predicate-roll 00000004 7 6,6,7,7,7,7,7,7,7,7,6,6 0,2,4 --proposal
+```
+
+Read the preview on stderr before simulated activation. It shows
+`x < 7` on signed i32 input, a Bool result, integer mask, effects
+`[]`, both checked blocks and the caller's window policy. Count alerts
+in the eight samples beginning at each of 0, 2 and 4. The first two
+sixes leave at start 2. Two new sixes enter at start 4. Only
+`selected.counts` on stdout records the ordered publications.
+
+| Flags after `--proposal` | Exit | Counts | Attempts | Final plan | Trial units | Best fixed |
+| --- | ---: | --- | ---: | --- | ---: | ---: |
+| None | 0 | [2, 0, 2] | 3 | ROLL compact | 171 | 166 |
+| `--veto 2` | 1 | [2, 0, 2] | 4 | DIRECT original | 237 | 232 |
+| `--veto 2 --fail-retry` | 2 | [2, 0] | 4 | null | 236 | 231 |
+
+`app.py predicate-roll GEN 7 CSV STARTS [--proposal] [--veto INDEX [--fail-retry]]`
+
+- Pin an eight-digit lowercase hex generation, threshold 7 and 8–64
+  canonical signed i32 samples in at most 767 CSV bytes. STARTS is
+  `all` or 1–57 strictly increasing full-window starts in at most
+  160 bytes. See [ROLL inputs](ROLL.md#local-contract).
+- Use the [p1 format below](#create-an-app-from-one-compact-axiomlang-predicate)
+  with at most 18 bytes including optional LF and one second through
+  EOF. No proposal can set width, starts, lifecycle or faults. A match
+  stages and enables ROLL at zero and reverts after the final count.
+  Remove the pipe and `--proposal` for compact DIRECT. A rejected offer
+  also runs compact DIRECT with zero activations and exit 1.
+- INDEX is a zero-based request ordinal. At ordinal 2 the fixture flips
+  the private count at start 4 from 2 to 3. Replay clears the slot and
+  cache and retries once in the same dispatch by direct original-pair
+  recount. A successful retry publishes once and keeps DIRECT original
+  for later windows. A second flip records both `mismatches` and stops
+  with `retry_failed`. See `proposal_error` for any earlier refusal.
+
+[Lean](Stream.lean) runs the same predicate checks as below and sums
+every full window from the original RV64 trace. The host independently
+recounts and checks all sums, including skipped starts, before and after
+preview. Each trial checks its private result against the corresponding
+Lean count. The [ROLL ledger](ROLL.md#execution-and-costs) applies with
+one recovery unit per mismatch. A failed retry incurs both lookups and
+checks with no commit or yield for that window. Fixed stride two wins
+all three comparisons. These are modeled operations, with at most
+58 attempts per trial. The [fixture](os1.json) keeps the `os1` plan
+format. Recovery and publication are host simulations outside the
+block proof. No guest, persistence or transport is involved.
+
 ## Create an app from one compact AxiomLang predicate
 
 Run from the repository root with Python 3.8+, installed Lean 4.36.0

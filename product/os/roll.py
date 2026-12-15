@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from lifecycle import TRANSITIONS, parse_controls
+from schedule import FailedRetry
 
 WIDTH = 8
 MAX_STRIDE = 2
@@ -22,15 +23,23 @@ class Intent:
 
 
 @dataclass(frozen=True)
+class PredicateIntent(Intent):
+    """The caller selects this lifecycle. Only the predicate comes from p1."""
+
+
+@dataclass(frozen=True)
 class Extension:
     threshold: int
     width: int
 
 
-def requirement(generation, cut, samples, work, controls):
+def requirement(generation, cut, samples, work, controls=None):
     if cut != 7:
         raise ValueError("unsupported_threshold")
     starts = parse_starts(samples, work)
+    if controls is None:
+        actions = ((0, "add"), (0, "enable"), (len(starts), "revert"))
+        return PredicateIntent(generation, cut, samples, starts, actions)
     return Intent(generation, cut, samples, starts, parse_controls(controls, len(starts)))
 
 
@@ -72,7 +81,7 @@ def window_mode(starts, index, cache, policy, costs):
     return "direct"
 
 
-def evaluate(blocks, start, cache, mode, name, costs):
+def evaluate(blocks, start, cache, mode, name, costs, *, inject_into=None):
     bits = blocks["compact_bits" if name == "compact" else "pair_bits"]
     if mode == "update":
         previous, value = cache
@@ -89,16 +98,30 @@ def evaluate(blocks, start, cache, mode, name, costs):
     costs["arithmetic"] += calls + WIDTH
     costs["block_steps"] += calls * blocks[name]["fuel"] + WIDTH * blocks["original"]["fuel"]
     costs["checks"] += 1
-    if value != blocks["counts"][start]:
+    # The caller fixture changes only the private result. A broken underlying
+    # trace must still fail, even if a flip would make it agree.
+    observed = value if inject_into is None else value ^ 1
+    reference = blocks["counts"][start]
+    if observed != reference:
+        if inject_into is None or value != reference:
+            raise ValueError("inconsistent_replay")
+        inject_into.append(dict(start=start, block=name, before=value, after=observed))
+        return None, calls
+    if inject_into is not None:
         raise ValueError("inconsistent_replay")
     return value, calls
 
 
 def replay(pin, blocks, veto, policy, block="compact", offered=False):
+    fail_retry = isinstance(veto, FailedRetry)
+    if fail_retry:
+        veto = veto.index
+        if not isinstance(pin, PredicateIntent) or not 0 <= veto < len(pin.starts):
+            raise ValueError("invalid_veto")
     costs = dict(admission=1 + int(offered), lifecycle=0, dispatch=0, lookup=0,
                  decisions=0, probes=0, stores=0, loads=0, block_steps=0,
                  arithmetic=0, checks=0, recovery=0, commits=0, yields=0)
-    events, trace, counts = [], [], []
+    events, trace, counts, mismatches = [], [], [], []
     state = "empty"
     action_index = 0
     cache = retry = None
@@ -123,9 +146,11 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
         mode = window_mode(pin.starts, tick, cache, policy if enabled else "direct", costs)
         name = block if retry is None else "original"
         costs["lookup"] += 1
-        value, calls = evaluate(blocks, start, cache, mode, name, costs)
-        row = dict(start=start, state=state, mode=mode, calls=calls, block=name, veto=tick == veto)
-        if tick == veto:
+        value, calls = evaluate(blocks, start, cache, mode, name, costs,
+                                inject_into=mismatches if tick == veto else None)
+        trace.append(dict(start=start, state=state, mode=mode, calls=calls, block=name,
+                          veto=value is None))
+        if value is None:
             events.append(["rollback", tick])
             costs["recovery"] += 1
             if state != "empty":
@@ -135,7 +160,12 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
             cache = None
             retry = dict(tick=len(counts), start=start, block="original")
             costs["lookup"] += 1
-            value, _ = evaluate(blocks, start, cache, "direct", "original", costs)
+            value, _ = evaluate(blocks, start, cache, "direct", "original", costs,
+                                inject_into=mismatches if fail_retry else None)
+            if value is None:
+                events.append(["refuse", tick])
+                costs["recovery"] += 1
+                break
         # Only the surviving attempt can publish or replace the saved count.
         if mode != "direct" and retry is None:
             cache = (start, value)
@@ -143,17 +173,25 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
         else:
             cache = None
         counts.append(value)
-        trace.append(row)
         costs["commits"] += 1
         costs["yields"] += 1
 
     boundary(len(counts))
-    if state != "empty" or costs["recovery"] != int(veto is not None):
+    end = veto if fail_retry else len(pin.starts)
+    failures = int(veto is not None) + int(fail_retry)
+    expected = [blocks["counts"][start] for start in pin.starts[:end]]
+    if (state != "empty" or costs["recovery"] != failures or len(mismatches) != failures
+            or costs["checks"] != end + failures or counts != expected
+            or [row["start"] for row in trace] != list(pin.starts[:end + int(fail_retry)])
+            or (retry is not None and cache is not None)):
         raise ValueError("inconsistent_replay")
-    return dict(policy=policy, block=block, counts=counts, events=events, trace=trace,
-                activations=sum(action == "enable" for action, _ in events),
-                active=state == "active", occupied=state != "empty", retry=retry,
-                attempts=costs["checks"], costs=costs, units=sum(costs.values()))
+    result = dict(policy=policy, block=block, counts=counts, events=events, trace=trace,
+                  activations=sum(action == "enable" for action, _ in events),
+                  active=state == "active", occupied=state != "empty", retry=retry,
+                  attempts=costs["checks"], costs=costs, units=sum(costs.values()))
+    if isinstance(pin, PredicateIntent):
+        result["mismatches"] = mismatches
+    return result
 
 
 def compare(pin, blocks, extension, veto, offered):

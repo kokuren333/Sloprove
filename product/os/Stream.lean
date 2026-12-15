@@ -57,10 +57,11 @@ def run (args : List String) (width : Option Nat := none)
   let fields := [("matched", toJson matched), ("original", block pair 2),
     ("compact", block out fuel), ("pair_bits", toJson original),
     ("compact_bits", toJson compact)]
-  if let some gen := generation then
+  let fields := if let some gen := generation then
     -- Re-encode the recovered candidate, even when only the pin may run.
     let source := s!"p1:{gen}:x<{proposed.cut}"
-    return Json.mkObj (("source", toJson source) :: ("vm_bits", toJson bits.length) :: fields)
+    ("source", toJson source) :: ("vm_bits", toJson bits.length) :: fields
+  else fields
   if width.isSome then
     -- Compute every full window directly, independent of reuse and dispatch.
     let counts := (List.range (stream.length - 7)).map fun i =>
@@ -73,6 +74,7 @@ end AlertStream
 def main (args : List String) : IO UInt32 := do
   let result := match args with
     | "predicate" :: gen :: rest => AlertStream.run rest none (some gen)
+    | "predicate-roll" :: gen :: rest => AlertStream.run rest (some 8) (some gen)
     | "roll" :: width :: rest => width.toNat?.bind fun w => AlertStream.run rest (some w)
     | _ => AlertStream.run args
   let some report := result | return 2

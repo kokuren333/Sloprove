@@ -1,67 +1,86 @@
-# Preserve committed alerts when the offline predicate retry fails
+# Replay compact AxiomLang predicates through rolling RV64 alert recovery
 
 2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
 [RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
 Independently checked both primary sources before editing.
 
-- [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html) checks
-  completion or rollback after simulated damage and tests I/O or memory
-  failure during recovery. Apply that state check per sample. Compare
-  the entire ordered prefix against the signed pin after a second failure.
-- [Linux 6.12 fault injection](https://docs.kernel.org/6.12/fault-injection/fault-injection.html)
-  reports zero on reading `fail-nth` after injection and a positive count
-  while pending. Its example advances the target until a fault goes unused.
-  SQLite motivates checking what survived. Linux motivates independently
-  observing each fault. Record both private bits before and after a flip
-  at every eligible index in the fixture. No kernel injection or storage
-  recovery is involved.
+- [Python 3.14.11 itertools recipes](https://docs.python.org/3.14/library/itertools.html#itertools-recipes)
+  primes a bounded deque with n−1 items in `sliding_window` and emits
+  after each append. Seven inputs give five full triples. Use that
+  membership rule to check all five eight-sample windows on 12 inputs,
+  even when the caller selects only three. The recipe specifies no retry.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  permits a null result from `minvfunc` to force a full recount of the
+  current frame. Removing 10²⁰ from a floating sum can leave zero when
+  one is required. Use exact integer contributions and retry on the
+  original pair at the same start. PostgreSQL addresses state inversion
+  while Python defines membership. Neither establishes safe publication
+  or RV64 equivalence.
 
-## One retry at the same sample
+## One compact source through window publication
 
-Previously the [launcher](os/APP.md#check-the-committed-prefix) returned
-`usage` for `--veto 3 --fail-retry`. [Replay](os/schedule.py) required
-the full stream after any veto. Keep the second fault caller-only and
-the [p1 limits](os/os1.json) independent of proposal text. Reject further
-retries because a third attempt breaks the 65-attempt bound at 64 samples.
-The first mismatch clears the slot before retry. The second stops replay
-with `retry_failed`, the committed prefix and a null plan.
+[Run the example](os/APP.md#create-and-replay-a-rolling-alert-app).
+`predicate-roll` keeps the 18-byte p1 reader and [os1 plan](os/os1.json).
+The caller pins signed i32 COUNT_LT 7, width eight, starts and lifecycle.
+Rejected adding scheduling or recovery fields to model output. A pure
+predicate cannot authorize a change to either. [Lean](os/Stream.lean)
+now returns both regenerated source and full counts from one invocation.
+It checks `AxiomLang.infer`, Mask and VM execution, then the fresh dead-a1
+pair `930570003325b500` at fuel 2 and `RV64.recompile` result `13257500`
+at fuel 1. The host rechecks the exact artifacts, traces and all counts
+around preview. The preview shows signed `x < 7`, Bool, effects `[]`
+and starts 0, 2, 4. Full counts were [2, 1, 0, 1, 2].
 
-`python3 -B product/smoke.py` passed all eight groups on Python 3.14.4
-and Lean 4.36.0. The standalone [sample](os/APP.md) and both veto variants
-used [Stream.lean](os/Stream.lean) with `RV64.recompile` at fuel 2.
-The review showed signed `x < 7`, Bool, effects `[]` and compact word
-`13257500` at fuel 1.
+`python3 -B product/smoke.py` passed all nine groups with Python 3.14.4
+and Lean 4.36.0. Three standalone launches matched the preview and
+[ledger](os/ROLL.md#execution-and-costs). Fixed columns use compact
+blocks. All six fixed trials face the same faults as the selected row.
 
-| Trial | Exit | Attempts | Published | Alerts | Block steps | Units | Fixed compact |
-| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| Admitted | 0 | 6 | `111100` | 4 | 6 | 48 | 37 |
-| Veto 3 | 1 | 7 | `111100` | 4 | 10 | 54 | 46 |
-| Veto 3 and failed retry | 2 | 5 | `111` | 3 | 6 | 40 | 32 |
+| Trial | Exit | Counts | Attempts | Block steps | Units | Direct | Adjacent | Stride two |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Admitted | 0 | [2, 0, 2] | 3 | 64 | 171 | 184 | 190 | 166 |
+| Veto 2 | 1 | [2, 0, 2] | 4 | 96 | 237 | 251 | 256 | 232 |
+| Veto 2 and failed retry | 2 | [2, 0] | 4 | 96 | 236 | 250 | 255 | 231 |
 
-**Fixed compact won each matched comparison.** The last row charges five
-dispatches, lookups, checks and yields, six block steps, three polls and
-commits each, two admissions, four lifecycle events and two recovery
-events. The shorter prefix precludes a gain comparison with a full run.
+**Fixed stride two won by five modeled units each time.** The difference
+was one offer check, three lifecycle actions and one lookahead. The last
+row charges two admissions, three lifecycle actions, three dispatches,
+four lookups, one decision, three probes, two stores, 56 loads, 96 block
+steps, 56 arithmetic operations, four checks, two recoveries, two commits
+and two yields. The shorter prefix precludes a full-run gain comparison.
 
-[Smoke tests](smoke.py) swept positions 0–5. Both mismatches fired at
-each position, with no failed bit published, later dispatch or occupied
-slot. A clean replay matched the initial run. Missing and wrong-cut
-offers also reached terminal refusal with zero activations. Misplaced,
-repeated, out-of-range and COOP controls failed before replay. A separate
-64-sample launch at cut −64 and index 63 preserved 63 bits and 32 alerts
-after 65 attempts. Selected block steps reached 66 and fixed original 130.
+Both faults at start 4 changed 2 to 3 privately. Only the first two
+windows survived, with a cleared slot and null plan. [Smoke](smoke.py)
+swept ordinals 0–2 for single and double faults. Missing, stale, malformed,
+oversized, unsupported and wrong-cut offers never activated the slot.
+Cut 8 failed even when its count matched. Changing preview starts or an
+unrequested count's type stopped replay. A clean rerun matched. At 64
+alternating i32 extrema the final failed retry retained 56 counts of four
+in 58 attempts. Fixed original direct reached 1,856 modeled block steps.
 
-Lean checks the full traces up front. Host dispatch, fault simulation,
-publication and recovery remain outside the block proof. No model, token,
-monetary, host timing, guest RAM or speed measurement. No persistent
-resume, guest integration or change to `os1` plan transport. Full
-verification is external.
+The two blocks total 12 bytes. Packed inputs need at most 256 sample
+bytes and 57 starts. One reusable start and count last only within a
+trial. Host construction, alternative search and diagnostics are outside
+the model. No guest image, RAM, time, model, token or monetary measurements.
+The block proof excludes CLI, policy, rolling arithmetic, effects isolation,
+publication and recovery. Full verification is external.
 
-Runtime should replay the same six signed samples at fresh boundaries,
-check the linked blocks and dead a1 independently, then compare both
-failed attempts, three committed indices and the cleared slot before
-accepting new work. The supplied rolling-count result concerns windows.
-No sibling revision is assumed present.
+Runtime should independently bind the linked blocks and caller policy,
+replay this [fixture](os/os1.json) at fresh entries and check that a
+failed second attempt leaves two publications and the last completed
+scores unchanged. Compare against fixed stride two including recovery.
+The supplied runtime report motivates this check. No sibling code,
+persistent resume, guest transport or deployment is included.
+
+## Earlier predicate retry at one sample
+
+2026-12-16 · [SQLite testing](https://www.sqlite.org/testing.html)
+and [Linux fault injection](https://docs.kernel.org/6.12/fault-injection/fault-injection.html)
+informed the [per-sample prefix checks](os/APP.md#check-the-committed-prefix).
+Six positions passed. Veto 3 and failed retry retained `111` with a null
+plan after five attempts. Admitted, veto and terminal costs were 48, 54
+and 40 versus 37, 46 and 32 fixed compact. At 64 samples and cut −64
+the last failed retry retained 63 bits and 32 alerts in 65 attempts.
 
 ## Earlier exact artifact and review checks
 

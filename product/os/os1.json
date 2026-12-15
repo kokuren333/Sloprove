@@ -77,6 +77,46 @@
       }
     }
   },
+  "predicate_roll": {
+    "source_version": "p1",
+    "scope": "Use predicate admission and roll window limits. The caller fixes COUNT_LT 7, width 8, starts and lifecycle. Only the host simulates publication and one private retry.",
+    "outside_proof": ["review", "intent", "window selection", "rolling update", "publication", "recovery", "costs", "isolation"],
+    "limits": {
+      "max_proposal_bytes": 18,
+      "max_read_bytes": 19,
+      "intake_deadline_ms": 1000,
+      "allowed_effects": [],
+      "threshold": 7,
+      "width": 8,
+      "samples": [8, 64],
+      "max_starts": 57,
+      "max_start_bytes": 160,
+      "max_saved_counts": 1,
+      "max_reuse_stride": 2,
+      "max_retries_per_trial": 1,
+      "max_mismatches_per_trial": 2,
+      "max_attempts": 58,
+      "max_block_steps": 1856,
+      "max_fixed_rows": 6,
+      "persistent_entries": 0
+    },
+    "fixture": {
+      "args": ["predicate-roll", "00000004", "7", "6,6,7,7,7,7,7,7,7,7,6,6", "0,2,4"],
+      "proposal": "p1:00000004:x<7",
+      "counts": [2, 0, 2],
+      "veto": 2,
+      "failed_retry": {
+        "flags": ["--veto", "2", "--fail-retry"],
+        "reason": "retry_failed",
+        "exit": 2,
+        "plan": null,
+        "counts": [2, 0],
+        "attempts": 4,
+        "units": 236,
+        "best_fixed_units": 231
+      }
+    }
+  },
   "fair_roll": {
     "scope": "Host replay only. Stream.lean checks ROLL intent and full original-pair counts. Queue order, cache isolation and recovery are tested outside the block proof.",
     "limits": {

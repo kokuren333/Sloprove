@@ -471,6 +471,162 @@ def check_predicate(env):
         assert invoke(good) == trial
 
 
+def check_predicate_roll(env):
+    contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))
+    profile = contract["predicate_roll"]
+    f, limits = profile["fixture"], profile["limits"]
+    args, good = f["args"], f["proposal"].encode()
+    assert args == ["predicate-roll", "00000004", "7", "6,6,7,7,7,7,7,7,7,7,6,6", "0,2,4"]
+    assert good == b"p1:00000004:x<7" and f["counts"] == [2, 0, 2]
+    for name in ("predicate", "roll"):
+        for key, limit in contract[name]["limits"].items():
+            if key in limits and key != "max_fixed_rows":
+                assert limit == limits[key]
+
+    def launch(data=None, flags=(), pin=args, code=0, reason=None, change=None):
+        previews, output = [], StringIO()
+
+        def preview(review):
+            previews.append(deepcopy(review))
+            if change:
+                change(review)
+
+        argv = pin + ([] if data is None else ["--proposal"]) + list(flags)
+        with redirect_stdout(output):
+            result = app.launch(argv, BytesIO(data or b""), env=env, preview=preview)
+        report = json.loads(output.getvalue())
+        assert result == code and report["reason"] == reason
+        assert report["status"] == ("refused" if code else "accepted")
+        assert (report["plan"] is None) == (code == 2)
+        if "selected" not in report:
+            assert code == 2 and "review" not in report
+            return report
+        review = report["review"]
+        assert previews == [review] and review["allowed_effects"] == []
+        assert review["input"] == "x : Int (signed i32)" and review["slot"] == 0
+        assert review["intent"] == dict(predicate="x < 7", result="Bool",
+                                        mask="if x < 7 then 1 else 0", mask_result="Int")
+        assert review["vm_bits"] == 39 and review["policy"]["width"] == 8
+        assert review["policy"]["starts"] == report["intent"]["starts"]
+        assert review["original"] == dict(hex="930570003325b500", fuel=2)
+        assert review["compact"] == dict(hex="13257500", fuel=1)
+        assert len(report["fixed"]) == limits["max_fixed_rows"] == 6
+        best = min(report["fixed"], key=lambda row: row["units"])
+        assert best == report["best_fixed"]
+        assert report["delta_units"] == report["selected"]["units"] - best["units"]
+        return report
+
+    base = launch()
+    direct = dict(version="os1", generation="00000004", app="COUNT_LT", threshold=7,
+                  block=base["review"]["compact"], policy="DIRECT", width=8)
+    assert base["plan"] == direct and base["matched"] is None
+    assert base["selected"] == base["fixed"][0] and base["selected"]["counts"] == f["counts"]
+    trial = launch(good + b"\n")
+    review = trial["review"]
+    assert review["eligible"] and review["decoded"] == review["intent"]
+    assert review["source"] == good.decode() and trial["matched"] is True
+    assert review["policy"] == dict(version="os1", scratch="dead", fresh=True, mode="ROLL",
+                                    width=8, starts=[0, 2, 4], max_reuse_stride=2,
+                                    controls=[[0, "add"], [0, "enable"], [3, "revert"]])
+    assert trial["plan"] == dict(direct, policy="ROLL") and trial["fixed"] == base["fixed"]
+    row = trial["selected"]
+    assert [r["calls"] for r in row["trace"]] == [8, 4, 4]
+    assert row["counts"] == f["counts"] and row["mismatches"] == [] and row["attempts"] == 3
+    assert row["events"] == [["add", 0], ["enable", 0], ["revert", 3]]
+    assert row["units"] == 171 and trial["delta_units"] == 5
+    assert [r["units"] for r in trial["fixed"]] == [184, 190, 208, 214, 166, 182]
+
+    for data, reason in [(b"", "malformed_proposal"), (good + b":8", "malformed_proposal"),
+                         (good + b"1234", "proposal_too_large"),
+                         (b"p1:00000005:x<7", "stale_generation"),
+                         (good[:-1] + b"64", "unsupported_threshold"),
+                         (good[:-1] + b"8", "wrong_threshold")]:
+        denied = launch(data, code=1, reason=reason)
+        assert denied["plan"] == direct and denied["matched"] is False
+        assert denied["selected"]["trace"] == base["selected"]["trace"]
+        assert denied["selected"]["activations"] == 0 and denied["selected"]["counts"] == f["counts"]
+        assert denied["review"]["policy"]["mode"] == "DIRECT" and not denied["review"]["eligible"]
+        if reason == "wrong_threshold":
+            assert denied["review"]["counterexample"] == dict(x=7, intent=False, proposed=True)
+        else:
+            assert denied["review"]["decoded"] is None
+
+    # Same counts for both cuts on these inputs. Exact intent must still win.
+    same = launch(good[:-1] + b"8", pin=args[:3] + ["1,2,3,4,5,6,8,9", "all"],
+                  code=1, reason="wrong_threshold")
+    assert same["plan"] == direct and same["selected"]["counts"] == [6]
+    failure = f["failed_retry"]
+    assert f["veto"] == 2 and failure["exit"] == 2 and failure["plan"] is None
+    assert failure["reason"] == "retry_failed" and failure["attempts"] == 4
+    for index, count in enumerate(f["counts"]):
+        flags = ["--veto", str(index)]
+        recovered = launch(good, flags, code=1, reason="rollback")
+        terminal = launch(good, flags + ["--fail-retry"], code=2, reason="retry_failed")
+        assert recovered["plan"] == dict(direct, block=review["original"])
+        assert recovered["review"] == terminal["review"] == review
+        for report, failed in [(recovered, False), (terminal, True)]:
+            end = index if failed else 3
+            selected = report["selected"]
+            assert selected["events"] == [["add", 0], ["enable", 0], ["rollback", index],
+                                           ["revert", index]] + ([["refuse", index]] if failed else [])
+            assert selected["costs"]["stores"] == index
+            for result in [selected, *report["fixed"]]:
+                costs = result["costs"]
+                assert result["counts"] == f["counts"][:end] and not result["occupied"] and not result["active"]
+                assert result["retry"] == dict(tick=index, start=2 * index, block="original")
+                assert result["mismatches"] == [
+                    dict(start=2 * index, block=b, before=count, after=count ^ 1)
+                    for b in ([result["block"], "original"] if failed else [result["block"]])]
+                trace = result["trace"]
+                assert [r["start"] for r in trace] == [0, 2, 4][:end + failed]
+                assert all(r["mode"] == "direct" and r["block"] == "original" for r in trace[index+1:])
+                attempts = len(trace) + 1
+                assert costs["checks"] == costs["lookup"] == result["attempts"] == attempts
+                assert costs["dispatch"] == len(trace) and costs["recovery"] == 1 + failed
+                assert costs["commits"] == costs["yields"] == end
+                assert costs["loads"] == costs["arithmetic"] == 8 * attempts + 8 + sum(r["calls"] for r in trace)
+                assert costs["block_steps"] == 16 * attempts + 16 + sum(
+                    r["calls"] * (1 if r["block"] == "compact" else 2) for r in trace)
+                assert result["units"] == sum(costs.values())
+        if index == f["veto"]:
+            assert flags + ["--fail-retry"] == failure["flags"]
+            assert recovered["selected"]["units"] == 237 and recovered["delta_units"] == 5
+            assert terminal["selected"]["counts"] == failure["counts"] == [2, 0]
+            assert terminal["selected"]["units"] == failure["units"] == 236
+            assert terminal["best_fixed"]["units"] == failure["best_fixed_units"] == 231
+    for data, reason in [(None, None), (good[:-1] + b"8", "wrong_threshold")]:
+        stopped = launch(data, failure["flags"], code=2, reason="retry_failed")
+        assert stopped["proposal_error"] == reason and stopped["selected"]["counts"] == [2, 0]
+        assert stopped["selected"]["events"] == [["rollback", 2], ["refuse", 2]]
+
+    for pin, reason in [(args[:-1] + ["0,5"], "invalid_starts"),
+                        (args[:2] + ["8"] + args[3:], "unsupported_threshold"),
+                        (args[:3] + ["1,2,3,4,5,6,7", "all"], "invalid_stream"),
+                        (args + ["--veto", "3", "--fail-retry"], "invalid_veto"),
+                        (args + ["--fail-retry"], "usage"),
+                        (contract["roll"]["stride_two"]["args"] + failure["flags"], "usage")]:
+        assert "selected" not in launch(pin=pin, code=2, reason=reason)
+
+    pin, _, _ = app.requirement(args)
+    offer = app.predicate.proposal(pin, BytesIO(good))
+    blocks = app.checked_blocks(pin, offer, env, pure=True)
+    assert blocks["counts"] == [2, 1, 0, 1, 2]
+    with patch.object(app.roll, "compare", wraps=app.roll.compare) as compare:
+        launch(good, code=2, reason="inconsistent_review",
+               change=lambda review: review["policy"]["starts"].reverse())
+        with patch.object(app, "checked_blocks", return_value=blocks):
+            # Even an unrequested window must retain the exact checked type.
+            launch(good, code=2, reason="inconsistent_reference",
+                   change=lambda review: blocks["counts"].__setitem__(1, True))
+        compare.assert_not_called()
+    assert launch(good) == trial
+    edge = args[:3] + [",".join(["-2147483648", "2147483647"] * 32), "all"]
+    last = launch(good, ["--veto", "56", "--fail-retry"], edge, code=2, reason="retry_failed")
+    assert last["selected"]["counts"] == [4] * 56
+    assert last["selected"]["attempts"] == limits["max_attempts"] == 58
+    assert last["fixed"][2]["costs"]["block_steps"] == limits["max_block_steps"] == 1856
+
+
 def check_app(env):
     fixture = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))
     f = fixture["fixture"]
@@ -1316,6 +1472,7 @@ if __name__ == "__main__":
         check(env, Path(tmp))
         check_rv64(env)
         check_predicate(env)
+        check_predicate_roll(env)
         check_app(env)
         check_fair(env)
         check_roll(env)
@@ -1324,6 +1481,7 @@ if __name__ == "__main__":
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
     print("PASS Sloprove OS — compact AxiomLang predicate, typed review, binding, retry and terminal refusal checked")
+    print("PASS Sloprove OS — compact predicate to ROLL 8, exact counts, retry and committed prefixes checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
     print("PASS Sloprove OS — ROLL 8 creation, stride two, gaps, fixed crossover and private retry checked")

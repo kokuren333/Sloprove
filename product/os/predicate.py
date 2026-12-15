@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from time import monotonic_ns
 
+import roll
 import schedule
 
 MAX_BYTES = 18  # p1:00000001:x<-64 plus optional LF
@@ -118,7 +119,20 @@ def review(pin, candidate, blocks):
     bits = [int(x < cut) for x in pin.samples]
     expected = dict(source=source, vm_bits=32 + abs(cut), matched=offered_cut == cut,
                     original=original, compact=compact, pair_bits=bits, compact_bits=bits)
-    if (pin != requirement(pin.generation, cut, pin.samples)
+    eligible = candidate is not None and expected["matched"]
+    policy = dict(version="os1", scratch="dead", fresh=True)
+    if isinstance(pin, roll.PredicateIntent):
+        starts = ",".join(map(str, pin.starts))
+        required = roll.requirement(pin.generation, cut, pin.samples, starts)
+        expected["counts"] = [sum(bits[i:i + roll.WIDTH])
+                              for i in range(len(bits) - roll.WIDTH + 1)]
+        policy.update(mode="ROLL" if eligible else "DIRECT", width=roll.WIDTH,
+                      starts=list(pin.starts), max_reuse_stride=roll.MAX_STRIDE if eligible else 0,
+                      controls=[list(action) for action in required.controls] if eligible else [])
+    else:
+        required = requirement(pin.generation, cut, pin.samples)
+        policy.update(batch=1)
+    if (pin != required
             or (candidate is not None and candidate.batch != 1)
             or source != f"p1:{pin.generation}:x<{offered_cut}"
             or not exact(blocks, expected)):
@@ -131,6 +145,5 @@ def review(pin, candidate, blocks):
                 input="x : Int (signed i32)", slot=0, allowed_effects=[],
                 intent=expression(cut), decoded=expression(offered_cut) if candidate else None,
                 source=source if candidate else None, counterexample=witness,
-                eligible=candidate is not None and blocks["matched"],
-                policy=dict(version="os1", batch=1, scratch="dead", fresh=True),
+                eligible=eligible, policy=policy,
                 vm_bits=blocks["vm_bits"], original=original, compact=compact)
