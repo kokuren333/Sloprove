@@ -1,10 +1,13 @@
 {
-  "milestone": "Decide RV64I mask shortening from caller bytes and prove minimum linked size for two prefix forms",
-  "commit_title": "Verify RV64 mask linking with exact scratch checks and fuel preservation",
+  "milestone": "Preserve exact ordered Pareto frontiers across offline batches and prove the shortest reusable candidate list",
+  "commit_title": "Prove minimal ordered Pareto summaries and replay review tradeoffs",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "partition_eq": "AxiomProofs.Recompile.Pareto.partitioned_eq",
+    "partition_context": "AxiomProofs.Recompile.Pareto.context_iff",
+    "partition_minimum": "AxiomProofs.Recompile.Pareto.summary_minimum",
     "rv64_link_validity": "AxiomProofs.Recompile.RV64.Link.validity",
     "rv64_link_fallthrough": "AxiomProofs.Recompile.RV64.Link.fallthrough",
     "rv64_link_joined": "AxiomProofs.Recompile.RV64.Link.joined",
@@ -219,6 +222,16 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "partition_bounds": {
+    "scope": "One fixed pure checker and finite batch xs. Any raw candidate list decoded by frontier preserving the exact list in all ordered contexts.",
+    "metric": "forwarded candidate occurrences per isolated batch",
+    "U": "length (frontier check xs)", "L": "length (frontier check xs)", "gap": 0,
+    "status": "Proved unique shortest summary in this decoder class. No global program optimum.",
+    "search_budget": "One local pass per batch and one merge. For original sizes n_i and total local survivors s, at most sum(n_i^2) + s^2 pair tests.",
+    "evidence": ["partition_eq", "partition_context", "partition_minimum"],
+    "reproduce": "targeted_checks.passed and RecompilePartition.md",
+    "unknown": ["compressed byte minimum", "actual tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
+  },
   "rv64_link_bounds": {
     "scope": "Fixed accepted mask, continuation of B bytes, continuation fuel and original form. Compare only pair and single for the same mask with the unchanged continuation.",
     "metric": "uncompressed linked bytes",
@@ -405,6 +418,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "partition": {
+      "entry": "Recompile.Pareto.partitioned",
+      "inputs": "Faithful contiguous batches in order, identical target, validation and cost snapshot. Retain original inputs for changed workloads.",
+      "observation": "Explored frontier as a list including ties, duplicates and priority. Revalidate all local survivors. No runtime action or assumed fallback safety.",
+      "review": "Synthetic Window.fetch with full retry, slots 0..10. Fixed per-trace tables minimize slots, UTF-8 JSON bytes and messages. Refuse missing entries.",
+      "wasm": "Offline Wide, two slots, magnitude 127 and three spare VM steps. Replacement query unchanged."
+    },
     "rv64_link": {
       "entry": "Recompile.RV64.Link.link",
       "inputs": "Owned canonical RV64 mask, signed i32 in a0, arbitrary a1, separate 0 through 32 byte suffix of complete RV64.step words. Screen at 33 bytes.",
@@ -557,6 +577,13 @@
   },
   "measurements": [
     {
+      "fixture": "RecompilePartition.md, Node v26.13.1, six owned Wasm executions and all contiguous cuts of eleven slots on two synthetic workloads",
+      "bounded_cases": 2048, "passed": 2048, "metric": "partition results matching ordered sweep",
+      "baseline_per_workload": {"id_json_bytes": 36864, "checks": 11264},
+      "edits": {"front": [0,1,2,4,5,10], "heads_failed": 992, "id_json_bytes": 31744, "extra_checks": 8704},
+      "history": {"front": "0..10", "heads_failed": 1023, "id_json_bytes": 36864, "extra_checks": 11264}
+    },
+    {
       "fixture": "RecompileRV64Link.md, QEMU 10.2.1 virt, 6 cutoffs x 6 continuations x 5 inputs x 3 scratch values",
       "bounded_cases": 1080, "passed": 1080, "forced_single_controls": 270, "different_register_pairs": 165, "different_a0": 85,
       "images": 36, "baseline_bytes": 720, "conservative_bytes": 672, "linked_bytes": 648
@@ -587,6 +614,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePartition AxiomProofs.RecompileWindow",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePartition.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePartition.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePartition.lean",
+      "set -eo pipefail\n{ lake env lean -DwarningAsError=true --run tests/RecompileWindow.lean &&\n  lake env lean -DwarningAsError=true --run tests/RecompilePartition.lean; } |\n  node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWindow.md | sed '1d;$d;/^const rows =/a const results=rows.splice(13);'\n  sed -n '/^```js$/,/^```$/p' spec/RecompilePartition.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Link",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Link.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Link.lean",
@@ -676,9 +708,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The two RV64 prefix bounds meet with a checked caller and independent replay. Switch to offline harness evaluation using Pareto selection. Retain hosted and Wasm incumbents.",
+  "switch": "The isolated list bound closes and both review workloads pass. History adds rechecks without saving bytes. Keep the live harness unchanged and rotate to Neural.",
   "next": [
-    "Check ordered partitioning of validated frontiers on synthetic review alternatives. Test lost tradeoffs when retaining only local winners.",
+    "Try exact low-rank factorization on a synthetic typed layer with VM replay, intermediate resource checks and a finite-precision counterexample.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
     "Revisit hosted adoption only with whole-call measurements including validation, fallback and late veto frequency."
   ]

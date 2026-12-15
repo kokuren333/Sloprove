@@ -13,6 +13,7 @@ import AxiomLang.RecompileHosted
 import AxiomLang.RecompileMask
 import AxiomLang.RecompileNeural
 import AxiomLang.RecompilePareto
+import AxiomLang.RecompilePartition
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
