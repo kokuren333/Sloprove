@@ -1,10 +1,19 @@
 {
-  "milestone": "NES reset-entry LDA immediate with exact fetch certificates and an optimal IntSum accumulator",
-  "commit_title": "Verify NES immediate LDA across mirrored PRG and minimize fetch certificates",
+  "milestone": "NES reset-entry LDA to unary Wasm with exact packed register observation and literal validation",
+  "commit_title": "Verify NES LDA Wasm emission and minimize packed literals",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "nes_lda_read_digits": "AxiomProofs.Recompile.NES.lda_read_digits",
+    "nes_lda_wasm_size": "AxiomProofs.Recompile.NES.lda_wasm_size",
+    "nes_lda_decode": "AxiomProofs.Recompile.NES.lda_decode",
+    "nes_lda_wasm_run": "AxiomProofs.Recompile.NES.lda_wasm_run",
+    "nes_compileResetLDA_iff": "AxiomProofs.Recompile.NES.compileResetLDA_iff",
+    "nes_compileResetLDA_correct": "AxiomProofs.Recompile.NES.compileResetLDA_correct",
+    "nes_lda_decode_bound": "AxiomProofs.Recompile.NES.lda_decode_bound",
+    "nes_lda_check_iff": "AxiomProofs.Recompile.NES.lda_check_iff",
+    "nes_lda_wasm_minimum": "AxiomProofs.Recompile.NES.lda_wasm_minimum",
     "nes_liftLDA_iff": "AxiomProofs.Recompile.NES.liftLDA_iff",
     "nes_lda_bounds": "AxiomProofs.Recompile.NES.lda_bounds",
     "nes_liftResetLDA_iff": "AxiomProofs.Recompile.NES.liftResetLDA_iff",
@@ -349,6 +358,16 @@
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "nes_lda_wasm_bounds": {
+    "scope": "Fixed lifted immediate A. Modules equivalent for all byte P under LDAWasm.run at two slots. Fixed unary get, const 125, and, const K, add frame with 1..3 nonnegative signed LEB digits for K, padding allowed.",
+    "metric": "Complete module bytes. B = 42 if A=0, 43 if 1<=A<32, 44 otherwise.",
+    "U": "B", "L": "B", "gap": 0,
+    "status": "Proved optimum in this frame. P=0 forces the full literal.",
+    "search_budget": "One direct emission and one experimental runtime-shift baseline per lift. Analytic lower bound over decoded literals.",
+    "evidence": ["nes_lda_read_digits", "nes_lda_decode", "nes_lda_decode_bound", "nes_lda_check_iff", "nes_lda_wasm_size", "nes_lda_wasm_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileNESWasm.md",
+    "unknown": ["other Wasm programs", "latency", "physical memory", "energy", "area"]
   },
   "nes_lda_bounds": {
     "scope": "Each successful lift at known size. Offset lists forcing the same entry, operand offset and immediate over every completion. No cached metadata.",
@@ -705,6 +724,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "nes_lda_wasm": {
+      "entry": ["Recompile.NES.compileResetLDA", "Recompile.NES.LiftedLDA.wasm", "Recompile.NES.LDAWasm.check"],
+      "domain": "limits.nes_lda with matching PC, fresh lift and byte status P. One i32 to i32 export f.",
+      "observation": "Refusal or 256*A' + P'. PC and cycles remain in stepLDA. Restricted execution refuses below two operand slots.",
+      "max_module_bytes": 44, "decoder_probe_bytes": 45, "operand_slots": 2, "body_ops_excluding_end": 5,
+      "excluded": "General Wasm decoding, engine correctness, browser integration, host stack, timing, DMA, interrupts, replacement and playability.",
+      "evidence": ["nes_compileResetLDA_iff", "nes_compileResetLDA_correct", "nes_lda_wasm_run", "nes_liftResetLDA_iff", "nes_stepLDA_correct"]
+    },
     "nes_lda": {
       "entry": ["Recompile.NES.liftResetLDA", "Recompile.NES.stepLDA", "Recompile.NES.LiftedLDA.bits"],
       "domain": "Owned immutable images under limits.nes_reset. A9 at reset PC $8000..$FFFE. Use only the resulting lift and a matching post-reset PC.",
@@ -946,6 +973,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileNESWasm.md, Lean 4.36.0 and Node v26.13.1, two PRG widths at $BFFF, all immediates and byte P",
+      "images": 512, "calls_per_form": 131072, "mismatches": 0, "shifted_bytes": 24454, "packed_bytes": 22462,
+      "engine_truncation_refusals": 512, "valid_wrong_literals_refused_by_checker": 512, "shortened_8192_result": -8192
+    },
+    {
       "fixture": "RecompileNESLDA.md, synthetic $BFFF, two PRG widths, all operands and status bytes. Lean 4.36.0 and Node v26.13.1",
       "lifts": 512, "vm_streams": 512, "steps": 131072, "mismatches": 0,
       "physical_successor_missing": 256, "zero_fill_mismatches": 255
@@ -1064,6 +1096,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESWasm",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESWasm.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESWasm.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileNESWasm.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileNESWasm.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileNESWasm.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESLDA",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESLDA.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESLDA.lean",
@@ -1218,9 +1255,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Both LDA certificate and IntSum bounds meet. The independent replay agrees on both PRG widths. Advance to an emitted Web target for the same observation.",
+  "switch": "The one-step packed literal bound meets and both forms pass the engine replay. Move to a live register across two instructions instead of further literal search.",
   "next": [
-    "Emit Wasm for the lifted LDA accumulator and status, replay packed A/P on both PRG widths, retain PC/cycle checks and distinguish model proof from actual engine tests.",
+    "Compose LDA with immediate EOR on owned mapper-zero fixtures. Check each fetch, live A, preserved carry, PC and cycles against an independent oracle. Reject unsupported successors.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]

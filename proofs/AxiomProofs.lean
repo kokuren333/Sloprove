@@ -55,6 +55,7 @@ import AxiomProofs.RecompileMask
 import AxiomProofs.RecompileNES
 import AxiomProofs.RecompileNESLDA
 import AxiomProofs.RecompileNESReset
+import AxiomProofs.RecompileNESWasm
 import AxiomProofs.RecompileNeural
 import AxiomProofs.RecompilePacket
 import AxiomProofs.RecompilePareto
