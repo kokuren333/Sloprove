@@ -1,10 +1,19 @@
 {
-  "milestone": "Exact two-input max pooling from residual ReLU bitstreams",
-  "commit_title": "Verify residual ReLU lifting and a 30-bit minimum for VM max pooling",
+  "milestone": "Hosted max pooling with exact prefix limits and single-publication rollback",
+  "commit_title": "Verify max-pool prefix ceilings and a tight 16-step hosted retry reserve",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "pool_hosted_probe_iff": "AxiomProofs.Recompile.PoolHosted.probe_iff",
+    "pool_hosted_reference_iff": "AxiomProofs.Recompile.PoolHosted.reference_iff",
+    "pool_hosted_reference_safe": "AxiomProofs.Recompile.PoolHosted.reference_safe",
+    "pool_hosted_eligible_iff": "AxiomProofs.Recompile.PoolHosted.eligible_iff",
+    "pool_hosted_eligible_sound": "AxiomProofs.Recompile.PoolHosted.eligible_sound",
+    "pool_hosted_stage_exact": "AxiomProofs.Recompile.PoolHosted.stage_exact",
+    "pool_hosted_dispatch_eq": "AxiomProofs.Recompile.PoolHosted.dispatch_eq",
+    "pool_hosted_dispatch_sound": "AxiomProofs.Recompile.PoolHosted.dispatch_sound",
+    "pool_hosted_minimum": "AxiomProofs.Recompile.PoolHosted.minimum",
     "pool_in_tree": "AxiomProofs.Recompile.Pool.in_tree",
     "pool_eval_source": "AxiomProofs.Recompile.Pool.eval_source",
     "pool_compile_source": "AxiomProofs.Recompile.Pool.compile_source",
@@ -279,6 +288,18 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "pool_hosted_bounds": {
+    "scope": "Eligible exact two-input max call, direct trial then one fresh residual execution on veto. Cover both veto outcomes.",
+    "metric": "Worst-case AxiomVM instructions per staged call",
+    "U": 16, "L": 16, "gap": 0,
+    "status": "Proved least execution reserve for this protocol",
+    "witness": "Late veto after 6 steps requires another 10. Commit costs 6.",
+    "baseline": "Admitted reference only costs 10. Strict execution savings require fewer than 2 vetoes per 5 trials.",
+    "search_budget": "One residual, one exact proposal, no VM preflight steps, at most one retry.",
+    "evidence": ["pool_hosted_probe_iff", "pool_hosted_reference_safe", "pool_hosted_eligible_iff", "pool_hosted_eligible_sound", "pool_hosted_stage_exact", "pool_hosted_dispatch_eq", "pool_hosted_dispatch_sound", "pool_hosted_minimum"],
+    "reproduce": "targeted_checks.passed and RecompilePoolHosted.md",
+    "unknown": ["other recovery protocols", "host validation cost", "latency", "physical memory", "energy", "area"]
+  },
   "pool_bounds": {
     "scope": "All compiled Pool.Tree terms computing max on every integer pair. Two slots in the environment, integer literals, +, -, *, nested less-than selects. Eligible source budgets.",
     "metric": "AxiomVM v0 encoded bits",
@@ -549,6 +570,12 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "pool_hosted": {
+      "entry": "Recompile.PoolHosted.dispatch",
+      "inputs": "Owned v0 residual, immutable Int pair, empty stack, journal. Screen 51 reference and 31 proposal bits. Decode reference up to 50 bits. Require exact 30-bit direct output and translated fuel.",
+      "ceilings": "Reference 4 slots, 10+k fuel, max(abs(x),abs(y),abs(x-y)). Direct 3 slots, 6+k fuel, max(abs(x),abs(y)). Host arithmetic and decoding separate.",
+      "observation": "Read and publish rights plus admitted reference and reserve >=10 for any run. Replacement and retry rights, hidden steps and reserve >=16 to stage. Refuse unchanged or prepend (maximum,k) once. No live or timing claim."
+    },
     "pool": {
       "entry": "Recompile.Pool.recompile",
       "inputs": "Owned whole v0 residual in either orientation. Screen 51 bits, decode at most 50. Two Int inputs, empty stack, at least 4 slots and 10+k fuel.",
@@ -739,6 +766,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompilePoolHosted.md, Node v26.13.1 independent v0 replay, two orientations and balanced veto grid",
+      "bounded_cases": 2880, "passed": 2880, "refused": 1524, "reference_only": 904, "committed": 226, "retried": 226,
+      "reference_violations_missed_by_direct_peaks": 144, "dispatch_steps": 14012, "reference_baseline_steps": 13560
+    },
+    {
       "fixture": "RecompilePool.md, Node v26.13.1, two emitted residuals and direct max, independent BigInt replay",
       "bounded_cases": 338, "passed": 338, "single_bit_mutations_rejected": 99,
       "binary32_disagreements": 16, "skip_y_witness": {"inputs": [1,-16777216], "residual": 0, "direct": 1}
@@ -818,6 +850,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePoolHosted",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePoolHosted.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePoolHosted.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePoolHosted.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompilePoolHosted.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompilePoolHosted.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePool",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePool.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePool.lean",
@@ -937,9 +974,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The max-pool tree bounds meet and rounded replay fails. Keep the exact integer rewrite and rotate to hosted admission.",
+  "switch": "The hosted max-pool retry bounds meet. Balanced vetoes cost more than the reference. Keep the incumbent and rotate to portable artifact validation.",
   "next": [
-    "Check isolated hosted admission and rollback for both residuals and direct max under fuel, stack and intermediate magnitude limits, including a discarded oversized difference.",
+    "Prove bounded Wasm subset refusal diagnostics agree with the existing lifter and replay an engine-valid unsupported artifact alongside a valid supported control.",
     "Retain original candidates for changed ceilings. Revisit offline packets with representative repeat rates, token accounting and lifecycle costs."
   ]
 }

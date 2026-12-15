@@ -57,6 +57,7 @@ import AxiomProofs.RecompilePacket
 import AxiomProofs.RecompilePareto
 import AxiomProofs.RecompilePartition
 import AxiomProofs.RecompilePool
+import AxiomProofs.RecompilePoolHosted
 import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
