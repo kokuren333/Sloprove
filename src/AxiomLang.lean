@@ -8,6 +8,7 @@ import AxiomLang.DeepSize
 import AxiomLang.Entry
 import AxiomLang.Fuel
 import AxiomLang.Parser
+import AxiomLang.RecompilePrefix
 import AxiomLang.Steps
 import AxiomLang.Surface
 import AxiomLang.Typing

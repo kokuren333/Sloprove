@@ -1,9 +1,22 @@
 {
-  "milestone": "Whole-program integer addition fold",
-  "entry": "Recompile.optimize",
+  "milestone": "Typed lifting and budget-preserving folding of nested integer sum prefixes",
+  "commit_title": "Verify typed AxiomVM sum prefix folding with exact suffix fuel",
   "format": "AxiomVM.Encoding v0",
-  "rewrite": "pushInt a, pushInt b, add -> pushInt (a + b)",
+  "entry": "Recompile.optimizePrefix",
+  "rewrite": "Lift n decoded instructions to a closed IntSum and replace the prefix with a single integer push.",
   "proofs": {
+    "source_compiler": "AxiomProofs.Recompile.compile_source",
+    "instruction_count": "AxiomProofs.Recompile.lower_length",
+    "lift_complete": "AxiomProofs.Recompile.lift_lower",
+    "lift_sound": "AxiomProofs.Recompile.lower_lift",
+    "lowering": "AxiomProofs.Recompile.exec_lower",
+    "arbitrary_tail": "AxiomProofs.Recompile.exec_foldPrefix",
+    "prefix_malformed_iff": "AxiomProofs.Recompile.optimizePrefix_none_iff",
+    "prefix_rewrite": "AxiomProofs.Recompile.optimizePrefix_lower",
+    "prefix_cases": "AxiomProofs.Recompile.optimizePrefix_spec",
+    "prefix_preservation": "AxiomProofs.Recompile.runEncoded_optimizePrefix",
+    "size_bound": "AxiomProofs.Recompile.lower_bits",
+    "prefix_savings": "AxiomProofs.Recompile.optimizePrefix_savings",
     "round_trip": "AxiomProofs.Recompile.optimize_encodeCode",
     "malformed_iff": "AxiomProofs.Recompile.optimize_none_iff",
     "integer_fold": "AxiomProofs.Recompile.optimize_intAdd",
@@ -15,22 +28,35 @@
     "savings": "AxiomProofs.Recompile.optimize_savings"
   },
   "limits": {
-    "preservation": {"min_stack": 2, "min_fuel": 3, "environment": "any"},
-    "folded_integer_result": {"min_stack": 1, "min_fuel": 1},
-    "per_changed_stream": {"exact_instructions_saved": 2, "min_bits_saved": 10},
-    "scope": "All other valid streams pass through unchanged. Natural addition traps with typeMismatch under the source bounds. No prefix folding."
+    "prefix_preservation": "Any n, bits, environment and budgets. Use returned fuel and unchanged maxStack.",
+    "prefix_scope": "One caller-selected prefix of pushInt and add forming one closed sum. Arbitrary suffix. Malformed input rejected.",
+    "prefix_guard": "n <= code.length, maxStack >= depth, fuel >= n. Unsupported or underbudget cuts keep bits and fuel.",
+    "depth": "lit = 1, add(l,r) = max(depth(l),1+depth(r))",
+    "changed_prefix": {"min_n": 3, "instructions_and_fuel_saved": "n - 1", "min_bits_saved": "10 * floor(n / 2)"},
+    "whole_program": {
+      "entry": "Recompile.optimize",
+      "preservation": {"min_stack": 2, "min_fuel": 3, "environment": "any"},
+      "folded_integer_result": {"min_stack": 1, "min_fuel": 1},
+      "per_changed_stream": {"exact_instructions_saved": 2, "min_bits_saved": 10},
+      "scope": "Only pushInt a, pushInt b, add. All other valid streams unchanged. Natural addition traps with typeMismatch under the source bounds."
+    }
   },
-  "measurements": [],
+  "measurements": [
+    {"fixture": "5 + (-8 + 4) - 3", "cut": 5, "max_stack": 3, "before_bits": 56, "after_bits": 20, "before_steps": 7, "after_steps": 3},
+    {"fixture": "Two associations, three literals in [-2,2], load and sub", "bounded_cases": 250, "passed": 250}
+  ],
   "targeted_checks": {
     "passed": [
-      "lake --quiet --no-cache --wfail build AxiomProofs.Recompile",
-      "lake env lean -DwarningAsError=true proofs/AxiomProofs/Recompile.lean",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePrefix AxiomProofs.Recompile",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePrefix.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePrefix.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePrefix.lean",
       "lake env lean -DwarningAsError=true tests/Recompile.lean",
       "python3 scripts/gen_aggregators.py --check"
     ]
   },
   "next": [
-    "Represent integer addition in a typed IR and prove lowering to AxiomVM.",
-    "Prove suffix preservation with an explicit two-unit fuel adjustment."
+    "Infer prefix cuts and prove composition for multiple folds, including early traps and exhaustion.",
+    "Establish size lower bounds for a specified target fragment before comparing portable encodings."
   ]
 }
