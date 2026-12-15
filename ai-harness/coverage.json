@@ -1,24 +1,52 @@
 {
   "version": 1,
   "date": "2026-12-15",
-  "scope": "Host only, fixed synthetic binary eligibility and stream replay",
+  "scope": "Host only, fixed synthetic binary eligibility and typed predicate replay",
   "smoke": "python3 -B ai-harness/smoke.py",
   "paired": "python3 -B ai-harness/smoke.py --model",
   "lean": {
     "version": "4.36.0",
     "fixture": "ai-harness/Oracle.lean",
+    "predicate_fixture": "ai-harness/Predicate.lean",
     "oracle": "runtime/Emit.lean",
     "entry": "decision",
     "existing_theorems": [
       "approved",
       "AxiomProofs.Recompile.RV64.recompile_sound",
       "AxiomProofs.Recompile.RV64.exec_emit",
-      "AxiomProofs.Recompile.Mask.fromBits_bits"
+      "AxiomProofs.Recompile.Mask.fromBits_bits",
+      "AxiomProofs.Recompile.Mask.compile_source",
+      "AxiomProofs.Recompile.Mask.run_bits"
     ],
     "added_theorems": [],
     "threads": 2,
     "max_seconds_per_call": 60,
     "max_seconds_total": 120
+  },
+  "predicate": {
+    "version": 1,
+    "forms": ["1:i32->bool:x<7", "1:i32->bool:lt(var(0),litInt(7))"],
+    "transport": "separate ASCII rows on stdin to the host fixture",
+    "max_row_bytes": 48,
+    "rows_per_batch": 7,
+    "max_batch_bytes_from_python": 342,
+    "raw_nodes": 3,
+    "raw_depth": 2,
+    "effects": [],
+    "context": ["int"],
+    "result": "bool",
+    "cut_domain": [-64, 63],
+    "cuts": [-64, -23, -1, 0, 7, 12, 63],
+    "example_cuts": [3, -5],
+    "vm_fuel": 6,
+    "vm_max_stack": 3,
+    "vm_max_bits": 96,
+    "rv64_fuel": {"pair": 2, "single": 1},
+    "live_a1": false,
+    "stream_ref": "contract.stream",
+    "expected_counts": [1, 1, 1, 2, 4, 6, 6],
+    "recovery": "recheck prior explicit source and exact bytes for the same intent",
+    "persistent_state": false
   },
   "contract": {
     "task": "count_lt",
@@ -45,7 +73,12 @@
     "forced_reference_retries": 1,
     "stale_liveness": true,
     "malformed_block": true,
-    "wrong_intent": true
+    "wrong_intent": true,
+    "predicate_positive_per_format": 7,
+    "predicate_refusals": {"wrong_intent": 2, "invalid": 5, "recovered": 7},
+    "predicate_invalid_framing": 7,
+    "predicate_recheck": ["wrong intent", "changed bytes", "changed source"],
+    "predicate_bounds": ["i32 extremes", "i32 overflow", "mask overflow", "wrong operand type"]
   },
   "model": {
     "name": "SmolLM2-135M-Instruct Q4_K_M",
@@ -57,10 +90,19 @@
     "context": 512,
     "temperature": 0,
     "seed": 42,
-    "max_predictions": 2,
+    "max_predictions": {"binary": 2, "predicate": 48, "tokenizer_probe": 1},
     "timeout_seconds_per_call": 15,
-    "calls": 34,
-    "model_retries": 0
+    "calls": 65,
+    "calls_by_task": {"binary": 34, "predicate": 28, "tokenizer_probe": 3},
+    "model_retries": 0,
+    "predicate_measurements": {
+      "canonical_tokens": {"compact": 84, "explicit": 137},
+      "deterministic": {"correct": 7, "rejected": 0, "fallback": 0, "input": 0, "sampled": 0},
+      "examples_compact": {"correct": 0, "rejected": 7, "fallback": 7, "input": 445, "sampled": 101},
+      "examples_explicit": {"correct": 4, "rejected": 3, "fallback": 3, "input": 550, "sampled": 142},
+      "short_compact": {"correct": 7, "rejected": 0, "fallback": 0, "input": 112, "sampled": 100},
+      "short_explicit": {"correct": 1, "rejected": 6, "fallback": 6, "input": 112, "sampled": 170}
+    }
   },
-  "outside_proof": ["intent selection", "liveness input", "Python", "CLI", "model", "composition", "recovery", "timing", "guest and hardware"]
+  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "fixture checks", "composition", "recovery", "timing", "guest and hardware"]
 }

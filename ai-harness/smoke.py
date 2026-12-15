@@ -1,11 +1,12 @@
-"""Offline host benchmark. Run with --model to add two local prompt arms."""
+"""Offline host benchmark. Add paired local hint and predicate trials with --model."""
 import argparse
 from collections import Counter
 import json
 import resource
 from time import perf_counter_ns
 
-from oracle import HELD_OUT, ORIGINAL, STREAM, check, oracle
+from oracle import HELD_OUT, ORIGINAL, STREAM, check, lean_fixture, oracle
+from predicate import CUTS, FORMS, evaluate, predicate_controls, propose, source_tokens
 from proposer import deterministic, digit, envelope, infer, local_command, prompt, token_counts
 
 
@@ -152,17 +153,34 @@ def main():
     parser.add_argument("--model", action="store_true", help="paired local CPU trial")
     args = parser.parse_args()
     start = perf_counter_ns()
-    decisions, blocks = oracle()
-    for (live, fuel), verdict in decisions.items():
-        expected = "refuse" if fuel < 2 else ("keep" if live else "replace")
-        check(verdict == expected, "unexpected Lean decision")
-    report = {"invalid_controls": controls(decisions, blocks)}
-    setup = perf_counter_ns()
     command = local_command() if args.model else None
+    ready = perf_counter_ns()
+    batches = {"deterministic": ("compact", propose(None, "compact"))}
     if args.model:
-        report["oracle_and_controls_us"] = (setup - start) // 1000
-        report["model_preflight_us"] = (perf_counter_ns() - setup) // 1000
-    errors = 0
+        calibration = source_tokens(command)
+        for short in (False, True):
+            for style in FORMS:
+                name = ("short_" if short else "examples_") + style
+                batches[name] = (style, propose(command, style, short))
+    setup = perf_counter_ns()
+    with lean_fixture() as lean:
+        decisions, blocks = oracle(lean)
+        for (live, fuel), verdict in decisions.items():
+            expected = "refuse" if fuel < 2 else ("keep" if live else "replace")
+            check(verdict == expected, "unexpected Lean decision")
+        report = {"invalid_controls": controls(decisions, blocks),
+                  "predicate_refusals": predicate_controls(lean)}
+        before = perf_counter_ns()
+        predicates = {name: evaluate(lean, style, batch, args.model)
+                      for name, (style, batch) in batches.items()}
+        after = perf_counter_ns()
+        check(predicates["deterministic"]["correct"] == len(CUTS), "compact predicate failed")
+    report["predicates"] = predicates
+    if args.model:
+        report["tokenizer_probe"] = calibration
+        report["oracle_and_controls_us"] = (before - setup + perf_counter_ns() - after) // 1000
+        report["model_preflight_us"] = (ready - start) // 1000
+    errors = sum(arm["errors"] for arm in predicates.values())
     styles = ("deterministic", "baseline", "concise") if args.model else ("deterministic",)
     for name, cases in (("original", ORIGINAL), ("held_out", HELD_OUT)):
         results = report[name] = {}

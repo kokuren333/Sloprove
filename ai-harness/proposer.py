@@ -47,11 +47,11 @@ def local_command():
             raise SystemExit("different local model, paired trial requires pinned Q4_K_M")
     return [str(exe.resolve()), "--offline", "-m", str(model.resolve()),
             "-ngl", "0", "-dev", "none", "--no-op-offload", "-t", "2", "-tb", "2",
-            "-c", "512", "-n", "2", "--temp", "0", "--seed", "42",
-            "--no-display-prompt", "-no-cnv", "--perf", "--verbose", "-p"]
+            "-c", "512", "--temp", "0", "--seed", "42",
+            "--no-display-prompt", "-no-cnv", "--perf", "--verbose"]
 
 
-def token_counts(log):
+def token_counts(log, limit=2):
     # This completion build accepts both prompt and generated tokens into
     # the sampler. Check the difference against each sampling budget decrement.
     prompts = re.findall(rb"prompt eval time\s*=[^\n]*?ms /\s*(\d+) tokens", log)
@@ -59,18 +59,26 @@ def token_counts(log):
     remaining = re.findall(rb"\bn_remain: (\d+)\s*$", log, re.M)
     if len(prompts) != 1 or not 0 < (n := int(prompts[0])) <= 512:
         return None, None
-    if len(samples) == 1 and remaining in ([b"1"], [b"1", b"0"]):
+    expected = [str(i).encode() for i in range(limit - 1, -1, -1)]
+    if len(samples) == 1 and remaining and remaining == expected[:len(remaining)]:
         if int(samples[0]) - n == len(remaining):
             return n, len(remaining)
     return n, None
 
 
-def infer(command, text):
+def complete(command, text, limit, grammar=None):
+    constraint = ["--grammar", grammar] if grammar else []
     try:
         proc = subprocess.run(
-            [*command, text], stdin=subprocess.DEVNULL, capture_output=True,
+            [*command, "-n", str(limit), *constraint, "-p", text],
+            stdin=subprocess.DEVNULL, capture_output=True,
             timeout=15, check=True,
             env={"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2", "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None, None, None, True
-    return digit(proc.stdout), *token_counts(proc.stderr), False
+    return proc.stdout, *token_counts(proc.stderr, limit), False
+
+
+def infer(command, text):
+    raw, *stats = complete(command, text, 2)
+    return digit(raw) if raw is not None else None, *stats
