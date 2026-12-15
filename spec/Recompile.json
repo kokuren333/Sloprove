@@ -1,10 +1,24 @@
 {
-  "milestone": "Adaptive RV64 fresh calls with certified reuse, veto rollback and trace accounting",
-  "commit_title": "Verify adaptive RV64 selection, reuse and break-even across fresh calls",
+  "milestone": "Bounded reversible RV64 scheduling and signed alert counts across two FIFO streams",
+  "commit_title": "Verify bounded RV64 scheduling and compare fixed policies on changing demand",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "schedule_stage_iff": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.stage_iff",
+    "schedule_enable_iff": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.enable_iff",
+    "schedule_fail_closed": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.fail_closed",
+    "schedule_disable_revert": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.disable_revert",
+    "schedule_update_eq": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.update_eq",
+    "schedule_capacity": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.capacity",
+    "schedule_service": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.service",
+    "schedule_response": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.response",
+    "schedule_publication": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.publication",
+    "schedule_count_lt": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.count_lt",
+    "schedule_switch_bound": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.switch_bound",
+    "schedule_budgets": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.budgets",
+    "schedule_fixed_no_worse": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.fixed_no_worse",
+    "schedule_accounting": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.accounting",
     "adaptive_eligible_iff": "AxiomProofs.Recompile.RV64.Adaptive.eligible_iff",
     "adaptive_reference_eq": "AxiomProofs.Recompile.RV64.Adaptive.reference_eq",
     "adaptive_counter_bounded": "AxiomProofs.Recompile.RV64.Adaptive.counter_bounded",
@@ -610,6 +624,16 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_schedule_bounds": {
+    "scope": "limits.rv64_schedule, three sealed bursts (24,8), (8,24), (16,16), same per-task inputs, max peer wait 3. Fixed 1:1, 3:1, 1:3 and depth-based rotation with pair, prechecked compact or cold selector.",
+    "metric": "Illustrative total units in RecompileRV64Schedule.md, including dispatch, task changes, screening, observation, validation, activation, reuse and recovery",
+    "U": 1392, "L": null, "gap": null,
+    "status": "Best observed feasible total for the checked fixture is fixed 1:3 with compact. Fixed 1:1 reduces peak peer wait to 1. No general optimum or measured speed claim.",
+    "search_budget": "Three fixed schedules and one deterministic rule, plus one second-phase veto control. Three block strategies each.",
+    "evidence": ["schedule_service", "schedule_response", "schedule_publication", "schedule_count_lt", "schedule_budgets", "schedule_fixed_no_worse", "schedule_accounting"],
+    "reproduce": "RecompileRV64Schedule.md and targeted_checks.passed",
+    "unknown": ["guest instructions", "image bytes", "peak RAM", "latency", "energy", "area", "lifetime cost"]
+  },
   "rv64_adaptive_bounds": {
     "scope": "limits.rv64_adaptive, fixed dead-scratch call. Block byte bounds inherited from rv64_bounds. One supplied offer, no search.",
     "block_bytes": {"baseline": 8, "U": 4, "L": 4, "gap": 0},
@@ -783,6 +807,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_schedule": {
+      "entry": ["Recompile.RV64.Adaptive.Schedule.transition", "Recompile.RV64.Adaptive.Schedule.respond", "Recompile.RV64.Adaptive.Schedule.publish", "Recompile.RV64.Adaptive.Schedule.alerts"],
+      "domain": "Two FIFO bursts of fresh rv64_adaptive requests. All ready at admission. Finish the entire burst before changing policy.",
+      "policy": "Version 1 weights (1,1), (3,1), (1,3) only. Pin by trusted depths. Reject, exhausted credit or veto clears both slots and restores equal rotation.",
+      "observation": "FIFO per task, one result or refusal per request, COUNT_LT 7 or none per task, bounded peer wait, visible control events. Interleaving may differ.",
+      "requests_max": 32, "per_queue_probe_max_per_pass": 33, "offers_max": 1, "events_max": 2, "policy_slots": 2, "peer_wait_max": 3, "body_words_max": 64, "count_max": 32,
+      "excluded": "In-flight arrivals, nonreturning calls, wall-clock bounds, physical effects, post-publication recovery, guest implementation, untrusted control state",
+      "evidence": ["schedule_stage_iff", "schedule_enable_iff", "schedule_fail_closed", "schedule_disable_revert", "schedule_update_eq", "schedule_capacity", "schedule_response", "schedule_service", "schedule_publication", "schedule_count_lt", "schedule_switch_bound", "schedule_budgets", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_adaptive": {
       "entry": ["Recompile.RV64.Adaptive.step", "Recompile.RV64.Adaptive.Report.block", "Recompile.RV64.Adaptive.trace"],
       "domain": "Fresh signed i32 extended to a0, arbitrary a1, x < 7 only, exact RV64I pair at fuel 2 or refusal. Replacement requires dead a1 and exact single at fuel 1.",
@@ -1056,6 +1089,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Schedule.md, Lean 4.36.0, 96 calls per replay, signed alert counts [15,12]. Illustrative costs only.",
+      "order": ["fixed 1:1", "fixed 3:1", "fixed 1:3", "by demand", "by demand with activation veto in burst 2"],
+      "peak_peer_wait": [1,3,3,3,3], "task_changes": [63,35,34,63,63],
+      "scheduler": [540,428,424,576,582], "with_pair": [2460,2348,2344,2496,2502],
+      "with_compact": [1508,1396,1392,1544,1550], "with_selector": [1902,1790,1786,1938,1944],
+      "body_words": {"pair": 192, "compact": 96, "selector": 97}, "model_runs": 0
+    },
+    {
       "fixture": "RecompileRV64Adaptive.md, host Lean selector and QEMU 10.2.1 register replay",
       "bounded_cases": 26, "passed": 26, "requests": 13, "vetoes": 2, "checks": 3, "hits_including_veto": 5,
       "body_words": {"reference": 26, "adaptive": 20},
@@ -1196,6 +1237,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Schedule",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Schedule.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Schedule.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Schedule.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Schedule.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Adaptive",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Adaptive.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Adaptive.lean",
@@ -1371,9 +1417,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The one-word body meets its bound. Dispatch can consume all savings. Move to bounded runtime integration and measure amortization.",
+  "switch": "Depth matching lost to fixed 1:3 across changing bursts. At equal volume and no fewer changes, nonnegative scheduler charges cannot rescue it. Move to independent guest replay.",
   "next": [
-    "Compare an owned batch at a single fresh boundary against the pair baseline in isolated QEMU. Include checking, dispatch, recovery, reuse, image and peak RAM.",
-    "Keep veto and live-scratch controls in the runtime trace. Add a second workload after integration."
+    "Replay the 96-call schedule in isolated QEMU with per-task FIFO, veto and refusal evidence, retired instructions, image and peak RAM. Retain fixed compact 1:3 and equal controls.",
+    "Revisit adaptive scheduling when changing work alters service costs. Preserve the three-peer bound and compare to every fixed rotation."
   ]
 }

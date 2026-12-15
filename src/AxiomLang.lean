@@ -30,6 +30,7 @@ import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
 import AxiomLang.RecompileRV64Adaptive
 import AxiomLang.RecompileRV64Link
+import AxiomLang.RecompileRV64Schedule
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileReuse
 import AxiomLang.RecompileSM83
