@@ -1,10 +1,20 @@
 {
-  "milestone": "Strict NES reset entry with mirrored or linear PRG and an exact 18-byte certificate",
-  "commit_title": "Verify NES PRG translation, reset entry and the 18-byte minimum",
+  "milestone": "NES reset-entry LDA immediate with exact fetch certificates and an optimal IntSum accumulator",
+  "commit_title": "Verify NES immediate LDA across mirrored PRG and minimize fetch certificates",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "nes_liftLDA_iff": "AxiomProofs.Recompile.NES.liftLDA_iff",
+    "nes_lda_bounds": "AxiomProofs.Recompile.NES.lda_bounds",
+    "nes_liftResetLDA_iff": "AxiomProofs.Recompile.NES.liftResetLDA_iff",
+    "nes_lda_flags": "AxiomProofs.Recompile.NES.lda_flags",
+    "nes_stepLDA_correct": "AxiomProofs.Recompile.NES.stepLDA_correct",
+    "nes_lda_run_bits": "AxiomProofs.Recompile.NES.lda_run_bits",
+    "nes_lda_vm_limits": "AxiomProofs.Recompile.NES.lda_vm_limits",
+    "nes_lda_vm_minimum": "AxiomProofs.Recompile.NES.lda_vm_minimum",
+    "nes_lda_suffices": "AxiomProofs.Recompile.NES.lda_suffices",
+    "nes_lda_minimum": "AxiomProofs.Recompile.NES.lda_minimum",
     "nes_prg_bounds": "AxiomProofs.Recompile.NES.prg_bounds",
     "nes_windows": "AxiomProofs.Recompile.NES.windows",
     "nes_mirrored": "AxiomProofs.Recompile.NES.mirrored",
@@ -339,6 +349,26 @@
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "nes_lda_bounds": {
+    "scope": "Each successful lift at known size. Offset lists forcing the same entry, operand offset and immediate over every completion. No cached metadata.",
+    "metric": "Certificate length in bytes including repeats. D counts distinct header, vector, opcode and operand positions (ldaProbes).",
+    "U": "D", "L": "D", "gap": 0, "max_U": 20,
+    "status": "Proved optimum. 20 at $BFFF, 19 at $FFFB where the vector supplies the operand.",
+    "search_budget": "One header, vector and two PRG fetches. Deduplicate positions and vary omitted bytes analytically.",
+    "evidence": ["nes_lda_suffices", "nes_lda_minimum", "nes_reset_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileNESLDA.md",
+    "unknown": ["refusal minimum", "physical reads", "latency", "peak memory", "energy", "area"]
+  },
+  "nes_lda_vm_bounds": {
+    "scope": "New accumulator alone for fixed unsigned immediate v. Closed IntSum trees evaluating to v, lowered to AxiomVM v0.",
+    "metric": "Encoded bits before packing",
+    "U": "v + 6", "L": "v + 6", "gap": 0,
+    "status": "Proved optimum, 6..261 bits. One stack slot and one fuel unit.",
+    "search_budget": "One literal candidate per lift, analytic lower bound over trees.",
+    "evidence": ["nes_lda_run_bits", "nes_lda_vm_limits", "nes_lda_vm_minimum", "size_bound"],
+    "reproduce": "targeted_checks.passed and RecompileNESLDA.md",
+    "unknown": ["full CPU state encoding", "host latency", "host peak memory", "energy", "area"]
   },
   "nes_reset_bounds": {
     "scope": "Each successful reset at known file size. In-file offset lists forcing identical CPU PC and absolute file offset under every completion, without cached metadata.",
@@ -675,6 +705,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "nes_lda": {
+      "entry": ["Recompile.NES.liftResetLDA", "Recompile.NES.stepLDA", "Recompile.NES.LiftedLDA.bits"],
+      "domain": "Owned immutable images under limits.nes_reset. A9 at reset PC $8000..$FFFE. Use only the resulting lift and a matching post-reset PC.",
+      "observation": "Refusal or PC, absolute opcode and operand offsets, immediate. One step sets A,N,Z and preserves remaining P bits and X/Y/SP, PC +2 modulo 65536, natural cycles +2. VM computes A alone.",
+      "excluded": "Reset initialization, DMA, interrupts, bus trace, later instructions, cycle to fuel translation, browser I/O, runtime replacement, playability.",
+      "evidence": ["nes_liftLDA_iff", "nes_lda_bounds", "nes_liftResetLDA_iff", "nes_lda_flags", "nes_stepLDA_correct", "nes_lda_run_bits"]
+    },
     "nes_reset": {
       "entry": ["Recompile.NES.resetEntry", "Recompile.NES.reset", "Recompile.NES.prgOffset"],
       "domain": "Owned immutable files under limits.nes, maximum accepted 40976 bytes. Address helper checks PRG geometry only and requires an inspected layout.",
@@ -909,6 +946,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileNESLDA.md, synthetic $BFFF, two PRG widths, all operands and status bytes. Lean 4.36.0 and Node v26.13.1",
+      "lifts": 512, "vm_streams": 512, "steps": 131072, "mismatches": 0,
+      "physical_successor_missing": 256, "zero_fill_mismatches": 255
+    },
+    {
       "fixture": "RecompileNESReset.md, Lean and Node v26.13.1, two explicit CPU window tables and four owned image layouts",
       "address_cases": 131072, "reset_cases": 52, "reset_accepted": 28, "reset_refused": 24,
       "mismatches": {"prgOffset": 0, "resetEntry": 0, "linear_only": 16384, "EOF_relative_on_accepted": 14}
@@ -1022,6 +1064,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESLDA",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESLDA.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESLDA.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileNESLDA.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileNESLDA.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileNESLDA.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESReset",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESReset.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESReset.lean",
@@ -1171,9 +1218,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Reset certificate bounds meet and both PRG widths match the independent oracle. Advance to instruction fetch across the mirrored boundary.",
+  "switch": "Both LDA certificate and IntSum bounds meet. The independent replay agrees on both PRG widths. Advance to an emitted Web target for the same observation.",
   "next": [
-    "Lift NES LDA immediate from an admitted reset PC. Map both bytes separately, test $BFFF and refuse wrap at $FFFF. Compare A, N/Z, preserved state, PC and cycles against an independent oracle.",
+    "Emit Wasm for the lifted LDA accumulator and status, replay packed A/P on both PRG widths, retain PC/cycle checks and distinguish model proof from actual engine tests.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]
