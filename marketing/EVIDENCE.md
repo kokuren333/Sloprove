@@ -1,66 +1,63 @@
-# Check Lean allocation charges and boxed heartbeat reads for PR 28
+# Distinguish QEMU entry traces from RV64 guest effects for PR 1
 
-2026-12-15 · [日本語の判定書](pr/allocation.ja.md) · [Offline test](pr/allocation.py)
+2026-12-15 · [日本語の判定書](pr/entry.ja.md) · [Independent test](pr/entry.py)
 
-Reviewed the preliminary comparison, local research and RV64 contract.
-Independently checked the shipping versions before editing.
+Reviewed the preliminary literature comparison, local research, RV64
+contract and prior PR checks. Independently checked both sources.
 
-- [Lean 4.36.0 mimalloc.cpp](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/mimalloc.cpp)
-  lines 32–44 increment the thread counter before the size assertion and
-  store the aligned request in `m_cs_sz`. Check that field and the charge.
-  Reject the idea of calling the core outside its preconditions to infer
-  a recoverable error or zero charge.
-- [mimalloc 3.4.5 header](https://raw.githubusercontent.com/microsoft/mimalloc/v3.4.5/include/mimalloc.h)
-  lines 112–113 bound small requests at 128 pointers. Its
-  [allocation path](https://raw.githubusercontent.com/microsoft/mimalloc/v3.4.5/src/alloc.c)
-  asserts the inclusive limit and routes larger ordinary requests separately.
-  Use 1024 and 1025 on LP64. The installed header and `mi_version()` both
-  report 30405, so the preliminary 2.2.4 comparison was insufficient.
-  mimalloc does not specify Lean heartbeat accounting.
-- [Lean IO](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/io.cpp)
-  lines 904–911 convert a sampled count to Nat and consume a setter argument
-  via UInt64. Measure the raw counter before and after each read, then
-  compare the retained Nats after both snapshots to avoid observer charges.
+- [QEMU 10.2.1 cpu-exec.c](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/accel/tcg/cpu-exec.c)
+  lines 395–440 log before dispatch and can restore the PC of a block
+  that never started. Lines 841–859 cap the refill at 65535. Keep
+  stop events and enter a six-instruction block after 65525 or 65533
+  instructions. [Direct chaining](https://www.qemu.org/docs/master/devel/tcg.html#direct-block-chaining)
+  can also bypass the main loop. Compare exec with exec,nochain.
+- [RISC-V 20260120 RV32I §§1.1.5–6](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+  specifies BNE on unequal registers and naturally aligned word accesses.
+  Use an aligned LW, increment and SW on a separate page, then branch
+  back for real revisits. Reload the count for UART. This measures a
+  guest effect independent of the dispatch log, limited to one hart
+  and completed stores. Reject inferring initialization count from
+  trace cardinality or subtracting stops from the total.
 
-## PR 28 remains open
+## PR 1 remains open
 
-Draft head `6b52271c71ba58d313945661bf9d9a9075ba3ec7` against
-`0660c88cf34e251d14f93e3826314a8765c17309` adds one 45-line test.
-The existing heartbeat trace is unchanged. Both match the public test
-driver glob. No reported merge conflict. The arithmetic alone leaves the
-linked session allocator and its rejection behavior open.
+Public Draft head `58046ee2e38b46b333ffb008da48e09724dffb9f` against
+`6799cb662e3c7ceb512a73f80b574d3d643e701b` differs from the handoff
+in base SHA. No reported conflict. The public board checks entry PC
+presence. Only that condition was compared with independent fixtures.
 
-- `timeout 60s python3 -I -B marketing/pr/allocation.py` passed seven
-  isolated cases on Linux x86_64 with the pinned Lean library. Clang
-  23.1.1 folded eight RV64 wrapper calls. Nine bytes reached core size
-  16, while 1025 and 1032 reached ordinary allocation at 1032. Six raw
-  sizes failed the local guard. The four distinct valid core sizes cost
-  one heartbeat each on the host. The 520-byte header accompanied 640
-  usable bytes. Neither RV64 wrapper execution nor invalid native calls
-  were tested.
-- With B = 2^63 and M = 2^64 − 1, consecutive returns were (B−1, B−1),
-  (B, B+1) and (M, 0). Four wrong expectations failed, including two
-  missing charges invisible on the first return. Two high-word setters
-  followed by allocation gave 8 and 0. Replaying the existing third-read
-  example returned B+1 and left B+2.
-- `timeout 60s python3 -I -B marketing/pr/publication.py` passed again.
-  `timeout 60s python3 -I -B marketing/rv64-evaluation.py` passed 21
-  cases. At 17 calls after profiling, cold zero-model cost 232 versus
-  233 for the pair. At 48 the fault path lost 565 to 543. This gives
-  no advantage over static best. Published Runtime `fa6adb4` still reports
-  541952 adaptive versus 532362 fixed compact for the monitor. Product
-  `7998739` describes stride-two recovery. Neither sibling was run here.
-  Hold OS release. No PR execution, model run, full gate or publication.
+- `timeout 60s python3 -I -B marketing/pr/entry.py` passed 108 foreground
+  QEMU 10.2.1 boots. All eight application bytes per boot matched for
+  the actual Lean 4.36.0 pair and single. Presence missed all 36 forced
+  reentries. Two Trace lines accompanied one, two or four stores.
+  With icount at the later boundary all six boots logged Trace, stop,
+  Trace for one store. Hold these as inconclusive. Without chaining
+  four visits produced four traces. Nine altered observations including
+  timeout, exit and UART errors were refused. No PR code was run.
+- `timeout 60s python3 -I -B marketing/rv64-evaluation.py` passed 21
+  cases. Cold at 17 after profiling was 232 versus 233 for the pair.
+  Fault at 48 lost 565 to 543. No static-best advantage established.
+- OS hold. Published Runtime `42a32791` reports adaptive n at 27675
+  versus fixed e at 22506 instructions on matched l. Product `79987392`
+  reports 171 versus fixed 166 modeled units for the enabled sample.
+  Different measures. Neither sibling was imported or run. No model
+  trial, full verification gate or publication.
 
-**Runtime handoff.** Identify the exact linked session implementation.
-In draft #1 at `58046ee2e38b46b333ffb008da48e09724dffb9f` against
-`6799cb662e3c7ceb512a73f80b574d3d643e701b`, the limited core delegates
-to a pool with an 8–4096 size check and no visible heartbeat increment.
-Direct 9 and 1032 pass that check. Capture admission, charge and stop
-behavior at the caller boundary. Compare both boxed reads and the third
-read above on the target, separating header size from pool consumption.
+**Runtime handoff.** Preserve ELF and UART checks on the original
+image. Flag duplicates and stops. In a separate diagnostic build record
+entry before initialization can clear the counter and count READY
+separately. Repeat the same input with both clocks and chaining settings.
+The original duplicate, receiver coverage and runtime semantics remain
+unresolved. Lean block proofs do not cover these observations.
 
 ## Earlier evaluations retained
+
+2026-12-15 · [PR 28](pr/allocation.ja.md) at `6b52271c` on `0660c88c`
+added 45 lines and preserved the heartbeat trace. The [host test](pr/allocation.py)
+passed seven cases. Nine bytes rounded to 16. With B = 2^63, M = 2^64 − 1,
+boxed reads returned (B, B+1) and (M, 0). Four wrong expectations failed.
+The linked session allocator, refusal charges and limited pool need target
+checks. The host small allocator charged once for each valid core size.
 
 2026-12-15 · [PR 24](pr/publication.ja.md) at `8582fab2` on the same
 base as #28 retained 485 lines and added 45. Conflict cleanup confirmed.
