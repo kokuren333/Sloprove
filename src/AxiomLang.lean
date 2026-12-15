@@ -9,6 +9,7 @@ import AxiomLang.Entry
 import AxiomLang.Fuel
 import AxiomLang.Parser
 import AxiomLang.RecompileAdmission
+import AxiomLang.RecompileMask
 import AxiomLang.RecompilePareto
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompileReplay

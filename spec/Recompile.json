@@ -1,10 +1,28 @@
 {
-  "milestone": "Validated Pareto fronts with strict coverage and separate Wasm replacement policy",
-  "commit_title": "Prove Pareto coverage for validated candidates and replay Wasm cost tradeoffs",
+  "milestone": "Lift signed threshold masks from AxiomVM and Wasm, certify branch elimination and produce disagreement witnesses",
+  "commit_title": "Verify signed threshold masks across VM and Wasm and eliminate redundant branches",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "mask_compile_source": "AxiomProofs.Recompile.Mask.compile_source",
+    "mask_value_eq": "AxiomProofs.Recompile.Mask.value_eq",
+    "mask_exec_code": "AxiomProofs.Recompile.Mask.exec_code",
+    "mask_run_bits": "AxiomProofs.Recompile.Mask.run_bits",
+    "mask_bits_length": "AxiomProofs.Recompile.Mask.bits_length",
+    "mask_fromBits_bits": "AxiomProofs.Recompile.Mask.fromBits_bits",
+    "mask_bits_fromBits": "AxiomProofs.Recompile.Mask.bits_fromBits",
+    "mask_emit_size": "AxiomProofs.Recompile.Mask.emit_size",
+    "mask_lift_emit": "AxiomProofs.Recompile.Mask.lift_emit",
+    "mask_emit_lift": "AxiomProofs.Recompile.Mask.emit_lift",
+    "mask_run_emit": "AxiomProofs.Recompile.Mask.run_emit",
+    "mask_recompile_sound": "AxiomProofs.Recompile.Mask.recompile_sound",
+    "mask_recompile_emit": "AxiomProofs.Recompile.Mask.recompile_emit",
+    "mask_distinguish": "AxiomProofs.Recompile.Mask.distinguish",
+    "mask_minimum": "AxiomProofs.Recompile.Mask.minimum",
+    "mask_check_artifacts": "AxiomProofs.Recompile.Mask.check_artifacts",
+    "mask_check_none_iff": "AxiomProofs.Recompile.Mask.check_none_iff",
+    "mask_check_sound": "AxiomProofs.Recompile.Mask.check_sound",
     "pareto_dominates_iff": "AxiomProofs.Recompile.Pareto.dominates_iff",
     "pareto_validated_iff": "AxiomProofs.Recompile.Pareto.validated_iff",
     "pareto_frontier_iff": "AxiomProofs.Recompile.Pareto.frontier_iff",
@@ -130,6 +148,17 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "mask_bounds": {
+    "scope": "For each fixed cutoff in [-64,63], all complete modules with the same Mask.run as its branch form on every Int. Signed i32 argument and integer 0/1 result, refusal outside. Fixed unary export, signed compare and either if or direct return.",
+    "metric": "complete Wasm module bytes",
+    "U": 38, "L": 38, "gap": 0, "baseline": 46,
+    "status": "Proved unique optimum within this grammar",
+    "witness": "Recompile.Mask.emit p .direct",
+    "search_budget": "One bounded lift, one direct proposal. Structural coverage of two forms at all 128 cutoffs. Cross-check reads one VM and one Wasm artifact.",
+    "evidence": ["mask_emit_size", "mask_lift_emit", "mask_emit_lift", "mask_run_emit", "mask_recompile_sound", "mask_recompile_emit", "mask_distinguish", "mask_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileMask.md",
+    "unknown": ["general Wasm optimum", "engine correctness and fuel", "latency", "host peak memory", "energy", "area"]
+  },
   "pareto_bounds": {
     "scope": "Offline Wide closed sums, RecompileParetoTests.proposals 1 (9 offers), reference -75 at 52 bytes and 16 VM fuel, stack 2, magnitude 127, spare 3, permission and unobserved steps.",
     "search_budget": "One frontier over 9 supplied offers, complete within this list only. One check per offer, at most m squared comparisons for m successes.",
@@ -219,6 +248,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "mask": {
+      "entry": "Recompile.Mask.recompile", "checker": "Recompile.Mask.check",
+      "source": "Recompile.Mask.source", "lifters": ["Recompile.Mask.fromBits", "Recompile.Mask.lift"],
+      "cut_inclusive": [-64,63], "input_inclusive": [-2147483648,2147483647],
+      "max_vm_bits": 96, "max_wasm_bytes": 46,
+      "vm": "32 + abs(cut) bits. Singleton integer environment, empty stack, 3 or more slots, 6 steps plus arbitrary spare preserved. Eager constant arms. No engine fuel mapping.",
+      "observation": "Offline fresh entry, pure integer result. Unknown artifact gives no verdict. A mismatch returns a signed witness. No trace, timing, transition or fallback authorization.",
+      "evidence": ["mask_compile_source", "mask_value_eq", "mask_exec_code", "mask_run_bits", "mask_bits_length", "mask_fromBits_bits", "mask_bits_fromBits", "mask_check_artifacts", "mask_check_none_iff", "mask_check_sound"]
+    },
     "pareto": {
       "entry": "Recompile.Pareto.frontier",
       "choice": "Recompile.Pareto.first?",
@@ -310,6 +348,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileMask.md, Node v26.13.1, 128 cutoffs, signed bytes and 4 i32 boundary inputs", "bounded_cases": 33280, "passed": 33280, "ones": 16576, "before_bytes": 5888, "after_bytes": 4864, "missed_by_extremes": 128, "witnesses_replayed": 128, "vm_refused": 7, "wasm_refused": 10, "engine_valid_outside": 3},
     {"fixture": "RecompilePareto.md, both signs, 1-2 slots, caps 24/75/119/120/127/149/150, fuel 15/16, pools 9/10, Node v26.13.1", "bounded_cases": 112, "passed": 112, "offers": 1064, "value_only": 840, "offline_eligible": 136, "survivors": 60, "lost_by_size_only": 12, "pools_with_replacement": 36, "engine_valid": 20, "engine_invalid": 2},
     {"fixture": "RecompileWasmScan.md, Node v26.13.1, 84 VM fuel, 41 slots, cap 8192", "bounded_cases": 1377, "passed": 1377, "engine_valid": 45, "local_success": 43, "grid_cases": 1364, "grid_quota62_nodes": 64412, "grid_quota41_nodes": 55802, "grid_reduced": 420, "extra_controls": 13},
     {"fixture": "RecompileWasmMeter.md, Node v26.13.1, both signs and associations, 1 to 41 unit literals, exact fuel, 41 slots and cap 41", "bounded_pairs": 164, "passed": 164, "baseline_magnitude_checks": 52808, "metered_magnitude_checks": 6888, "extra_engine_controls": 7, "negative_control": "1 + 1 at fuel one refuses in both, checks increase from 0 to 1"},
@@ -329,6 +368,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMask",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMask.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMask.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileMask.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileMask.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileMask.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePareto",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePareto.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePareto.lean",
@@ -378,10 +422,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The Wasm scan bound is tight and validated fronts now have coverage, boundary tests and independent replay. Move beyond closed sums. Defer printer work until copying is a measured bottleneck.",
+  "switch": "The signed branch now has both VM and Wasm lifts, a scoped byte optimum and independent execution including negative controls. Switch to offline harness quality and total cost.",
   "next": [
-    "Add a bounded input-dependent branch in shared IR, prove preservation on both paths and compare emitted artifacts against an independent oracle including invalid inputs.",
-    "Then evaluate offline harness quality and break-even, exact neural merging with a rounding boundary, and isolated runtime admission and rollback.",
+    "Evaluate full and compact offline replay on held-out tasks, including edits, missing revisions, ambiguity and no change. Measure quality, total cost, uncertainty and break-even. Separate byte proxies from tokens.",
+    "Then prove an exact synthetic neural merge with a rounding boundary, followed by isolated runtime admission and rollback.",
     "Bound list copying during Wasm reserialization and prove a linear accumulator printer preserves frame equality on both associations. Keep review replay pinned.",
     "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
