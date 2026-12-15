@@ -1,4 +1,70 @@
-# Check Sloprove PR 66 verification targets against divergent base evidence
+# Distinguish RV64 initialization providers in Sloprove PR 24 link evidence
+
+2026-12-16 · [日本語の判定書](pr/publication.ja.md) · [Offline link regression](pr/link.py)
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+[RV64 contract](../spec/RecompileRV64.md) and earlier host checks.
+Independently checked the following primary sources before editing.
+
+- [LLD MapFile.cpp](https://raw.githubusercontent.com/llvm/llvm-project/main/lld/ELF/MapFile.cpp)
+  writes symbols under their input section with 16 and 8 spaces of
+  indentation respectively. Match the enclosing input and output section.
+  [LLD Symbols.cpp](https://raw.githubusercontent.com/llvm/llvm-project/main/lld/ELF/Symbols.cpp)
+  distinguishes a lazy definition from a definition. Require the latter
+  in the same link's `--trace-symbol` output.
+- [ELF gABI §5](https://gabi.xinuos.com/elf/05-symtab.html) gives a
+  defined symbol's section offset in a relocatable file and virtual
+  address in an executable. Compare the executable function's address
+  and size with the map. Only the linker records the contributing input.
+  Neither the name nor the presence of an archive identifies the provider.
+- [Lean 4.36.0 object.cpp](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/object.cpp)
+  lines 2715–2723 load state after locking and mark the object persistent
+  before publishing 1. Draft 1's `kernel/rv64/limited.c` lines 35–36
+  require state 0 and go through 2 to 1 under the same function name.
+  Establish which implementation was linked before testing concurrency.
+
+## PR 24 and the OS release remain on hold
+
+Public draft 24 head `8582fab2beec6e7cccde46a5456be878c78b0bd6` has base
+`0660c88cf34e251d14f93e3826314a8765c17309`. Draft 1 head
+`58046ee2e38b46b333ffb008da48e09724dffb9f` still lists base
+`6799cb662e3c7ceb512a73f80b574d3d643e701b`, different from main.
+Both reported mergeable. The latter tree lacked the receiver ELF,
+map and archive. The Actions query for that head returned zero runs.
+All nine monitored PR heads were unchanged. Conflict status supplies
+no release evidence. No PR code ran.
+
+`timeout 30s python3 -I -B marketing/pr/link.py` exited 0. Six local
+links included two clean rebuilds with identical records. All symbol
+tables agreed at 0x80000008 for eight bytes. Direct and archive inputs
+with the same marker produced identical ELF hashes. Changing only the
+archive function's immediate preserved the map and trace but changed
+the ELF hash. Eight controls failed as expected, including a direct
+object preceding the archive, a borrowed map and a missing definition.
+Only owned assembly was linked. No image was run. This fixed layout
+checks consistency and cannot authenticate a whole substituted record.
+
+The following commands also exited 0.
+
+- `timeout 60s python3 -I -B marketing/pr/contention.py` accepted 16
+  shared trials and rejected 16 split trials and four changed listings.
+- `timeout 60s python3 -I -B marketing/pr/publication.py` reproduced the
+  serialized controls and generated entry branches on the host.
+- `timeout 60s python3 -I -B marketing/rv64-evaluation.py` passed 21
+  independent boots. Cold at 17 after profiling cost 232 versus 233
+  for the pair. Recovery at 48 lost 565 to 543 and tied warm.
+
+Runtime should bind reviewed inputs, link order, member, map, trace and
+ELF digest to one target build. If overlap is possible, record the
+second caller's lock acquisition, internal state read, branch and unlock
+on the published cell. Target allocator evidence for PR 28 is also open.
+[OS review](os-evaluation.ja.md) compares published Product `f3299a0b`
+and Runtime `c4dd0259` without importing either. Failed retry retained
+three bits at 40 versus 32 modeled units. Adaptive monitor recovery
+cost 3,533 more instructions than fixed. A common guest replay,
+security evidence and net gain remain open. No model trial or full gate.
+
+## Earlier PR 66 revision check
 
 2026-12-15 · [日本語の判定書](pr/revision.ja.md) · [Offline regression](pr/revision.py)
 
