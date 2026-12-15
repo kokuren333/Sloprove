@@ -53,6 +53,7 @@ import AxiomProofs.RecompileMask
 import AxiomProofs.RecompileNeural
 import AxiomProofs.RecompilePareto
 import AxiomProofs.RecompilePrefix
+import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileSweep

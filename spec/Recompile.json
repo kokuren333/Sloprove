@@ -1,10 +1,20 @@
 {
-  "milestone": "Lift and recompile signed threshold blocks on RV64I with separate bounds for live and dead scratch outputs",
-  "commit_title": "Verify RV64I mask lifting and tight byte bounds under scratch liveness",
+  "milestone": "Bound hosted Neural preflight on all calls and preserve full dispatch receipts with one reference decode",
+  "commit_title": "Verify single-decode hosted preflight and tight replay bounds",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "preflight_parse_spec": "AxiomProofs.Recompile.Hosted.Preflight.parse_spec",
+    "preflight_scan_eq": "AxiomProofs.Recompile.Hosted.Preflight.scan_eq",
+    "preflight_scan_bound": "AxiomProofs.Recompile.Hosted.Preflight.scan_bound",
+    "preflight_walk_spec": "AxiomProofs.Recompile.Hosted.Preflight.walk_spec",
+    "preflight_offer_bound": "AxiomProofs.Recompile.Hosted.Preflight.offer_bound",
+    "preflight_invoke_bound": "AxiomProofs.Recompile.Hosted.Preflight.invoke_bound",
+    "preflight_run_eq": "AxiomProofs.Recompile.Hosted.Preflight.run_eq",
+    "preflight_run_bound": "AxiomProofs.Recompile.Hosted.Preflight.run_bound",
+    "preflight_tight": "AxiomProofs.Recompile.Hosted.Preflight.tight",
+    "preflight_ceiling_iff": "AxiomProofs.Recompile.Hosted.Preflight.ceiling_iff",
     "rv64_immediate_low": "AxiomProofs.Recompile.RV64.immediate_low",
     "rv64_exec_emit": "AxiomProofs.Recompile.RV64.exec_emit",
     "rv64_lift_emit": "AxiomProofs.Recompile.RV64.lift_emit",
@@ -202,6 +212,17 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "preflight_bounds": {
+    "scope": "Least uniform ceilings for fixed Preflight.run over all policies, integer inputs, jobs, journals and vetoes, including all refusals.",
+    "decoder": {"metric": "decodeInstr attempts", "U": 21, "L": 21, "gap": 0},
+    "replay": {"metric": "simulated step attempts", "U": 31, "L": 31, "gap": 0},
+    "status": "Proved tight together for this algorithm. Execution charged separately under hosted_bounds.",
+    "witness": "Zero twin, zero input and cap, five slots, reference fuel 21, proposal fuel 10, allowance 31, all rights, hidden steps and veto.",
+    "search_budget": "One screened reference, one supplied proposal, at most one retry. Structural proof and one witness.",
+    "evidence": ["preflight_scan_bound", "preflight_offer_bound", "preflight_invoke_bound", "preflight_run_eq", "preflight_run_bound", "preflight_tight", "preflight_ceiling_iff"],
+    "reproduce": "targeted_checks.passed and RecompilePreflight.md",
+    "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
+  },
   "rv64_bounds": {
     "scope": "Each fixed Mask cutoff, original form, scratch contract and spare k. All finite sequences of ADDI a1,x0,i, SLT a0,a0,a1 and SLTI a0,a0,i with signed 12-bit i satisfying AxiomProofs.Recompile.RV64.Meets.",
     "metric": "uncompressed block bytes",
@@ -366,6 +387,12 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "preflight": {
+      "entry": "Recompile.Hosted.Preflight.run",
+      "inputs": "Hosted policy and jobs. Screen at 257 bits before parsing reference or comparing proposal. At most 256 accepted per stream.",
+      "observation": "Same Option Receipt as Hosted.dispatch including spent and journal. Two counts for private diagnostics only. No timing or side-channel guarantee.",
+      "evidence": ["preflight_parse_spec", "preflight_scan_eq", "preflight_walk_spec", "preflight_run_eq", "hosted_dispatch_sound"]
+    },
     "rv64": {
       "entry": "Recompile.RV64.recompile", "lifter": "Recompile.RV64.lift", "interpreter": "Recompile.RV64.exec",
       "inputs": "Owned aligned little-endian pair or single block, at most 8 bytes. Mask cutoff [-64,63], sign-extended i32 a0, arbitrary 64-bit a1.",
@@ -504,6 +531,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompilePreflight.md, Node v26.13.1, 9 pairs, 5 inputs, 7 caps, both veto outcomes", "bounded_cases": 630, "passed": 630, "refused": 332, "reference": 14, "committed": 142, "retried": 142, "baseline_decoder_attempts_model": 34842, "decoder_attempts": 9744, "simulated_steps": 10654, "binary32_control": [27.999998092651367,28]},
     {"fixture": "RecompileRV64.md, QEMU 10.2.1 virt, 128 cutoffs x 5 signed i32 inputs x 2 forms", "bounded_cases": 1280, "passed": 1280, "a1_differences": 640, "signedness_controls": 3, "lift_refusals": 11, "pair_bytes_total": 1024, "single_bytes_total": 512},
     {"fixture": "RecompileWasmPrint.md, Node v26.13.1, two chain directions, six signed pairs", "bounded_cases": 484, "passed": 484, "engine_valid": 476, "local_success": 474, "grid_cases": 472, "grid_original_cells": 655582, "grid_accumulator_cells": 29962, "extra_controls": 12},
     {"fixture": "RecompileHosted.md, Node v26.13.1, 27 pairs, 6 inputs, 5 caps, 4 allowances, both veto outcomes", "bounded_cases": 6480, "passed": 6480, "refused": 2856, "reference": 2466, "committed": 579, "retried": 579, "peak_cases": 810, "reference_only_fits": 25, "trial_only_fits": 34},
@@ -529,6 +557,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePreflight",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePreflight.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePreflight.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePreflight.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompilePreflight.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompilePreflight.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64.lean",
@@ -608,10 +641,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "RV64I mask bounds meet for both scratch contracts and QEMU replay passed. Switch to hosted preflight costs before runtime integration. Keep Wasm and review policies pinned.",
+  "switch": "Hosted preflight ceilings meet and independent replay passed. Switch to RV64 caller obligations before runtime placement. Retain hosted and Wasm incumbents.",
   "next": [
-    "Bound hosted Neural decoding and prefix replay work including refusals, separately from execution and retry budgets.",
+    "Validate scratch use and fallthrough through a bounded RV64 continuation, including a caller that observes a1.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
-    "Before extending the RV64 exit to runtime placement, validate caller scratch use and fallthrough assumptions on a bounded continuation."
+    "Revisit hosted adoption only with whole-call measurements including validation, fallback and late veto frequency."
   ]
 }
