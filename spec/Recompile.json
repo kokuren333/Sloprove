@@ -1,10 +1,20 @@
 {
-  "milestone": "Prove minimum canonical Wasm payload construction cost and preserve bounded lifting and recompilation",
-  "commit_title": "Verify a single-pass Wasm payload printer and its tight 124-cell bound",
+  "milestone": "Lift and recompile signed threshold blocks on RV64I with separate bounds for live and dead scratch outputs",
+  "commit_title": "Verify RV64I mask lifting and tight byte bounds under scratch liveness",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "rv64_immediate_low": "AxiomProofs.Recompile.RV64.immediate_low",
+    "rv64_exec_emit": "AxiomProofs.Recompile.RV64.exec_emit",
+    "rv64_lift_emit": "AxiomProofs.Recompile.RV64.lift_emit",
+    "rv64_emit_lift": "AxiomProofs.Recompile.RV64.emit_lift",
+    "rv64_exec_charge": "AxiomProofs.Recompile.RV64.exec_charge",
+    "rv64_lower": "AxiomProofs.Recompile.RV64.lower",
+    "rv64_minimum": "AxiomProofs.Recompile.RV64.minimum",
+    "rv64_recompile_emit": "AxiomProofs.Recompile.RV64.recompile_emit",
+    "rv64_recompile_iff": "AxiomProofs.Recompile.RV64.recompile_iff",
+    "rv64_recompile_sound": "AxiomProofs.Recompile.RV64.recompile_sound",
     "print_lower": "AxiomProofs.Recompile.Wasm.Wide.Print.lower",
     "print_write_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.write_eq",
     "print_payload_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.payload_eq",
@@ -192,6 +202,18 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "rv64_bounds": {
+    "scope": "Each fixed Mask cutoff, original form, scratch contract and spare k. All finite sequences of ADDI a1,x0,i, SLT a0,a0,a1 and SLTI a0,a0,i with signed 12-bit i satisfying AxiomProofs.Recompile.RV64.Meets.",
+    "metric": "uncompressed block bytes",
+    "pair_dead": {"baseline": 8, "U": 4, "L": 4, "gap": 0, "witness": "single"},
+    "pair_live": {"baseline": 8, "U": 8, "L": 8, "gap": 0, "witness": "pair"},
+    "single_either": {"baseline": 4, "U": 4, "L": 4, "gap": 0, "witness": "single"},
+    "status": "Proved optima for this instruction subset. Exactly four bytes per consumed model step.",
+    "search_budget": "One bounded lift and one liveness choice. Structural lower bound over arbitrary lengths.",
+    "evidence": ["rv64_exec_emit", "rv64_exec_charge", "rv64_lower", "rv64_minimum", "rv64_recompile_sound"],
+    "reproduce": "targeted_checks.passed and RecompileRV64.md",
+    "unknown": ["general RV64 minimum", "liveness inference", "hardware latency", "host peak memory", "energy", "area"]
+  },
   "print_bounds": {
     "scope": "Fixed IntSum t, exact Wasm.body t plus end, all Built constructions from empty with cons and append.",
     "metric": "Logical payload list cells, one per cons plus left length per append",
@@ -344,6 +366,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64": {
+      "entry": "Recompile.RV64.recompile", "lifter": "Recompile.RV64.lift", "interpreter": "Recompile.RV64.exec",
+      "inputs": "Owned aligned little-endian pair or single block, at most 8 bytes. Mask cutoff [-64,63], sign-extended i32 a0, arbitrary 64-bit a1.",
+      "observation": "Fallthrough a0, spare fuel and a1 when live. Caller supplies liveness. No PC, timing, asynchronous traps or surrounding code proof.",
+      "budget": "Require original fuel, k+2 for pair or k+1 for single. Preserve k. Corresponding VM k+6 with 3 or more slots. No execution authority.",
+      "evidence": ["rv64_immediate_low", "rv64_lift_emit", "rv64_emit_lift", "rv64_recompile_emit", "rv64_recompile_iff"]
+    },
     "print": {
       "entry": "Recompile.Wasm.Wide.Print.recompile",
       "inputs": "Scan grammar, 155 bytes, 41 narrow leaves or standalone wide literal. Fresh VM entry.",
@@ -475,6 +504,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileRV64.md, QEMU 10.2.1 virt, 128 cutoffs x 5 signed i32 inputs x 2 forms", "bounded_cases": 1280, "passed": 1280, "a1_differences": 640, "signedness_controls": 3, "lift_refusals": 11, "pair_bytes_total": 1024, "single_bytes_total": 512},
     {"fixture": "RecompileWasmPrint.md, Node v26.13.1, two chain directions, six signed pairs", "bounded_cases": 484, "passed": 484, "engine_valid": 476, "local_success": 474, "grid_cases": 472, "grid_original_cells": 655582, "grid_accumulator_cells": 29962, "extra_controls": 12},
     {"fixture": "RecompileHosted.md, Node v26.13.1, 27 pairs, 6 inputs, 5 caps, 4 allowances, both veto outcomes", "bounded_cases": 6480, "passed": 6480, "refused": 2856, "reference": 2466, "committed": 579, "retried": 579, "peak_cases": 810, "reference_only_fits": 25, "trial_only_fits": 34},
     {"fixture": "RecompileNeural.md, Node v26.13.1, D=2, 243 pairs, 21 samples each", "bounded_cases": 5103, "passed": 5103, "before_bits": 27972, "after_bits": 13680, "stream_refusals": 8, "binary32_numeric_differences": 48, "counterexample": {"t": 0, "a": 3, "b": -2, "x": 5592407, "twin": 2796203, "single": 2796203.5}},
@@ -499,6 +529,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileRV64.lean | python3 -c \"$(sed -n '/^```python$/,/^```$/p' spec/RecompileRV64.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmPrint",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmPrint.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmPrint.lean",
@@ -573,10 +608,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The narrow Wasm printer meets both logical cell bounds and passed replay. Switch to a minimal RV64 exit. Keep review replay pinned.",
+  "switch": "RV64I mask bounds meet for both scratch contracts and QEMU replay passed. Switch to hosted preflight costs before runtime integration. Keep Wasm and review policies pinned.",
   "next": [
-    "Check an owned minimal RV64 fixture against shared IR and an independent emulator. Specify observable machine state, overflow behavior and budget assumptions before runtime integration.",
+    "Bound hosted Neural decoding and prefix replay work including refusals, separately from execution and retry budgets.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
-    "Bound hosted preflight separately from execution and retry costs before any runtime integration. See RecompileAdmission.md."
+    "Before extending the RV64 exit to runtime placement, validate caller scratch use and fallthrough assumptions on a bounded continuation."
   ]
 }

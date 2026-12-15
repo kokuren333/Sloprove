@@ -14,6 +14,7 @@ import AxiomLang.RecompileMask
 import AxiomLang.RecompileNeural
 import AxiomLang.RecompilePareto
 import AxiomLang.RecompilePrefix
+import AxiomLang.RecompileRV64
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
