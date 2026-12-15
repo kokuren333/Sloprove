@@ -820,3 +820,206 @@ theorem equalBalance (r : Raw) (k : Nat) (c : Cell v) (xs : List Cmd)
 #print axioms equalBalance
 #print axioms indistinguishable
 end AxiomVM.Kernel.SingleIssuer.Checkpoint
+
+namespace AxiomVM.Kernel.SingleIssuer.Checkpoint.Image
+open AxiomLang
+variable {v : List Value}
+set_option maxRecDepth 10000
+set_option maxHeartbeats 4000000
+set_option synthInstance.maxSize 512
+
+-- The image supplies no spending rights. The live cell owns the checked session.
+def fields (x : KernelState) :=
+  (x.ready,x.finished,x.trapped,x.boxes,[x.capacity,x.maxChannels,
+   x.maxProcesses,x.maxCode,x.maxEnv,x.maxStackLimit,x.maxCaps])
+
+theorem exactImage (x y : KernelState) : fields x = fields y ↔ x = y := by
+  cases x; cases y; simp [fields]
+
+def selectCmd (c : Cell v) (g : Nat) (x : KernelState) : Cmd :=
+  match c with
+  | .active s =>
+    if g = s.rev ∧ fields x = fields s.cur.bs.rs.st then .call (.resume g)
+    else .restart
+  | _ => .restart
+
+def restoreCall (r : Raw) (k : Nat) (c : Cell v) (g : Nat) (x : KernelState) :=
+  step r k c (selectCmd c g x)
+
+theorem refused (r : Raw) (k : Nat) (s : Bank v) (g : Nat) (x : KernelState)
+    (bad : g ≠ s.rev ∨ x ≠ s.cur.bs.rs.st) :
+    restoreCall r k (.active s) g x = {cell := .active s} := by
+  have h : ¬ (g = s.rev ∧ x = s.cur.bs.rs.st) := by
+    rintro ⟨a,b⟩
+    exact bad.elim (· a) (· b)
+  simp [restoreCall,selectCmd,exactImage,h,step]
+
+-- The same image run under the scheduler yields the recorded result and charge.
+theorem connected (r : Raw) (k : Nat) (s : Bank v) (x : KernelState)
+    (ok : fields x = fields s.cur.bs.rs.st) :
+    let n := cost s.cur
+    let z := runBudget n 1 n x
+    z.1.finished = (s.cur.p.pid,v)::x.finished ∧ z.2 = n ∧
+    restoreCall r k (.active s) s.rev x =
+      ⟨.sealed v (s.fuel-z.2),0,z.2,0,[v]⟩ := by
+  obtain rfl := (exactImage _ _).mp ok
+  have h := completes s.cur
+  change (finish s.cur).1.finished = _ ∧ (finish s.cur).2 = _ ∧
+    restoreCall _ _ _ _ _ = ⟨.sealed v (s.fuel-(finish s.cur).2),0,(finish s.cur).2,0,[v]⟩
+  exact ⟨h.2.1,h.2.2,by simp [restoreCall,selectCmd,step,(finalCall s).1,emitted,h.2.2]⟩
+
+theorem across (r : Raw) (k f : Nat) (xs ys : List Cmd) (g : Nat) (x : KernelState) :
+    let a := run r k (.fresh (v:=v) f) xs
+    let b := restoreCall r k a.cell g x
+    let d := run r k b.cell ys
+    left d.cell + (a.audit+b.audit+d.audit) + (a.work+b.work+d.work) = f ∧
+    record d.cell = a.commits ++ b.commits ++ d.commits ∧
+    (a.commits ++ b.commits ++ d.commits).length ≤ 1 := by
+  let a := run r k (.fresh (v:=v) f) xs
+  have h := checkpoint (v:=v) r k f xs (selectCmd a.cell g x :: ys)
+  dsimp only [run,restoreCall,a] at h ⊢
+  simp only [List.append_assoc,Nat.add_assoc] at h ⊢
+  exact ⟨h.1,h.2.1,Nat.le_trans h.2.2.1 h.2.2.2.1⟩
+
+-- A failed check leaves an identical VM image. Old revision fails;
+-- even a relabelled image only runs against the new, charged balance.
+theorem chargedImage (r : Raw) (k : Nat) (s : Bank v) (a : Change s)
+    (fail : a.event = .failed) :
+    let x := s.cur.bs.rs.st
+    a.next.cur.bs.rs.st = x ∧
+    restoreCall r k (.active a.next) s.rev x = {cell := .active a.next} ∧
+    restoreCall r k (.active a.next) a.next.rev x =
+      ⟨.sealed v (s.fuel-a.audit-cost s.cur),0,cost s.cur,0,[v]⟩ := by
+  obtain ⟨c,_,w⟩ := a.saved fail
+  have l := a.ledger
+  have e : a.next.fuel = s.fuel-a.audit := by omega
+  refine ⟨by rw [c],refused _ _ _ _ _ (.inl (by rw [a.stamp]; omega)),?_⟩
+  simp [restoreCall,selectCmd,c,step,(finalCall a.next).1,emitted,e]
+
+def probe (r : Raw) (v : List Value) (f k : Nat) (xs : List Cmd) (b q : Nat) :=
+  let a := run r k (.fresh (v:=v) f) (.issue::xs)
+  match a.cell with
+  | .active s =>
+    let x := s.cur.bs.rs.st
+    let t := step r k a.cell (.call (.rehold s.rev b q))
+    let bad := restoreCall r k t.cell s.rev x
+    let good := restoreCall r k bad.cell (s.rev+1) x
+    let again := restoreCall r k good.cell (s.rev+1) x
+    some (a.audit+t.audit,a.work+good.work,left again.cell,bad.commits,good.commits,again.commits)
+  | _ => none
+
+example : probe tiny zeroStack 3 1 [] 0 0 = some (2,1,0,[],[zeroStack],[]) := by rfl
+example : probe plus three 10 2 [.call (.rehold 0 9 1)] 1 2 =
+    some (5,3,2,[],[three],[]) := by rfl
+
+-- Same revision and expected result, different remaining code.
+def swapped :=
+  let a := step plus 2 (.fresh (v:=three) 10) .issue
+  let x := artifactState [.pushInt 3,.pushInt 0,.add]
+  ((bootSession x).isSome,(restoreCall plus 2 a.cell 0 x).commits,
+    left (restoreCall plus 2 a.cell 0 x).cell)
+example : swapped = (true,[],7) := by rfl
+#eval probe tiny zeroStack 3 1 [] 0 0
+#eval probe plus three 10 2 [.call (.rehold 0 9 1)] 1 2
+#eval swapped
+#print axioms exactImage
+#print axioms refused
+#print axioms connected
+#print axioms across
+#print axioms chargedImage
+end AxiomVM.Kernel.SingleIssuer.Checkpoint.Image
+
+namespace AxiomVM.Kernel.SingleIssuer.Checkpoint.Image.Discard
+open AxiomLang
+variable {v : List Value}
+
+-- A losing computation ran from the same cell but its state was discarded.
+-- Publishing its response is a separate decision from spending its fuel.
+structure Batch where
+  losing : List Cmd
+  publish : Bool
+  retained : List Cmd
+
+structure Log (v : List Value) where
+  cell : Cell v
+  checks : Nat := 0
+  work : Nat := 0
+  outputs : Nat := 0
+  lost : Nat := 0
+  leaked : Nat := 0
+
+def traceB (r : Raw) (k : Nat) (c : Cell v) : List Batch → Log v
+  | [] => ⟨c,0,0,0,0,0⟩
+  | b :: bs =>
+    let a := run r k c b.losing
+    let w := run r k c b.retained
+    let z := traceB r k w.cell bs
+    let n := if b.publish then a.commits.length else 0
+    ⟨z.cell,a.audit+w.audit+z.checks,a.work+w.work+z.work,
+     n+w.commits.length+z.outputs,a.audit+a.work+z.lost,n+z.leaked⟩
+
+theorem discrepancy (r : Raw) (k : Nat) (c : Cell v) (bs : List Batch) :
+    let z := traceB r k c bs
+    left z.cell + z.checks + z.work = left c + z.lost ∧
+    (record c).length + z.outputs = (record z.cell).length + z.leaked := by
+  induction bs generalizing c with
+  | nil => simp [traceB]
+  | cons b bs ih =>
+    have h := ih (run r k c b.retained).cell
+    have f := (many r k c b.retained).1
+    have e := congrArg List.length (many r k c b.retained).2.2.1
+    rw [List.length_append] at e
+    dsimp only [traceB] at h ⊢
+    constructor <;> omega
+
+theorem balanced (r : Raw) (k f : Nat) (bs : List Batch) :
+    let z := traceB r k (.fresh (v:=v) f) bs
+    (left z.cell + z.checks + z.work = f ∧ z.outputs = (record z.cell).length) ↔
+      z.lost = 0 ∧ z.leaked = 0 := by
+  have h := discrepancy r k (.fresh (v:=v) f) bs
+  dsimp only at h
+  rw [show left (Cell.fresh (v:=v) f) = f by rfl,
+      show (record (Cell.fresh (v:=v) f)).length = 0 by rfl,Nat.zero_add] at h
+  dsimp only
+  constructor <;> intro p <;> constructor <;> omega
+
+def counts (z : Log v) :=
+  (z.checks,z.work,left z.cell,z.outputs,(record z.cell).length,z.lost,z.leaked)
+
+def race (publish : Bool) :=
+  counts (traceB tiny 0 (.fresh (v:=zeroStack) 2)
+    [⟨[],false,[.issue]⟩,⟨[finish0],publish,[finish0]⟩])
+
+example : race true = (1,2,0,2,1,1,1) := by rfl
+example : race false = (1,2,0,1,1,1,0) := by rfl
+
+def small (discard : Bool) :=
+  let fail := Cmd.call (.rehold 0 0 0)
+  counts (traceB tiny 1 (.fresh (v:=zeroStack) 3)
+    [⟨[],false,[.issue]⟩,if discard then ⟨[fail],false,[finish0]⟩
+      else ⟨[],false,[fail,finish0,endAt 1]⟩])
+
+example : small true = (2,1,1,1,1,1,0) := by rfl
+example : small false = (2,1,0,1,1,0,0) := by rfl
+
+def large (discard : Bool) :=
+  counts (traceB plus 2 (.fresh (v:=three) 10)
+    [⟨[],false,[.issue,.call (.rehold 0 9 1)]⟩,
+     if discard then ⟨[badCap],false,[endAt 1]⟩
+     else ⟨[],false,[badCap,endAt 1,endAt 2]⟩])
+
+example : large true = (5,3,4,1,1,2,0) := by rfl
+example : large false = (5,3,2,1,1,0,0) := by rfl
+
+-- Zero discrepancies do not imply that the retry allowance was preserved.
+def freeRetry :=
+  let a := step tiny 1 (.fresh (v:=zeroStack) 2) .issue
+  let cmd := Cmd.call (.rehold 0 9 0)
+  let z := traceB tiny 1 a.cell [⟨[cmd],false,[]⟩]
+  (counts z,slots z.cell,slots (step tiny 1 a.cell cmd).cell)
+
+example : freeRetry = ((0,0,1,0,0,0,0),1,0) := by rfl
+
+#print axioms discrepancy
+#print axioms balanced
+end AxiomVM.Kernel.SingleIssuer.Checkpoint.Image.Discard

@@ -52,6 +52,54 @@ theorem exactRun (r : Raw) (q t b : Nat) :
 
 #print axioms origin
 #print axioms exactRun
+
+/-- At quantum one the third instruction changes a pending product into
+    a completed signed result, even if one operand is zero. -/
+theorem mulCompletion (x y : Int) (h : x.natAbs + y.natAbs ≤ 17) :
+    let report := fun b => (sessionRunRaw 1 3 b (.mul (.litInt x) (.litInt y))).map
+      (fun p => (p.2, p.1.ready.length, p.1.finished, p.1.trapped))
+    report 2 = some (2, 1, [], []) ∧
+    report 3 = some (3, 0, [(1, [.int (x*y)])], []) := by
+  have w : x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+  dsimp only
+  rw [exactRun, exactRun]
+  simp only [checkClosedWeighted, Raw.weight, sessionCap, w, ite_true]
+  exact ⟨rfl, rfl⟩
+
+#print axioms mulCompletion
+
+/-- Exact completion or rejection for the signed literal cases of runAdd. -/
+theorem addReport (x y : Int) (t : Nat) :
+    (sessionRunRaw 8 (t+1) 64 (.add (.litInt x) (.litInt y))).map
+      (fun p => (p.2, p.1.ready, p.1.finished, p.1.trapped)) =
+    if x.natAbs + y.natAbs ≤ 17 then some (3, [], [(1, [.int (x+y)])], [])
+    else none := by
+  rw [exactRun]
+  split
+  · have w : x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp only [checkClosedWeighted, Raw.weight, sessionCap, w, ite_true]
+    have idle (st : KernelState) (hr : st.ready = []) (n b : Nat) :
+        runBudget 8 n b st = (st, 0) := by
+      induction n with
+      | zero => rfl
+      | succ n ih =>
+        cases b with
+        | zero => rfl
+        | succ k => simp [runBudget, tick, tickUsed, hr, ih]
+    let st := artifactState [.pushInt x, .pushInt y, .add]
+    have done : runBudget 8 (t+1) 64 st = (tick 8 st, 3) := by
+      rw [runBudget]
+      rw [idle _ (by rfl)]
+      rfl
+    change some ((runBudget 8 (t+1) 64 st).2, (runBudget 8 (t+1) 64 st).1.ready,
+      (runBudget 8 (t+1) 64 st).1.finished, (runBudget 8 (t+1) 64 st).1.trapped) = _
+    rw [done]
+    rfl
+  · have w : ¬ x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp [checkClosedWeighted, Raw.weight, sessionCap, w]
+
+#print axioms addReport
+
 end RawRunOrigin
 
 namespace RawRunOrigin
@@ -71,4 +119,69 @@ theorem swappedReport :
   decide
 
 #print axioms swappedReport
+end RawRunOrigin
+
+namespace RawRunOrigin
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+/-- A fresh Raw run cannot return the zero process limit of direct boot probe 16. -/
+theorem rawProcessLimit (r : Raw) (q t b : Nat) (out : KernelState × Nat)
+    (h : sessionRunRaw q t b r = some out) : out.1.maxProcesses = 1 := by
+  have keep (n fuel : Nat) (st : KernelState) :
+      (runBudget q n fuel st).1.maxProcesses = st.maxProcesses := by
+    induction n generalizing fuel st with
+    | zero => rfl
+    | succ n ih =>
+      cases fuel with
+      | zero => rfl
+      | succ k =>
+        rw [runBudget]
+        exact (ih _ _).trans (tick_spawnBounds _ st).1
+  rw [exactRun] at h
+  cases hc : (checkClosedWeighted sessionCap .int r).bind compile with
+  | none => simp [hc] at h
+  | some code =>
+    rw [hc] at h
+    cases h
+    exact keep t b (artifactState code)
+
+#print axioms rawProcessLimit
+end RawRunOrigin
+
+namespace RawRunOrigin
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+/-- Fresh integer addition and multiplication share an exact admission boundary,
+    even if the result cancels or one factor is zero. -/
+theorem binaryAdmission (x y : Int) (q t b : Nat) :
+    let accepted := decide (x.natAbs + y.natAbs ≤ 17)
+    (sessionRunRaw q t b (.add (.litInt x) (.litInt y))).isSome = accepted ∧
+    (sessionRunRaw q t b (.mul (.litInt x) (.litInt y))).isSome = accepted := by
+  rw [exactRun, exactRun]
+  by_cases h : x.natAbs + y.natAbs ≤ 17
+  · have w : x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp only [checkClosedWeighted, Raw.weight, sessionCap, w, ite_true, decide_eq_true h]
+    exact ⟨rfl, rfl⟩
+  · have w : ¬ x.natAbs + 1 + (y.natAbs + 1) + 1 ≤ 20 := by omega
+    simp [checkClosedWeighted, Raw.weight, sessionCap, w, h]
+
+#print axioms binaryAdmission
+end RawRunOrigin
+
+namespace RawRunOrigin
+open AxiomLang AxiomVM AxiomVM.Kernel
+
+/-- The signed product in mulCompletion fits the wire format without narrowing. -/
+theorem mulWire (x y : Int) (h : x.natAbs + y.natAbs ≤ 17) :
+    (x*y).natAbs ≤ 72 ∧ packValue (.int (x*y)) = some (.int64 (x*y)) := by
+  have bound : (x*y).natAbs ≤ 72 := by
+    rw [Int.natAbs_mul]
+    have m := Nat.mul_le_mul h h
+    generalize x.natAbs = a, y.natAbs = b at *
+    rcases Nat.le_total a b with e | e <;>
+      obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le e <;>
+      simp only [Nat.mul_add, Nat.mul_comm] at m ⊢ <;> omega
+  exact ⟨bound, by simp only [packValue, ite_eq_left (show -(2^63) ≤ x*y ∧ x*y < 2^63 by omega)]⟩
+
+#print axioms mulWire
 end RawRunOrigin
