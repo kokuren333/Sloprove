@@ -34,6 +34,11 @@
       "Schedule.change_byteOK",
       "Schedule.publish_byteOK",
       "Schedule.stale_retry",
+      "Schedule.stride_excess",
+      "Schedule.scores_reset",
+      "Schedule.learned_checked",
+      "Schedule.learned_retry",
+      "Schedule.learned_last",
       "Schedule.ordered_once",
       "Schedule.bounded_wait",
       "Schedule.guarded_step"
@@ -42,6 +47,7 @@
     "rolling_scope": "With an exact previous count, seven or six shared samples and signed byte changes, two or four fresh compact blocks give the next count in the abstract attempt model. The stride two residual is in [0,6], adjacent intermediates in [0,7] and final count in [0,8]. A fresh mask sum followed by a stride two update spends two available credits. Rejection preserves committed state. A mask sum retry after a final credit low bit mismatch exhausts the last credit exactly once.",
     "lifecycle_scope": "Assume a staged option, supplied trial outcomes and immutable windows indexed by job and position. An abstract setting change or checked publication with credit preserves cacheOK. A valid seed denotes an active job with cursor in 1..16 and exact last committed count. Disable clears both seeds, off publications cannot seed, failed activation preserves undo and restoration consumes it. After restore the first unsuspended publication per job ignores stale data. Full sums of fresh single or pair blocks on signed bytes equal intent. Dispatch timing and C representation are outside the proof.",
     "byte_scope": "In the abstract model, a width eight encoding is in [0,255] with population equal to alerts. Given an exact encoding and seven or six shared samples, one or two fresh single blocks on signed incoming bytes produce the next encoding. byteOK extends cacheOK with the ordered byte at the last committed position or zero for invalid entries. Changes and checked publications preserve this invariant. Unequal ordered bits veto even a correct count and retry once. No proof of C shifts, dispatch or costs.",
+    "learning_scope": "For any score and available credit the abstract checked step commits the intended count once. With an exact optional rolling candidate the retry flag equals the injected fault. For 15 positive strides from zero spanning at most 30, the recovered last position determines the bounded sum of stride excesses. Disable and undo reset both scores. Failed activation while off preserves them. No proof of measured profitability, C profile generation or controller refinement.",
     "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {
@@ -110,8 +116,26 @@
         "transition_counter_bytes": 12,
         "undo_available_after_restore": false
       },
-      "fixed_modes": ["f", "a", "b", "i", "e", "k"],
-      "adaptive_modes_when_enabled": ["w", "r", "n"],
+      "fixed_modes": ["f", "a", "b", "i", "e", "k", "o", "v"],
+      "adaptive_modes_when_enabled": ["w", "r", "n", "y"],
+      "learning": {
+        "mode": "y",
+        "requires_active": true,
+        "excluded_profiles": ["l"],
+        "bytes_per_job": 1,
+        "score": "last complete learning replay final start minus 15",
+        "range_inclusive": [0, 15],
+        "reuse_if_at_most": 11,
+        "cold": 0,
+        "clear_on_active_change": true,
+        "plans_by_reuse_mask": ["f", "o", "v", "e"],
+        "series": {
+          "profiles": "djgd",
+          "lengths": [[4, 4, 4, 4], [16, 16, 64, 16]],
+          "before_first_g": "XZU for y only",
+          "fault": "last g at P"
+        }
+      },
       "control_bytes": 2,
       "quantum": 4,
       "signed_bytes_per_stream": 38,
@@ -119,7 +143,8 @@
       "strides": [1, 2, 3],
       "reuse_strides_when_tracking": {
         "a": [1], "b": [1], "i": [1], "w": [1],
-        "e": [1, 2], "r": [1, 2], "k": [1, 2], "n": [1, 2]
+        "e": [1, 2], "r": [1, 2], "k": [1, 2], "n": [1, 2],
+        "o": [1, 2], "v": [1, 2], "y": [1, 2]
       },
       "compact_calls_per_count": {"full": 8, "stride_one": 2, "stride_two": 4},
       "reference_calls_per_retry": 8,
@@ -139,6 +164,7 @@
       "injected_fault_job": 0,
       "injected_fault_ordinal_zero_based": {"uppercase": 7, "digit": 15},
       "digit_modes_from_zero": "fabiewr?kn",
+      "final_credit_letter_modes": {"x": "o", "h": "v", "z": "y"},
       "refused_digit": 7,
       "retries_per_window_max": 1
     }

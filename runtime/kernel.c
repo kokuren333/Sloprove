@@ -144,7 +144,10 @@ static const char *change(Extension *slot, unsigned char cmd) {
     slot->can_revert=cmd!='r';
     slot->active=next;
     if(slot==&scheduler) return next ? "scheduler on" : "scheduler off";
-    if(slot==&rolling) return next ? "rolling on" : "rolling off";
+    if(slot==&rolling) {
+        excess[0]=excess[1]=0;
+        return next ? "rolling on" : "rolling off";
+    }
     return next ? "monitor on" : "monitor off";
 }
 
@@ -183,6 +186,9 @@ static const char *compare_windows(unsigned char profile, unsigned char mode) {
     if(mode>='0' && mode<='9') {
         mode="fabiewr?kn"[mode-'0'];
         fault=WINDOWS-1;
+    } else if(mode=='x' || mode=='h' || mode=='z') {
+        mode=mode=='x' ? 'o' : mode=='h' ? 'v' : 'y';
+        fault=WINDOWS-1;
     } else if(mode>='A' && mode<='Z') {
         mode+='a'-'A';
         fault=7;
@@ -193,6 +199,14 @@ static const char *compare_windows(unsigned char profile, unsigned char mode) {
     case 'b': plan=ROLL_B; break;
     case 'i': plan=BOTH; break;
     case 'e': plan=BOTH|TWO; break;
+    case 'o': plan=ROLL_A|TWO; break;
+    case 'v': plan=ROLL_B|TWO; break;
+    case 'y':
+        if(!rolling.active || profile=='l') return "refused";
+        plan=LEARN|TWO;
+        if(excess[0]<=REUSE_LIMIT) plan|=ROLL_A;
+        if(excess[1]<=REUSE_LIMIT) plan|=ROLL_B;
+        break;
     case 'k': plan=BOTH|TWO|BITS; break;
     case 's':
         if(profile!='l' || fault!=WINDOWS || !rolling.active) return "refused";
@@ -217,6 +231,7 @@ static void console(void) {
         "l phases yield at 12 / active w,r,n run X12 Z14 U16 / ls stale n at C\n"
         "f full,a A,b B,i both,e both strides,w adaptive,r adaptive both strides\n"
         "k fixed bits,n adaptive bits / fixed quantum 4\n"
+        "o,v both strides A,B / y learn next plan (active, except l) / x,h,z veto P\n"
         "uppercase corrupts H / 012345689 for fabiewrkn corrupt P\n");
     for (;;) {
         say("> ");

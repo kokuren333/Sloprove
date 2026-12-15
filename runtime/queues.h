@@ -10,13 +10,19 @@ static const signed char samples[2][LAST+WIDTH]={
 
 /* Job bits select the caches. TWO accepts a second stride. ADAPT
    suspends a job after two consecutive misses until its next group. */
-enum { FULL=0, ROLL_A=1, ROLL_B=2, BOTH=3, TWO=4, ADAPT=8, BITS=16, STALE=32 };
+enum { FULL=0, ROLL_A=1, ROLL_B=2, BOTH=3, TWO=4, ADAPT=8, BITS=16, STALE=32,
+       LEARN=64 };
+/* Last completed learning replay only. No count, sample or valid seed
+   survives a call. Cold starts try both strides on both jobs. */
+static unsigned char excess[2];
+enum { REUSE_LIMIT=11 };
 typedef struct {
     unsigned char adjacent, count, resume, gap, bits;
 } Cache;
 _Static_assert(sizeof(Cache)==5, "rolling state budget");
 
-static unsigned position(unsigned profile, unsigned job, unsigned i) {
+__attribute__((always_inline)) static inline unsigned position(
+        unsigned profile, unsigned job, unsigned i) {
     switch(profile) {
     case 'g': return 2*i;
     case 'm': return job ? 2*i : i;
@@ -263,6 +269,17 @@ static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigne
     require(next[0]==WINDOWS && next[1]==WINDOWS);
     require(replay.retries==(fault<WINDOWS || (plan&STALE)) &&
             replay.low==(monitor.active ? 12u : 0u));
+    if(plan&LEARN) {
+        /* For these immutable starts, sum(stride - 1) telescopes to
+           the final accepted start minus its ordinal. Observe even
+           when recomputing. A private retry adds no observation. */
+        for(unsigned j=0;j<2;j++) {
+            unsigned i=WINDOWS-1;
+            unsigned extra=position(profile,j,i)-i;
+            require(extra<=WINDOWS-1);
+            excess[j]=extra;
+        }
+    }
 }
 
 static void show_queues(unsigned char cmd, unsigned char mode) {
@@ -271,6 +288,9 @@ static void show_queues(unsigned char cmd, unsigned char mode) {
         put(mode);
         say(" slides="); num(replay.slides[0]); put(','); num(replay.slides[1]);
         say(" doubles="); num(replay.doubles[0]); put(','); num(replay.doubles[1]);
+        if(mode=='y' || mode=='Y' || mode=='z') {
+            say(" excess="); num(excess[0]); put(','); num(excess[1]);
+        }
         if(cmd=='l') {
             say(" X12="); num(replay.transitions[0]);
             say(" Z14="); num(replay.transitions[1]);

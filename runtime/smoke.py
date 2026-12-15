@@ -186,23 +186,35 @@ ADAPTIVE = "wrn"
 DIGITS = dict(zip("012345689", "fabiewrkn"))
 
 
-def rolling_result(keys, counts, state, monitored=True):
-    """Select full Lean sums by absolute start. Predict slide attempts
-    separately from counts, including the rejected attempt at H or P."""
+def window_starts(profile):
     dense = list(range(16))
     gaps = list(range(0, 32, 2))
     isolated = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]
     paired = [0, 1, 2, 4] + list(range(6, 18))
-    starts = {
+    return {
         "d": [dense, dense], "g": [gaps, gaps], "m": [dense, gaps],
         "p": [dense[:9] + list(range(10, 23, 2)), gaps[:9] + list(range(17, 24))],
         "t": [isolated, isolated], "u": [paired, paired],
         "j": [[0, 3, 6, 9, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30],
               [0, 2, 4, 6, 8, 10, 12, 14, 15, 16, 17, 18, 21, 24, 27, 30]],
-    }["p" if keys[0] == "l" else keys[0]]
+    }["p" if profile == "l" else profile]
+
+
+def excess_steps(profile):
+    return tuple(sum(b-a-1 for a, b in zip(row, row[1:])) for row in window_starts(profile))
+
+
+FINAL = {**DIGITS, "x": "o", "h": "v", "z": "y"}
+FINAL_KEY = {mode: key for key, mode in FINAL.items()}
+
+
+def rolling_result(keys, counts, state, monitored=True, *, prior=None):
+    """Select full Lean sums by absolute start. Predict slide attempts
+    separately from counts, including the rejected attempt at H or P."""
+    starts = window_starts(keys[0])
     lifecycle = keys[0] == "l"
-    final = keys[1].isdigit()
-    mode = DIGITS[keys[1]] if final else keys[1].lower()
+    final = keys[1] in FINAL
+    mode = FINAL[keys[1]] if final else keys[1].lower()
     fault = "P" if final else "H" if keys[1].isupper() else "-"
     if keys == "ls":
         mode, fault = "n", "C"
@@ -211,9 +223,13 @@ def rolling_result(keys, counts, state, monitored=True):
         check(len(offsets) == 16, "bad workload")
         expected.append([counts[job][i] for i in offsets])
         strides = [0] + [b-a for a, b in zip(offsets, offsets[1:])]
-        limit = 2 if mode in "erkn" else 1
+        limit = 2 if mode in "erknovy" else 1
         hits = [i for i in range(1, 16) if strides[i] <= limit]
-        if mode in ADAPTIVE and state[0]:
+        if mode == "y":
+            check(state[0] and not lifecycle and prior is not None, "missing learning history")
+            if prior[job] > 11:
+                hits = []
+        elif mode in ADAPTIVE and state[0]:
             # A pair of unsupported strides suppresses reuse through
             # the next seed. Derive intervals from the input alone.
             # A has published eight, B four at disable. Each completes
@@ -229,13 +245,14 @@ def rolling_result(keys, counts, state, monitored=True):
                     if i > seed and i in hits:
                         eligible.append(i)
             hits = eligible
-        elif mode not in ("i", "e", "k", "ab"[job]):
+        elif mode not in ("i", "e", "k", "ab"[job], "ov"[job]):
             hits = []
         slides.append(sum(1 << i for i in hits if strides[i] == 1))
         doubles.append(sum(1 << i for i in hits if strides[i] == 2))
     trace = queue_result("4", expected, False, monitored, fault=fault, lifecycle=lifecycle)
+    observed = " excess=%d,%d" % excess_steps(keys[0]) if mode == "y" else ""
     return (keys, f"{keys} slides={slides[0]},{slides[1]}"
-            f" doubles={doubles[0]},{doubles[1]}{trace[1:]}", state)
+            f" doubles={doubles[0]},{doubles[1]}{observed}{trace[1:]}", state)
 
 
 def test_rolling(cmd, counts):
@@ -367,6 +384,64 @@ def test_rolling(cmd, counts):
         best = min(FIXED, key=group.get)
         print(label, "best fixed", best, "lifecycle w,r,n minus fixed",
               [lifecycle[m] - group[best] for m in ADAPTIVE])
+
+    # Prior observations are explicit here. Fixed work, refusals and
+    # restaging must not teach. A real change, even inside l6, clears both.
+    def learned(keys, prior, state=enabled):
+        return rolling_result(keys, counts, state, prior=prior)
+
+    cold, mixed, sparse = (0, 0), (0, 15), (15, 15)
+    console_trace(cmd, [
+        ("dy", "refused", empty), *monitor, activate[0], ("gz", "refused", ready),
+        activate[1], learned("my", cold), work("ge", enabled), ("C", "refused", enabled),
+        ("ly", "refused", enabled), ("lz", "refused", enabled), (add, "staged", enabled),
+        work("gO", enabled), work("gV", enabled), ("dZ", "refused", enabled),
+        learned("pY", mixed), learned("gz", (7, 8)), learned("dz", sparse),
+        learned("gy", cold), ("X", "rolling off", disabled), ("dy", "refused", disabled),
+        ("Z", "trial failed", disabled), ("U", "rolling on", restored),
+        learned("gy", cold, restored), ("U", "refused", restored),
+        work("l6", restored), learned("jy", cold, restored), learned("my", sparse, restored),
+        ("X", "rolling off", disabled), activate[1], learned("dy", cold),
+        ("U", "rolling off", ready), ("dY", "refused", ready),
+        activate[1], learned("dy", cold),
+    ])
+
+    # First compare equal phases. Then hold doubles for longer to test
+    # amortization and retain the return to dense work in the comparison.
+    for lengths in ((4, 4, 4, 4), (16, 16, 64, 16)):
+        profiles = "".join(p*n for p, n in zip("djgd", lengths))
+        reset = sum(lengths[:2])
+        retry = sum(lengths[:3]) - 1
+        totals = {}
+        fixed = FIXED + "ov"
+        for mode in fixed + "y":
+            learning = mode == "y"
+            state = enabled if learning else empty
+            cases = monitor + (activate if learning else [])
+            ends = []
+            prior = cold
+            for i, profile in enumerate(profiles):
+                if learning and i == reset:
+                    cases += [("X", "rolling off", disabled), ("Z", "trial failed", disabled),
+                              ("U", "rolling on", restored)]
+                    state, prior = restored, cold
+                key = FINAL_KEY[mode] if i == retry else mode
+                cases.append(rolling_result(profile + key, counts, state, prior=prior))
+                prior = excess_steps(profile)
+                ends.append(len(cases)-1)
+            costs = console_trace(cmd, cases)
+            cumulative = list(accumulate(costs))
+            totals[mode] = [cumulative[i] for i in ends]
+            print("learning series", lengths, mode, "setup", sum(costs[:ends[0]]),
+                  "reset", costs[ends[reset-1]+1:ends[reset]], "total", cumulative[-1])
+        # Each competitor has run the entire prefix with one policy.
+        # A crossover must remain strictly ahead through the final d.
+        best = [min(fixed, key=lambda m: totals[m][i]) for i in range(len(profiles))]
+        margins = [cost - totals[m][i] for i, (cost, m) in enumerate(zip(totals["y"], best))]
+        last_loss = max((i for i, delta in enumerate(margins) if delta >= 0), default=-1)
+        sustained = last_loss+2 if last_loss+1 < len(profiles) else None
+        print("learning prefixes", lengths, "".join(best), "minus best fixed", margins,
+              "first sustained win", sustained)
 
 
 def test(console=False, interactive=False):

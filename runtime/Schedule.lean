@@ -465,6 +465,93 @@ theorem stale_retry (s : Committed) (pos : Nat) (xs : Batch) (w : ByteWindow)
   exact ⟨rejected _ _ _ _ _ (Or.inl veto),
     by rw [(retry_once s pos xs w.count _ (Or.inl veto) credit).1, same]⟩
 
+-- Per-job planning at fresh replay boundaries. Positive strides from
+-- start zero let the guest summarize all observations in one subtraction.
+theorem stride_excess (steps : List Nat) (forward : ∀ d ∈ steps, 0 < d)
+    (length : steps.length = 15) (fits : steps.sum ≤ 30) :
+    let extra := steps.sum - 15
+    extra = (steps.map (· - 1)).sum ∧ extra < 16 := by
+  have total : (steps.map (· - 1)).sum + steps.length = steps.sum := by
+    clear length fits
+    induction steps with
+    | nil => rfl
+    | cons d ds ih =>
+      have pos := forward d (by simp)
+      have rest := ih (fun x hx => forward x (by simp [hx]))
+      simp only [List.map_cons, List.sum_cons, List.length_cons]
+      omega
+  dsimp only
+  omega
+
+abbrev Scores := Bool → Fin 16
+
+def changeScores (s : Live) (scores : Scores) (request : Option Bool) (ok : Bool) : Scores :=
+  if (changeRoll s request ok).active = s.active then scores else fun _ => 0
+
+theorem scores_reset (s : Live) (scores : Scores) (on : s.active = true) :
+    let off := changeRoll s (some false) true
+    changeScores s scores (some false) true = (fun _ => 0) ∧
+    changeScores off scores (some true) false = scores ∧
+    changeScores off scores none true = (fun _ => 0) := by
+  simp [changeScores, changeRoll, on]
+
+-- A missing fast result denotes an unseeded window or a jump.
+-- Apply the injected fault after selecting the plan, even on a full sum.
+def learnedOffer (score : Fin 16) (xs : Batch) (fast : Option Int) (fault : Bool) : Int :=
+  let full := (xs.map mask.value).sum
+  let n := if score.val ≤ 11 then fast.getD full else full
+  if fault then (if n % 2 = 0 then n + 1 else n - 1) else n
+
+def learnedStep (s : Committed) (score : Fin 16) (pos : Nat) (xs : Batch)
+    (fast : Option Int) (fault : Bool) : Committed × Bool :=
+  let n := learnedOffer score xs fast fault
+  let first := attempt s pos xs n false
+  if n != alerts xs then (attempt first pos xs (xs.map mask.value).sum false, true)
+  else (first, false)
+
+theorem learned_checked (s : Committed) (score : Fin 16) (pos : Nat) (xs : Batch)
+    (fast : Option Int) (fault : Bool) (credit : s.cursor < 16) :
+    let t := learnedStep s score pos xs fast fault
+    t.1 = ⟨s.cursor + 1, pos, alerts xs⟩ ∧
+      16 - t.1.cursor + 1 = 16 - s.cursor := by
+  unfold learnedStep
+  dsimp only
+  split
+  · rename_i bad
+    exact retry_once s pos xs _ false (Or.inr (by simpa using bad)) credit
+  · rename_i good
+    simp at good
+    simp [attempt, good]
+    omega
+
+-- If available, the rolling count is supplied by an exact slide.
+-- Both branches then retry precisely on the injected low-bit error.
+theorem learned_retry (s : Committed) (score : Fin 16) (pos : Nat) (xs : Batch)
+    (fast : Option Int) (correct : ∀ n ∈ fast, n = alerts xs) (fault : Bool) :
+    (learnedStep s score pos xs fast fault).2 = fault := by
+  have choice : (if score.val ≤ 11 then fast.getD (alerts xs) else alerts xs) =
+      alerts xs := by
+    cases fast with
+    | none => simp
+    | some n => simp [correct n rfl]
+  have bad : (if alerts xs % 2 = 0 then alerts xs + 1 else alerts xs - 1) ≠ alerts xs := by
+    split <;> omega
+  cases fault <;> simp only [learnedStep, learnedOffer, batch_value, choice] <;> simp [bad]
+
+-- Observation reads the final publication, including a recovered one.
+theorem learned_last (s : Committed) (last : s.cursor = 15) (score : Fin 16)
+    (steps : List Nat) (forward : ∀ d ∈ steps, 0 < d)
+    (length : steps.length = 15) (fits : steps.sum ≤ 30)
+    (xs : Batch) (fast : Option Int) (correct : ∀ n ∈ fast, n = alerts xs) :
+    let t := learnedStep s score steps.sum xs fast true
+    let extra := t.1.position - 15
+    t.2 = true ∧ t.1.cursor = 16 ∧ t.1.count = alerts xs ∧
+      extra = (steps.map (· - 1)).sum ∧ extra < 16 := by
+  have final := (learned_checked s score steps.sum xs fast true (by omega)).1
+  dsimp only
+  rw [learned_retry s score steps.sum xs fast correct, final, last]
+  exact ⟨rfl, rfl, rfl, stride_excess steps forward length fits⟩
+
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []
   | [], _ :: _ | _ :: _, [] => none

@@ -11,6 +11,44 @@ python3 -B runtime/smoke.py
 python3 -B runtime/smoke.py --console
 ```
 
+## Learn a rolling policy across invocations
+
+This offline example stages the monitor and ROLL 8, trains on mixed
+strides, tries changing work, then disables, fails a trial and restores.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCmypYgzdygyXZUgyq' | python3 -B runtime/smoke.py --console
+```
+
+Use two adjacent ASCII keys per replay. The first chooses a pinned
+profile and the second selects the policy. Learning requires active
+ROLL 8 and accepts every rolling profile except the in-run lifecycle
+test `l`. Each invocation starts with two empty caches. The guest retains
+one volatile preference byte per job across learning invocations.
+
+| Command | Expected observation |
+| --- | --- |
+| `my` | Try two-stride reuse on both jobs. Record `excess=0,15`. |
+| `pY` | Reuse on A alone. Expect `slides=510,0 doubles=65024,0`, one H retry and `excess=7,8`. |
+| `gz` | Reuse on both again. Recover P once, with `low=12 commits=32` and `excess=15,15`. |
+| `dy` | Recompute both in full. Learn `excess=0,0` even while bypassing reuse. |
+| `gy` | Reuse on both and record `excess=15,15`. |
+| `XZUgy` | Clear preferences, preserve undo on the failed trial and restore cold. Both jobs seed afresh and report `doubles=65534,65534`, `undo=0`. |
+
+Each job has 15 positive strides starting from position zero. A step
+of one, two or three adds zero, one or two to its score. After both
+jobs finish, the guest obtains the sum from the last accepted start
+minus 15 using the immutable profile. The score is in 0–15. At the
+next `y`, a score through 11 selects fixed two-stride count reuse on
+that job. Higher scores select full recomputation. Zero is the cold
+default. Only `y` and its fault variants teach. A successful change of
+rolling activation clears both scores, including during `l6`.
+
+The [measured comparison](EVIDENCE.md) charges the learner for its
+own setup and `XZU`. It lost on four equal phases. It finished ahead
+on the longer doubles workload. The choice lags a phase change by
+one replay and treats jumps and uniform doubles with equal span alike.
+
 ## Change ROLL 8 while both jobs are running
 
 Try the ordered predicate cache with an error that preserves the count.
@@ -93,17 +131,21 @@ are preserved throughout.
 | `f` | Recompute every count with eight compact calls. |
 | `a`, `b`, `i` | Fixed stride-one reuse on A alone, B alone or both. Recompute elsewhere. |
 | `e` | Fixed stride-one and stride-two reuse on both jobs. |
+| `o`, `v` | As for `e` on A alone or B alone respectively. Recompute elsewhere. |
+| `y` | Use the previous per-job scores as described above. Requires active ROLL 8. Refused on `l`. |
 | `k` | Fixed stride-one and stride-two reuse with one predicate byte per job. |
 | `w`, `r` | Use the enabled extension on both jobs with stride one only or both strides respectively. Off recomputes all counts. |
 | `n` | Same as `r` with the predicate bytes. |
 | `s` | Only in `ls` with active ROLL 8. Inject the stale byte described above. |
-| Uppercase policy key except `S` | Same policy with a flipped low bit in A's eighth tentative count (H). |
+| Uppercase of `f a b i e o v y k w r n` | Same policy with a flipped low bit in A's eighth tentative count (H). |
 | `0` through `6` | Select `f a b i e w r` respectively and flip the low bit at A's final credit (P). |
 | `8`, `9` | Select `k` or `n` with the P error. `7` stays invalid. |
+| `x`, `h`, `z` | Select `o`, `v`, `y` respectively with the P error. These aliases are lowercase only. |
 
 Each job starts without a cached count. In the count-only plans, subtract
 the departing alert bit and add the entering one with two fresh compact
-calls at adjacent starts. At stride two, `e` and enabled `r` remove two
+calls at adjacent starts. At stride two, `e`, `o`, `v`, enabled `r` and
+the jobs selected for reuse by `y` remove two
 bits and add two using four fresh calls.
 
 In `k` and enabled `n`, bit zero is the oldest result. Subtract it,
@@ -116,7 +158,7 @@ five bytes of cache state, including a separate validity and position
 field because zero can represent a valid window.
 
 Unsupported strides require a full count. After
-two consecutive misses on a job, adaptive modes suspend reuse until its
+two consecutive misses on a job, `w`, `r` and `n` suspend reuse until its
 next group of eight windows. Resume with a full seed. Cache data lasts
 one replay. Only the checked count, including a successful reference
 retry, can seed the next window.
@@ -261,6 +303,12 @@ to intent. `push_exact`, `push_block` and `push_two_blocks` cover
 the shift arithmetic and fresh incoming calls given exact overlap.
 `change_byteOK` and `publish_byteOK` extend the two-job model with
 the ordered bytes. `stale_retry` covers a byte veto at equal count.
+`stride_excess` and `learned_last` relate the final recovered position
+to the bounded per-job score for 15 positive strides spanning at most
+30 from zero. `scores_reset` covers disable, failed activation and
+restore. `learned_checked` proves one intended publication with credit
+for any preference and optional candidate. `learned_retry` equates
+retry to fault injection when that candidate, if present, is exact.
 Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.
