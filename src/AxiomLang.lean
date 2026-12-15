@@ -31,9 +31,11 @@ import AxiomLang.RecompileRV64
 import AxiomLang.RecompileRV64Adaptive
 import AxiomLang.RecompileRV64Cooldown
 import AxiomLang.RecompileRV64Fair
+import AxiomLang.RecompileRV64Frame
 import AxiomLang.RecompileRV64Lifecycle
 import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileRV64Mixed
+import AxiomLang.RecompileRV64Predicate
 import AxiomLang.RecompileRV64Resume
 import AxiomLang.RecompileRV64Rolling
 import AxiomLang.RecompileRV64Schedule

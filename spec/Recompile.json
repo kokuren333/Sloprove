@@ -1,10 +1,32 @@
 {
-  "milestone": "Live FAIR 2 lifecycle with adaptive RV64 rolling selection",
-  "commit_title": "Verify RV64 rolling selection across live FAIR 2 policy changes",
+  "milestone": "Bounded chunk-independent admission through compact AxiomLang and adaptive RV64 replay",
+  "commit_title": "Verify bounded framing for compact AxiomLang RV64 replay",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "frame_feed_append": "AxiomProofs.Recompile.RV64.Predicate.feed_append",
+    "frame_feed_bound": "AxiomProofs.Recompile.RV64.Predicate.feed_bound",
+    "frame_overflow_preserves": "AxiomProofs.Recompile.RV64.Predicate.overflow_preserves",
+    "frame_finish_eq": "AxiomProofs.Recompile.RV64.Predicate.finish_eq",
+    "frame_finish_iff": "AxiomProofs.Recompile.RV64.Predicate.finish_iff",
+    "frame_receive_eq": "AxiomProofs.Recompile.RV64.Predicate.receive_eq",
+    "frame_receive_limit": "AxiomProofs.Recompile.RV64.Predicate.receive_limit",
+    "frame_framed_replay_eq": "AxiomProofs.Recompile.RV64.Predicate.framed_replay_eq",
+    "frame_framed_refused": "AxiomProofs.Recompile.RV64.Predicate.framed_refused",
+    "frame_framed_replay_sound": "AxiomProofs.Recompile.RV64.Predicate.framed_replay_sound",
+    "frame_framed_break_even": "AxiomProofs.Recompile.RV64.Predicate.framed_break_even",
+    "predicate_decode_iff": "AxiomProofs.Recompile.RV64.Predicate.decode_iff",
+    "predicate_infer_erase_exact": "AxiomProofs.Recompile.RV64.Predicate.infer_erase_exact",
+    "predicate_checkIntent_iff": "AxiomProofs.Recompile.RV64.Predicate.checkIntent_iff",
+    "predicate_accepted_intent": "AxiomProofs.Recompile.RV64.Predicate.accepted_intent",
+    "predicate_build_iff": "AxiomProofs.Recompile.RV64.Predicate.build_iff",
+    "predicate_accepted_recompile": "AxiomProofs.Recompile.RV64.Predicate.accepted_recompile",
+    "predicate_ready_iff": "AxiomProofs.Recompile.RV64.Predicate.ready_iff",
+    "predicate_refused_preserves": "AxiomProofs.Recompile.RV64.Predicate.refused_preserves",
+    "predicate_replay_sound": "AxiomProofs.Recompile.RV64.Predicate.replay_sound",
+    "predicate_break_even": "AxiomProofs.Recompile.RV64.Predicate.break_even",
+    "predicate_static_floor": "AxiomProofs.Recompile.RV64.Predicate.static_floor",
     "session_control": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_control",
     "session_add": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_add",
     "session_enable": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_enable",
@@ -728,6 +750,23 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_frame_bounds": {
+    "scope": "limits.rv64_frame. One receiver algorithm, all finite chunkings. Same predicate block bounds as rv64_predicate_bounds.",
+    "max_byte_transitions": {"U": 10, "L": 10, "gap": 0, "status": "Exact worst case for this receiver only. Apply feed_bound from reset to encode 7 followed by NUL."},
+    "adaptive_cost": {"metric": "Illustrative total for c submitted chunks, four pinned calls, cold clean then hot first veto as separate batches", "U": ["c+96","c+111"], "L": null, "gap": null, "status": "Feasible replay fixture only. Fixed comparator tested separately."},
+    "evidence": ["frame_feed_bound", "frame_receive_eq", "frame_receive_limit", "frame_framed_break_even", "predicate_static_floor"],
+    "reproduce": "RecompileRV64Frame.md and targeted_checks.passed",
+    "unknown": ["transport and allocation costs", "lifetime break-even", "image", "peak RAM", "latency", "energy", "area"]
+  },
+  "rv64_predicate_bounds": {
+    "scope": "limits.rv64_predicate and rv64_bounds.pair_dead. One versioned proposal per batch, exact original and one eligible rewrite.",
+    "block_bytes": {"baseline": 8, "U": 4, "L": 4, "gap": 0, "status": "Proved within rv64_bounds only"},
+    "trace_cost": {"metric": "Prices plus incremental admission, same units and accepted requests", "U": "min(pair baseline, adaptive total with admission)", "L": null, "gap": null},
+    "break_even": "Saved word charges must exceed setup, dispatch, validation, reuse, recovery and incremental admission. Fixed single body cost is a floor at equal word prices when permitted.",
+    "evidence": ["predicate_accepted_recompile", "rv64_minimum", "predicate_break_even", "predicate_static_floor"],
+    "reproduce": "RecompileRV64Predicate.md and targeted_checks.passed",
+    "unknown": ["actual admission price", "lifetime break-even", "tokens", "total image", "peak RAM", "latency", "energy", "area"]
+  },
   "rv64_session_bounds": {
     "scope": "limits.rv64_session. Identical 16+16 arrivals, samples, commands and veto per cold trace. C compact and R rolling in A,B order.",
     "peak_wait": {"scope": "Peer publications while a ready head remains unserved", "U": 2, "L": 2, "gap": 0, "evidence": ["session_wait", "session_wait_two"]},
@@ -1022,6 +1061,23 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_frame": {
+      "entry": "Recompile.RV64.Predicate.framedReplay",
+      "domain": "One finite frame of arbitrary byte chunks from reset, caller-owned end event and rv64_predicate contracts. Only finish can publish. Both outcomes reset. Refusal retains selector.",
+      "retained_payload_bytes": 9, "byte_transitions": 10, "nonempty_chunk_prefix": 10,
+      "excludes": ["boundary authenticity", "empty poll budget", "transport drain and allocation", "duplicate delivery", "guest execution"],
+      "evidence": ["frame_feed_bound", "frame_feed_append", "frame_receive_eq", "frame_receive_limit", "frame_finish_eq", "frame_finish_iff", "frame_overflow_preserves", "frame_framed_replay_eq", "frame_framed_refused", "frame_framed_replay_sound"]
+    },
+    "rv64_predicate": {
+      "entry": "Recompile.RV64.Predicate.replay",
+      "wire": "ASCII 1:i32:x<d with one decimal digit. Only 1:i32:x<7 admitted. Host plan transport separate.",
+      "source_bytes": 9, "prefix_limit": 10, "raw_nodes": 3, "raw_levels": 2, "inferCounted_units": 8,
+      "vm": {"integer_slots": 1, "stack": 3, "fuel": 6},
+      "domain": "1..8 fresh sign-extended i32 inputs in a0, arbitrary dead a1. Pair 930570003325b500 at fuel 2, single 13257500 at fuel 1. Observe ordered masks, count and zero spare.",
+      "state": "One Adaptive.State retained. Refuse whole batch unchanged on source or contract mismatch. A late veto clears the selector and executes the pair once.",
+      "excludes": ["external framing and allocation", "intent and liveness inference", "guest admission", "post-effect rollback", "OS isolation"],
+      "evidence": ["predicate_decode_iff", "predicate_infer_erase_exact", "predicate_checkIntent_iff", "predicate_accepted_intent", "predicate_build_iff", "predicate_accepted_recompile", "predicate_ready_iff", "predicate_refused_preserves", "predicate_replay_sound", "adaptive_counter_bounded", "adaptive_check_budget", "adaptive_veto_fallback", "adaptive_block_eq", "rv64_recompile_sound"]
+    },
     "rv64_session": {
       "entry": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.sessionTick",
       "replay": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.sessionRun",
@@ -1374,6 +1430,23 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Frame.md. Lean only. c is original partition length, 1..9.",
+      "partitions": 256, "refusals": 1024, "veto_recoveries": 1024, "alerts_per_accepted_batch": 2,
+      "mutations": ["NUL suffix","threshold 8","early end","1024 excess bytes then valid suffix"],
+      "modeled_refusal_cost": ["c+13","c+23","c+22","c+14"],
+      "order": ["adaptive cold","fixed compact","adaptive hot veto","fixed compact veto"],
+      "body_words": [5,4,6,5], "modeled_total": ["c+96","c+74","c+111","c+89"],
+      "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
+      "fixture": "RecompileRV64Predicate.md. Deterministic Lean and QEMU 10.2.1 block replay.",
+      "digits_decoded": 10, "digits_admitted": 1, "refusal_cases": 81, "qemu_register_pairs_matched": 24,
+      "inputs": [-8,6,7,8], "masks_each": [1,1,0,0], "count_each": 2,
+      "order": ["pair", "fixed single body", "adaptive cold", "adaptive hot with first veto"],
+      "body_words": [8,4,5,6], "illustrative_units_before_extra_admission": [80,40,74,89],
+      "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
       "fixture": "RecompileRV64Session.md. Signed arithmetic and encoded VM. Modeled units only.",
       "bounded_cases": 60, "passed": 60, "publications": 1920, "model_runs": 0, "order": ["CC","RR","RC","CR","feedback"],
       "staged_B4_11": [4328,2922,2958,4292,2764], "staged_B4_5": [4328,1926,2958,3296,2242], "staged_clean": [4328,1588,2958,2958,1720],
@@ -1582,6 +1655,17 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Frame",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Frame.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Frame.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Frame.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Frame.lean",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Predicate",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Predicate.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Predicate.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Predicate.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Predicate.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileRV64Predicate.lean | python3 -c \"$(sed -n '/^mask = /,/^cases = /p' spec/RecompileRV64.md | sed '$d'; sed -n '/^```python$/,/^```$/p' spec/RecompileRV64Predicate.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Session",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Session.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Session.lean",
@@ -1802,9 +1886,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Four settings changes cancel all bypasses and cost feedback 148 units versus RR. Keep RR available. Move to measuring the switching path and isolating job-local changes before tuning thresholds.",
+  "switch": "Framing preserves complete replay. Adaptive lost to fixed compact by 22 modeled units in both trials. Freeze the syntax and switch to guest evidence.",
   "next": [
-    "Replay sessionTick with explicit yield at 12, preserved grant at 15 and all fixed assignments in isolated QEMU. Measure retired instructions, linked image and peak RAM.",
-    "Distinguish job-local service changes from shared scheduling changes and prove unaffected peer retention under separately pinned intent."
+    "Check caller-owned end events, overflow drain, empty-poll budget and veto recovery in offline guest COUNT_LT 7 against RecompileRV64Frame.md. Measure dispatch, rechecking, image and peak RAM versus fixed compact.",
+    "When authorized resources are available, compare held-out compact and existing representations including instructions, retries, repairs and zero-model fallback."
   ]
 }
