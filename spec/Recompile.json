@@ -1,10 +1,23 @@
 {
-  "milestone": "Per-job RV64 rolling bypass across two FAIR 2 queues",
-  "commit_title": "Verify bounded per-job RV64 rolling bypass and recovery under FAIR 2",
+  "milestone": "Live FAIR 2 lifecycle with adaptive RV64 rolling selection",
+  "commit_title": "Verify RV64 rolling selection across live FAIR 2 policy changes",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "session_control": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_control",
+    "session_add": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_add",
+    "session_enable": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_enable",
+    "session_pause": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_pause",
+    "session_service": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_service",
+    "session_cold": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_cold",
+    "session_veto": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_veto",
+    "session_refines_global": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_refines_global",
+    "session_budget": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_budget",
+    "session_wait": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_wait",
+    "session_wait_two": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_wait_two",
+    "session_ledger": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_ledger",
+    "session_break_even": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.session_break_even",
     "cooldown_bound": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.cooldown_bound",
     "cooldown_retry": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.cooldown_retry",
     "select_pause": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.select_pause",
@@ -715,6 +728,22 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_session_bounds": {
+    "scope": "limits.rv64_session. Identical 16+16 arrivals, samples, commands and veto per cold trace. C compact and R rolling in A,B order.",
+    "peak_wait": {"scope": "Peer publications while a ready head remains unserved", "U": 2, "L": 2, "gap": 0, "evidence": ["session_wait", "session_wait_two"]},
+    "metric": "Total modeled sessionCost units at feedback price 2. U pairs ordered normal then B15 veto.",
+    "search_budget": "CC RR RC CR feedback. Best tested among certified services, no cost optimality proof.",
+    "staged_B4_11": {"U": [2764,2956], "L": null, "gap": null, "best": "feedback"},
+    "staged_B4_5": {"U": [1926,2118], "L": null, "gap": null, "best": "RR"},
+    "staged_clean": {"U": [1588,1780], "L": null, "gap": null, "best": "RR"},
+    "switched_B4_11": {"U": [3221,3413], "L": null, "gap": null, "best": "RR"},
+    "switched_B4_5": {"U": [2889,3081], "L": null, "gap": null, "best": "RR"},
+    "switched_clean": {"U": [2557,2749], "L": null, "gap": null, "best": "RR"},
+    "break_even": "Staged B4-11 saves 158 per replay before one-time costs. Four switches leave zero unpriced margin and 74 feedback operations. No strict win at any nonnegative unit price on switched fixtures.",
+    "evidence": ["session_refines_global", "session_budget", "session_ledger", "session_break_even"],
+    "reproduce": "RecompileRV64Session.md and targeted_checks.passed",
+    "unknown": ["image", "peak RAM", "retired instructions", "latency", "energy", "area", "lifetime break-even"]
+  },
   "rv64_cooldown_bounds": {
     "scope": "limits.rv64_cooldown, identical arrivals, pause, samples and veto per cold trace. C compact, R rolling in A,B order.",
     "peak_wait": {"scope": "Peer publications while a ready head remains unserved", "U": 2, "L": 2, "gap": 0, "evidence": ["select_wait", "select_wait_two"]},
@@ -993,6 +1022,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_session": {
+      "entry": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.sessionTick",
+      "replay": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.sessionRun",
+      "cost": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.sessionCost",
+      "domain": "Empty Session, immutable admitted rv64_mixed table, fixed pin and strategy. Version 1 limit 2. A change between builtin four and FAIR 2 clears both caches and cooldowns. Pause and unchanged policy preserve both.",
+      "observation": "Separate management events, FIFO ordinal and one signed COUNT_LT 7 recount per funded service. Keep dispatch and peer wait across controls. Private original retry. Serialized install once, bounded ingress, no crashes or concurrent effects.",
+      "limits": {"jobs": 2, "windows_per_job": 16, "samples_per_window": 8, "phases": 3, "cooldown_states_per_job": 4, "head_wait": 2, "publications": 32, "probes": 32, "reports_per_window": 16, "body_words_per_window": 32, "validations_with_credit": 1, "validations_without_credit": 0, "retries": 1, "control_events_per_command": 1, "slot_clears_per_command": 2},
+      "evidence": ["session_control", "session_add", "session_enable", "session_pause", "session_service", "session_cold", "session_veto", "session_refines_global", "session_budget", "session_wait", "session_wait_two", "session_ledger", "session_break_even", "select_refines_global", "fair_local_refines_global", "adaptive_check_budget", "adaptive_reject_no_commit", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_cooldown": {
       "entry": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.selectTick",
       "domain": "rv64_mixed with empty Tracker, immutable admitted table, fixed strategy. Each job bypasses rolling for two compact services after two populated, unrecovered misses. Pause preserves state. Suspension clears only that job.",
@@ -1336,6 +1374,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Session.md. Signed arithmetic and encoded VM. Modeled units only.",
+      "bounded_cases": 60, "passed": 60, "publications": 1920, "model_runs": 0, "order": ["CC","RR","RC","CR","feedback"],
+      "staged_B4_11": [4328,2922,2958,4292,2764], "staged_B4_5": [4328,1926,2958,3296,2242], "staged_clean": [4328,1588,2958,2958,1720],
+      "switched_B4_11": [4481,3221,3519,4183,3369], "switched_B4_5": [4481,2889,3519,3851,3037], "switched_clean": [4481,2557,3519,3519,2705],
+      "switched_B4_11_body_words": [256,162,179,239,162], "final_veto_extra_each": 192, "final_veto_extra_words": 16,
+      "switched_resets_after": [12,15,18,23], "switched_feedback_minus_best_fixed": 148
+    },
+    {
       "fixture": "RecompileRV64Cooldown.md, signed and encoded VM oracles, modeled units only",
       "bounded_cases": 50, "passed": 50, "publications": 1600, "model_runs": 0, "order": ["CC","RR","RC","CR","feedback"],
       "changing": [4321,2915,2951,4285,2757], "clean": [4321,1581,2951,2951,1713],
@@ -1536,6 +1582,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Session",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Session.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Session.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Session.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Session.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Cooldown",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Cooldown.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Cooldown.lean",
@@ -1751,9 +1802,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Per-job feedback beats all fixed assignments on B4–11 and loses on four controls. Preserve the fixed options and switch to lifecycle invalidation and guest measurement before tuning thresholds.",
+  "switch": "Four settings changes cancel all bypasses and cost feedback 148 units versus RR. Keep RR available. Move to measuring the switching path and isolating job-local changes before tuning thresholds.",
   "next": [
-    "Replay selectTick with four fixed controls and final veto in isolated QEMU. Measure retired instructions, image, peak RAM and per-job completion age.",
-    "Prove changes of service settings clear affected continuity and cooldown together while retaining pending FIFO work and wait."
+    "Replay sessionTick with explicit yield at 12, preserved grant at 15 and all fixed assignments in isolated QEMU. Measure retired instructions, linked image and peak RAM.",
+    "Distinguish job-local service changes from shared scheduling changes and prove unaffected peer retention under separately pinned intent."
   ]
 }

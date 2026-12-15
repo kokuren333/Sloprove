@@ -76,6 +76,7 @@ import AxiomProofs.RecompileRV64Mixed
 import AxiomProofs.RecompileRV64Resume
 import AxiomProofs.RecompileRV64Rolling
 import AxiomProofs.RecompileRV64Schedule
+import AxiomProofs.RecompileRV64Session
 import AxiomProofs.RecompileRV64Stride
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileReuse

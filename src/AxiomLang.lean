@@ -37,6 +37,7 @@ import AxiomLang.RecompileRV64Mixed
 import AxiomLang.RecompileRV64Resume
 import AxiomLang.RecompileRV64Rolling
 import AxiomLang.RecompileRV64Schedule
+import AxiomLang.RecompileRV64Session
 import AxiomLang.RecompileRV64Stride
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileReuse
