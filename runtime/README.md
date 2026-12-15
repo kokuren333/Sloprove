@@ -11,6 +11,59 @@ python3 -B runtime/smoke.py
 python3 -B runtime/smoke.py --console
 ```
 
+## Replay changing queue depths
+
+This local example enables both extensions, runs normal and vetoed work,
+disables the scheduler, fails a trial, restores it and compares fixed four.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+s v1 FAIR 2\nEwWDTRw4q' | python3 -B runtime/smoke.py --console
+```
+
+| UART input | Effect |
+| --- | --- |
+| `s v1 FAIR 2` then CR or LF | Stage the single scheduler option. Exactly 11 ASCII bytes before the delimiter. |
+| `E`, `D`, `R` | Enable, disable, or undo one change. Activation probes peer depths 0 through 16 and the threshold boundary. |
+| `T` | Try enabling with a deliberately wrong quantum at peer depth one. Retain both active setting and undo point. |
+| `w` | Replay with the current scheduler. Off means fixed quantum one. |
+| `1`, `2`, `4` | Replay with that fixed quantum, preserving scheduler settings. |
+| `W`, `J`, `K`, `L` | As for `w`, `1`, `2`, `4` respectively, with one veto at A's final credit. |
+
+The scheduler and monitor have independent volatile slots. Status fields
+refer to the extension addressed by the command. The monitor also observes
+queue runs. Only the two exact add lines can stage an option. The guest
+accepts no uploaded code, input stream or free-form policy.
+
+Each run starts two FIFO streams A and B with 16 credits each. The input
+is two pinned sequences of 23 signed bytes. Window i covers samples i
+through i+7. Publish the count of samples at most six, in order per job.
+Each fresh call uses the linked compact predicate. Check each tentative
+count against a direct sum. On veto or mismatch, discard it and retry
+once with the linked pair before publication. An incorrect retry halts.
+Only the accepted window consumes credit or contributes a monitor event.
+
+| Prior global publications | Newly ready A | Newly ready B |
+| ---: | ---: | ---: |
+| 0 | 8 | 0 |
+| 5 | 0 | 4 |
+| 12 | 8 | 8 |
+| 28 | 0 | 4 |
+
+Start with A. Prefer the peer at each dispatch if ready. Adaptive grants
+four windows when alone, one when the peer has a single window left and
+two otherwise. Every policy ends a dispatch at budget, empty queue or
+two commits while the peer waits, whichever comes first. Recheck arrivals
+after each publication, including inside a four-window dispatch. A gap
+counts intervening publications while continuously ready. It excludes
+private retries and makes no elapsed-time guarantee.
+
+Read `trace` in triples. The first digit starts a dispatch of 1, 2 or 4,
+or 0 continues it. A–P and a–p identify the window in A and B respectively.
+The last digit gives the count. For example `4A80B7` starts a grant of
+four with counts eight and seven. `gap` reports the maximum wait and
+`at_limit` counts waits of two. In the example `W` reports `retried=P`,
+32 commits and 12 low-credit events. Reverting restores the prior trace.
+
 ## Try the scheduler monitor
 
 In the console, type `a v1 COUNT_LT 7` and press Enter. Then type
@@ -33,7 +86,7 @@ printf 'ba v1 COUNT_LT 7\nh+h-h!hrfa v1 COUNT_LT 6\nvq' | python3 -B runtime/smo
 | `v`, `V` | Run adaptive or fixed compact with one late batch veto and reference retry. |
 | `q` | Terminate QEMU. |
 
-The add line is exactly 15 ASCII bytes before CR or LF. After `a` the
+The monitor add line is exactly 15 ASCII bytes before CR or LF. After `a` or `s` the
 console waits for the delimiter even on mismatch. It discards malformed
 tails in constant space with bounded work per byte. Only the accepted
 ID survives. Single keys are local operator controls. Never pipe model
@@ -68,7 +121,15 @@ a1 and a two-word reference budget. low_credit relates the specification
 to the intended predicate. Neither proves the C scheduler, monitor lifecycle,
 UART, counter, assembler, linker, emulator, model, hardware or full OS correct.
 
+[Schedule.lean](Schedule.lean) proves ordered counts and one credit per
+publication for complete per-job executions in its abstract model. Its
+two-job guard preserves the wait bound for arbitrary preferences from a
+valid state. Matching the C loop to that model remains empirical. The
+smoke test checks every serial triple against the Lean fixture counts
+and a separate Python schedule using per-window release times.
+
 Boot counters cover job setup through the scheduling loop. UART `retired`
 also includes command dispatch, parsing, checks through final assertions
 and any retries. It excludes UART input waits and response formatting.
-[Evidence](EVIDENCE.md) compares matching command sequences under QEMU.
+[Evidence](EVIDENCE.md) compares matching work under QEMU and charges
+the extra staging and activation only to policies that use them.

@@ -46,9 +46,10 @@ static int eligible(unsigned hint, unsigned live, unsigned fuel) {
 #ifdef CONSOLE
 /* The only nonzero monitor ID denotes the checked COUNT_LT 7 block.
    Zero is also a valid undo target, so keep a separate validity bit. */
-static struct {
+typedef struct {
     unsigned char staged, active, previous, can_revert;
-} monitor;
+} Extension;
+static Extension monitor, scheduler;
 static unsigned low_events;
 #endif
 static void turn(Job *j, unsigned hint, int veto) {
@@ -109,29 +110,33 @@ __attribute__((noinline)) static U run(unsigned hint, int rollback) {
     return elapsed;
 }
 #ifdef CONSOLE
+#include "queues.h"
+
 /* Only called between runs. Trial calls have no scheduler effects.
    A failed trial leaves both the active and undo slots untouched. */
-static const char *change_monitor(unsigned char cmd) {
+static const char *change(Extension *slot, unsigned char cmd) {
     unsigned char next;
     if(cmd=='r') {
-        if(!monitor.can_revert) return "refused";
-        next=monitor.previous;
+        if(!slot->can_revert) return "refused";
+        next=slot->previous;
     } else if(cmd=='-') {
         next=0;
     } else {
-        if(!monitor.staged) return "refused";
-        next=monitor.staged;
+        if(!slot->staged) return "refused";
+        next=slot->staged;
     }
-    if(next==monitor.active) return "refused";
+    if(next==slot->active) return "refused";
     if(next) {
         if(!eligible(next,0,2)) return "refused";
         long below=compact(6), edge=compact(7);
-        if(cmd=='!') edge=1; /* simulate a failed activation probe */
+        if(slot==&monitor && cmd=='!') edge=1; /* simulate a failed activation probe */
+        if(slot==&scheduler && !trial_schedule(cmd=='!')) return "trial failed";
         if(below!=1 || edge!=0) return "trial failed";
     }
-    monitor.previous=monitor.active;
-    monitor.can_revert=cmd!='r';
-    monitor.active=next;
+    slot->previous=slot->active;
+    slot->can_revert=cmd!='r';
+    slot->active=next;
+    if(slot==&scheduler) return next ? "scheduler on" : "scheduler off";
     return next ? "monitor on" : "monitor off";
 }
 
@@ -141,38 +146,51 @@ static unsigned char receive(void) {
     while (!(uart[5] & 1)) {}
     return uart[0];
 }
-static const char *stage_monitor(U *start) {
-    static const char suffix[]=" v1 COUNT_LT 7";
+static const char *stage(Extension *slot, U *start) {
+    const char *suffix=slot==&monitor ? " v1 COUNT_LT 7" : " v1 FAIR 2";
     unsigned pos=0;
     for(;;) {
         U wait=counter();
         unsigned char c=receive();
         *start+=counter()-wait;
         if(c=='\r' || c=='\n') {
-            int valid=pos==sizeof suffix-1;
-            if(valid) monitor.staged=1;
+            int valid=suffix && !suffix[pos];
+            if(valid) slot->staged=1;
             return valid ? "staged" : "refused";
         }
         /* Saturate on mismatch and consume the whole line, including
            command-looking suffixes. No proposal bytes are retained. */
-        if(pos<sizeof suffix-1 && c==suffix[pos]) ++pos;
-        else pos=sizeof suffix;
+        if(suffix && suffix[pos] && c==suffix[pos]) ++pos;
+        else suffix=0;
     }
 }
 static void console(void) {
     say("b base / h hot / f fixed / v,V veto hot,fixed / q quit\n"
-        "a v1 COUNT_LT 7 + Enter / + enable / - disable / r revert / ! fail trial\n");
+        "a v1 COUNT_LT 7 + Enter / + enable / - disable / r revert / ! fail trial\n"
+        "s v1 FAIR 2 + Enter / E enable / D disable / R revert / T fail trial\n"
+        "w queues / 1,2,4 fixed / W,J,K,L same with final credit veto\n");
     for (;;) {
         say("> ");
         unsigned char cmd=receive();
         U start=counter();
         const char *result=0;
+        Extension *slot=&monitor;
         if (cmd=='q') { say("bye\n"); finish(0x5555); }
         if(cmd=='\r' || cmd=='\n') continue;
-        if(cmd=='a') {
-            result=stage_monitor(&start);
+        if(cmd=='a' || cmd=='s') {
+            if(cmd=='s') slot=&scheduler;
+            result=stage(slot,&start);
         } else if(cmd=='+' || cmd=='-' || cmd=='r' || cmd=='!') {
-            result=change_monitor(cmd);
+            result=change(slot,cmd);
+        } else if(cmd=='E' || cmd=='D' || cmd=='R' || cmd=='T') {
+            slot=&scheduler;
+            result=change(slot,cmd=='E' ? '+' : cmd=='D' ? '-' : cmd=='R' ? 'r' : '!');
+        } else if(cmd=='w' || cmd=='W' || cmd=='1' || cmd=='2' || cmd=='4' ||
+                  cmd=='J' || cmd=='K' || cmd=='L') {
+            slot=&scheduler;
+            unsigned fixed=cmd=='w' || cmd=='W' ? !scheduler.active :
+                cmd=='1' || cmd=='J' ? 1 : cmd=='2' || cmd=='K' ? 2 : 4;
+            run_queues(fixed,cmd=='W' || cmd=='J' || cmd=='K' || cmd=='L');
         } else if(cmd=='b' || cmd=='h' || cmd=='v' || cmd=='f' || cmd=='V') {
             unsigned plan=cmd=='b' ? 0 : (cmd=='f' || cmd=='V' ? 3 : 1);
             run(plan,cmd=='v' || cmd=='V');
@@ -182,6 +200,8 @@ static void console(void) {
         U cost=counter()-start;
         if(result) {
             say(result);
+        } else if(slot==&scheduler) {
+            show_queues(cmd);
         } else {
             put(cmd);
             say(" checksum="); num(jobs[0].checksum+jobs[1].checksum);
@@ -189,9 +209,9 @@ static void console(void) {
             say(" low="); num(low_events);
             say(" commits="); num(jobs[0].commits+jobs[1].commits);
         }
-        say(" active="); num(monitor.active);
-        say(" staged="); num(monitor.staged);
-        say(" undo="); num(monitor.can_revert);
+        say(" active="); num(slot->active);
+        say(" staged="); num(slot->staged);
+        say(" undo="); num(slot->can_revert);
         say(" retired="); num(cost);
         put('\n');
     }

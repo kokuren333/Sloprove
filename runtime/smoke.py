@@ -83,6 +83,88 @@ def test_console(cmd):
     print("adaptive minus fixed", totals[0] - totals[1])
 
 
+def queue_result(key, counts, active, monitored):
+    """Predict each publication from release times and per-job FIFO order."""
+    fixed = {"1": 1, "2": 2, "4": 4, "J": 1, "K": 2, "L": 4}.get(key)
+    if fixed is None and not active:
+        fixed = 1
+    veto = key in "WJKL"
+    releases = [[0]*8 + [12]*8, [5]*4 + [12]*8 + [28]*4]
+    done = [0, 0]
+    waits = [0, 0]
+    trace = []
+    remaining = switches = dispatches = peak = at_limit = low = 0
+    job = 0
+    for t in range(32):
+        depth = [sum(start <= t for start in times) - n
+                 for times, n in zip(releases, done)]
+        tag = 0
+        if not remaining or not depth[job] or waits[1-job] == 2:
+            if t and depth[1-job]:
+                job = 1-job
+                switches += 1
+            tag = remaining = fixed or (4, 1, 2)[min(2, depth[1-job])]
+            dispatches += 1
+        check(depth[job] > 0, "service before release")
+        at_limit += waits[job] == 2
+        waits[job] = 0
+        if depth[1-job]:
+            waits[1-job] += 1
+        peak = max(peak, *waits)
+        i = done[job]
+        batch = chr(ord("Aa"[job]) + i)
+        trace.append(f"{tag}{batch}{counts[job][i]}")
+        low += monitored and i >= 10
+        done[job] += 1
+        remaining -= 1
+    check(done == [16, 16] and peak <= 2, "invalid scheduling oracle")
+    return (f"{key} trace={''.join(trace)} dispatches={dispatches} switches={switches}"
+            f" gap={peak} at_limit={at_limit} retries={int(veto)} retried={'P' if veto else '-'}"
+            f" low={low} commits=32")
+
+
+def test_queues(cmd, counts):
+    empty, ready = (0, 0, 0), (0, 1, 0)
+    enabled, disabled, restored = (1, 1, 1), (0, 1, 1), (1, 1, 0)
+    add = "s v1 FAIR 2\n"
+    monitor = [("a v1 COUNT_LT 7\n", "staged", ready), ("+", "monitor on", enabled)]
+
+    def work(key, state, monitored=True):
+        return key, queue_result(key, counts, state[0], monitored), state
+
+    console_trace(cmd, [
+        ("E", "refused", empty), ("R", "refused", empty),
+        ("s v2 FAIR 2\n", "refused", empty), ("s v1 FAIR 3\n", "refused", empty),
+        ("s v1 FAIR 2\0\n", "refused", empty),
+        (add[:-1] + "x"*256 + "Ewq\n", "refused", empty),
+        work("w", empty, False), (add[:-1] + "\r", "staged", ready),
+        work("w", ready, False), ("E", "scheduler on", enabled),
+        ("E", "refused", enabled), work("W", enabled, False),
+        *monitor, work("w", enabled), ("D", "scheduler off", disabled),
+        ("D", "refused", disabled), work("w", disabled),
+        ("T", "trial failed", disabled), work("W", disabled),
+        ("s v1 FAIR 1\n", "refused", disabled), ("R", "scheduler on", restored),
+        work("w", restored), ("R", "refused", restored),
+        ("D", "scheduler off", disabled), ("E", "scheduler on", enabled),
+        ("R", "scheduler off", ready), work("w", ready), ("h", None, enabled),
+    ])
+
+    # Fixed controls pay for the same monitor but require no scheduler setup.
+    totals = {}
+    for normal, fault in (("1", "J"), ("2", "K"), ("4", "L"), ("w", "W")):
+        setup = monitor.copy()
+        state = empty
+        if normal == "w":
+            setup += [(add, "staged", ready), ("E", "scheduler on", enabled)]
+            state = enabled
+        costs = console_trace(cmd, setup + [work(k, state) for k in (normal, fault, normal)])
+        check(costs[-3] == costs[-1], "queue cost changed on reuse")
+        totals[normal] = sum(costs)
+        print(normal, "setup", sum(costs[:-3]), "runs", costs[-3:], "total", totals[normal])
+    best = min("124", key=totals.get)
+    print("best fixed quantum", best, "adaptive minus fixed", totals["w"] - totals[best])
+
+
 def test(console=False, interactive=False):
     if not Path(".lake/build/lib/lean/AxiomProofs/RecompileRV64.olean").exists():
         run("lake", "build", "AxiomProofs.RecompileRV64", timeout=480)
@@ -93,6 +175,11 @@ def test(console=False, interactive=False):
     check(m, report)
     blocks = [bytes(ast.literal_eval(group)) for group in m.groups()]
     check(blocks == [bytes.fromhex("930570003325b500"), bytes.fromhex("13257500")], "unexpected plan")
+    if console:
+        oracle = run("lake", "env", "lean", "-DwarningAsError=true", "--run", "runtime/Schedule.lean")
+        counts = [ast.literal_eval(line) for line in oracle.splitlines()]
+        check(len(counts) == 2 and all(len(row) == 16 and all(0 <= x <= 8 for x in row)
+                                      for row in counts), "invalid window counts")
     with tempfile.TemporaryDirectory(dir="runtime") as tmp:
         base = Path(tmp)
         asm, elf, flat = [base / s for s in ("ops.S", "guest.elf", "image.bin")]
@@ -127,6 +214,7 @@ def test(console=False, interactive=False):
             return
         if console:
             test_console(cmd)
+            test_queues(cmd, counts)
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)
