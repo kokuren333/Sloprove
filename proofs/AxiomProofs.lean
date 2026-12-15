@@ -75,8 +75,10 @@ import AxiomProofs.RecompileRV64Lifecycle
 import AxiomProofs.RecompileRV64Link
 import AxiomProofs.RecompileRV64Memo
 import AxiomProofs.RecompileRV64Mixed
+import AxiomProofs.RecompileRV64Monitor
 import AxiomProofs.RecompileRV64Poll
 import AxiomProofs.RecompileRV64Predicate
+import AxiomProofs.RecompileRV64Probe
 import AxiomProofs.RecompileRV64Resume
 import AxiomProofs.RecompileRV64Rolling
 import AxiomProofs.RecompileRV64Schedule

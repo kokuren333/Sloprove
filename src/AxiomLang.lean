@@ -36,8 +36,10 @@ import AxiomLang.RecompileRV64Lifecycle
 import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileRV64Memo
 import AxiomLang.RecompileRV64Mixed
+import AxiomLang.RecompileRV64Monitor
 import AxiomLang.RecompileRV64Poll
 import AxiomLang.RecompileRV64Predicate
+import AxiomLang.RecompileRV64Probe
 import AxiomLang.RecompileRV64Resume
 import AxiomLang.RecompileRV64Rolling
 import AxiomLang.RecompileRV64Schedule

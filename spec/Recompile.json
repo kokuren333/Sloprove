@@ -1,10 +1,34 @@
 {
-  "milestone": "Prove exact repeated-input reuse, eviction and veto recovery for checked signed RV64 predicate calls",
-  "commit_title": "Verify single-entry RV64 predicate result reuse and recovery",
+  "milestone": "Prove bounded selection between full and early four-of-eight RV64 alarms across publications",
+  "commit_title": "Verify bounded RV64 alarm probes and cumulative switching costs",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "probe_step_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.step_exact",
+    "probe_count_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.count_exact",
+    "probe_refusal": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.refusal",
+    "probe_binding": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.binding",
+    "probe_veto_pair": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.veto_pair",
+    "probe_publication": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.publication",
+    "probe_countdown": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.countdown",
+    "probe_trigger": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.trigger",
+    "probe_mandatory": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.mandatory",
+    "probe_history_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.history_exact",
+    "probe_overhead": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.overhead",
+    "probe_break_even": "AxiomProofs.Recompile.RV64.Predicate.Monitor.Probe.break_even",
+    "monitor_admit_iff": "AxiomProofs.Recompile.RV64.Predicate.Monitor.admit_iff",
+    "monitor_veto_recovery": "AxiomProofs.Recompile.RV64.Predicate.Monitor.veto_recovery",
+    "monitor_audit_sound": "AxiomProofs.Recompile.RV64.Predicate.Monitor.audit_sound",
+    "monitor_run_exact": "AxiomProofs.Recompile.RV64.Predicate.Monitor.run_exact",
+    "monitor_exact_count": "AxiomProofs.Recompile.RV64.Predicate.Monitor.exact_count",
+    "monitor_refused": "AxiomProofs.Recompile.RV64.Predicate.Monitor.refused",
+    "monitor_visited_prefix": "AxiomProofs.Recompile.RV64.Predicate.Monitor.visited_prefix",
+    "monitor_bounds": "AxiomProofs.Recompile.RV64.Predicate.Monitor.bounds",
+    "monitor_worst_calls": "AxiomProofs.Recompile.RV64.Predicate.Monitor.worst_calls",
+    "monitor_priced": "AxiomProofs.Recompile.RV64.Predicate.Monitor.priced",
+    "monitor_fixed_floor": "AxiomProofs.Recompile.RV64.Predicate.Monitor.fixed_floor",
+    "monitor_break_even": "AxiomProofs.Recompile.RV64.Predicate.Monitor.break_even",
     "memo_lookup": "AxiomProofs.Recompile.RV64.Predicate.memo_lookup",
     "memo_veto": "AxiomProofs.Recompile.RV64.Predicate.memo_veto",
     "memo_refused": "AxiomProofs.Recompile.RV64.Predicate.memo_refused",
@@ -775,6 +799,27 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_probe_bounds": {
+    "scope": "limits.rv64_probe. Compare fixed early, fixed full and one preset countdown from zero over the same 16 batches. No training or interval search.",
+    "metric": "Total abstract work at RecompileRV64Monitor.md prices plus 1 per selector attempt and 2 per mode change. Same ordered optional alarm outputs.",
+    "grouped": {"full": 1824, "early": 1648, "probe": 1576, "U": 1576, "L": null, "gap": null, "best_found": "probe"},
+    "alternating": {"full": 1824, "early": 1648, "probe": 1880, "U": 1648, "L": null, "gap": null, "best_found": "early"},
+    "break_even": "Attempts*u + changes*v below both signed control savings before fees. Grouped 16u + 4v < 96. Alternating loses at zero fees.",
+    "evidence": ["probe_overhead", "probe_break_even", "probe_history_exact", "probe_publication", "monitor_priced"],
+    "reproduce": "RecompileRV64Probe.md and targeted_checks.passed",
+    "unknown": ["actual instructions outside blocks", "image", "peak RAM", "latency", "energy", "area", "lifetime payback"]
+  },
+  "rv64_monitor_bounds": {
+    "scope": "limits.rv64_monitor. Full fixed compact, early fixed compact and early Adaptive.step in input order. No reordering or result cache.",
+    "search_budget": "Three policies. Three ordered batches from cold with selector retained, plus separate controls. No policy training.",
+    "worst_predicate_calls_per_admitted_batch": {"U": 8, "L": 8, "gap": 0, "status": "Exact for all three policies by monitor_bounds and monitor_worst_calls"},
+    "metric": "Illustrative total work over the three batches at RecompileRV64Monitor.md prices, one policy for the sequence",
+    "full": 342, "early": 296, "adaptive": 361, "U": 296, "L": null, "gap": null,
+    "break_even": "Skipped dispatch, word and veto charges must exceed guard and selector premiums. Fixed early is never more expensive than adaptive at shared nonnegative prices.",
+    "evidence": ["monitor_priced", "monitor_fixed_floor", "monitor_break_even", "monitor_visited_prefix"],
+    "reproduce": "RecompileRV64Monitor.md and targeted_checks.passed",
+    "unknown": ["guest instructions outside blocks", "image", "peak RAM", "latency", "energy", "area", "lifetime break-even"]
+  },
   "rv64_memo_bounds": {
     "scope": "limits.rv64_memo. One admitted batch from empty. Compare one slot with prevalidated fixed compact under identical vetoes and prices in RecompileRV64Memo.md.",
     "search_budget": "Two policies, five eight-call traces. No model or policy search.",
@@ -1106,6 +1151,22 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_probe": {
+      "entry": "Recompile.RV64.Predicate.Monitor.Probe.step",
+      "domain": "rv64_monitor at each fresh boundary. One optional alarm per attempt. Finite histories for offline proofs only.",
+      "state": "Fin 4 initially zero. Early arms three full scans only after eight visits. Positive countdown decrements on publication. Rejection preserves state. Visited veto uses the pair once.",
+      "calls_max": 8, "body_words_max": 16, "full_publications_between_probes_max": 3, "block_bytes_combined": 12,
+      "excludes": ["rv64_monitor exclusions", "persistent storage", "bounded time to successful publication"],
+      "evidence": ["probe_step_exact", "probe_count_exact", "probe_refusal", "probe_binding", "probe_veto_pair", "probe_publication", "probe_countdown", "probe_trigger", "probe_mandatory", "probe_history_exact", "predicate_accepted_recompile", "rv64_recompile_sound"]
+    },
+    "rv64_monitor": {
+      "entry": "Recompile.RV64.Predicate.Monitor.run",
+      "domain": "Exactly eight fresh signed i32 inputs under rv64_predicate. Caller pins COUNT_LT 7 >= 4. Only one Boolean is public. All requests must pass before execution.",
+      "state": "Refusal preserves the prior selector. A visited veto executes the pair once and resets adaptive state. Skipped suffix has no execution or veto effects.",
+      "calls_min": 4, "calls_max": 8, "stop_probes_max": 8, "body_words_max": 16, "selector_max": 2, "block_bytes_combined": 12,
+      "excludes": ["effectful samples", "asynchronous revocation", "post-publication rollback", "constant time", "physical resources", "guest execution"],
+      "evidence": ["monitor_admit_iff", "monitor_audit_sound", "monitor_run_exact", "monitor_exact_count", "monitor_refused", "monitor_veto_recovery", "monitor_bounds", "predicate_replay_sound", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_memo": {
       "entry": "Recompile.RV64.Predicate.memoReplay",
       "domain": "rv64_predicate admission and masked observations. Exact signed i32 key, Boolean answer and erased proof of completed compact call. Caller starts empty and threads returned state.",
@@ -1491,6 +1552,19 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Probe.md. Lean replay with eight copies each of A and B, the first two monitor rows. All 16 alarms true in both orders.",
+      "grouped": {"before_fees": 1552, "changes": 4, "saving_vs_best_fixed": 72, "cost_u5_v3_to_5": [1644,1648,1652]},
+      "alternating": {"before_fees": 1850, "changes": 7, "saving_vs_best_fixed": -232},
+      "refusals_with_false_retry": 36, "veto_cases": 4, "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
+      "fixture": "RecompileRV64Monitor.md. Lean only. Three batches in order. Costs in illustrative units.",
+      "samples": [[6,6,6,6,7,7,7,7],[7,7,7,7,6,6,6,6],[7,7,7,7,7,6,6,6]],
+      "alarms": [true,true,false], "early_calls": [4,8,5], "adaptive_calls": [4,8,5],
+      "full": [114,114,114], "early": [76,130,90], "adaptive": [102,154,105],
+      "binary_patterns": 256, "refusals_with_retry_per_policy": 12, "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
       "fixture": "RecompileRV64Memo.md. Lean replay only. Body words follow rv64_memo_bounds order.",
       "inputs": [6,6,7,7,-1,-1,6,6], "bits_with_or_without_second_veto": [1,1,0,0,1,1,1,1], "alerts": 6,
       "memo_body_words": [4,6,8,3,1], "refusals_followed_by_hit": 12, "model_runs": 0, "tokens": null, "monetary_cost": null
@@ -1721,6 +1795,16 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Probe",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Probe.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Probe.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Probe.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Probe.lean",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Monitor",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Monitor.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Monitor.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Monitor.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Monitor.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Memo",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Memo.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Memo.lean",
@@ -1962,9 +2046,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Exact single-entry reuse is proved. The requested and veto traces lost to fixed compact at fixture prices. Freeze this predicate and move to changing service work.",
+  "switch": "The bounded probe wins grouped and loses alternating at illustrative prices. Stop tuning until guest dispatch, observation and switching costs are known.",
   "next": [
-    "Check an input-dependent budget monitor on changing streams against the best fixed policy. Use RecompileRV64Memo.md for guest controls and measure full overhead before adopting reuse.",
+    "Replay RecompileRV64Probe.md on the offline guest against full and early in both orders. Check publications, malformed suffix refusal and veto recovery. Measure instructions, image, reserved and peak RAM.",
     "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",
     "When authorized resources are available, compare held-out compact and existing representations including instructions, retries, repairs and zero-model fallback."
   ]
