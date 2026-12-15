@@ -28,6 +28,7 @@ import AxiomLang.RecompilePoolHosted
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
+import AxiomLang.RecompileRV64Adaptive
 import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileReuse

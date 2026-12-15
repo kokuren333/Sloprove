@@ -67,6 +67,7 @@ import AxiomProofs.RecompilePoolHosted
 import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
+import AxiomProofs.RecompileRV64Adaptive
 import AxiomProofs.RecompileRV64Link
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileReuse

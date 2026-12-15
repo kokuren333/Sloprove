@@ -1,10 +1,25 @@
 {
-  "milestone": "NES reset LDA/EOR to packed Wasm with checkpoint refusal and validation against a fresh lift",
-  "commit_title": "Verify NES LDA/EOR Wasm fusion and reject observable checkpoints",
+  "milestone": "Adaptive RV64 fresh calls with certified reuse, veto rollback and trace accounting",
+  "commit_title": "Verify adaptive RV64 selection, reuse and break-even across fresh calls",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "adaptive_eligible_iff": "AxiomProofs.Recompile.RV64.Adaptive.eligible_iff",
+    "adaptive_reference_eq": "AxiomProofs.Recompile.RV64.Adaptive.reference_eq",
+    "adaptive_counter_bounded": "AxiomProofs.Recompile.RV64.Adaptive.counter_bounded",
+    "adaptive_reject_no_commit": "AxiomProofs.Recompile.RV64.Adaptive.reject_no_commit",
+    "adaptive_veto_fallback": "AxiomProofs.Recompile.RV64.Adaptive.veto_fallback",
+    "adaptive_check_budget": "AxiomProofs.Recompile.RV64.Adaptive.check_budget",
+    "adaptive_progress": "AxiomProofs.Recompile.RV64.Adaptive.progress",
+    "adaptive_accept_sound": "AxiomProofs.Recompile.RV64.Adaptive.accept_sound",
+    "adaptive_fallback": "AxiomProofs.Recompile.RV64.Adaptive.fallback",
+    "adaptive_step_sound": "AxiomProofs.Recompile.RV64.Adaptive.step_sound",
+    "adaptive_block_eq": "AxiomProofs.Recompile.RV64.Adaptive.block_eq",
+    "adaptive_trace_sound": "AxiomProofs.Recompile.RV64.Adaptive.trace_sound",
+    "adaptive_accounting": "AxiomProofs.Recompile.RV64.Adaptive.accounting",
+    "adaptive_break_even": "AxiomProofs.Recompile.RV64.Adaptive.break_even",
+    "adaptive_no_gain": "AxiomProofs.Recompile.RV64.Adaptive.no_gain",
     "nes_compileResetLDAEOR_iff": "AxiomProofs.Recompile.NES.compileResetLDAEOR_iff",
     "nes_fusion_checkpoint_refused": "AxiomProofs.Recompile.NES.fusion_checkpoint_refused",
     "nes_lda_flags_overwrite": "AxiomProofs.Recompile.NES.lda_flags_overwrite",
@@ -595,6 +610,15 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_adaptive_bounds": {
+    "scope": "limits.rv64_adaptive, fixed dead-scratch call. Block byte bounds inherited from rv64_bounds. One supplied offer, no search.",
+    "block_bytes": {"baseline": 8, "U": 4, "L": 4, "gap": 0},
+    "trace_cost": {"metric": "Same-unit symbolic setup + word charges + dispatch, validation, reuse and rollback for a fixed request stream", "U": "min(reference, adaptive) for fixed prices and stream", "L": null, "gap": null},
+    "status": "Strict improvement iff saved word charges exceed all extra charges. No gain if dispatch costs at least one word. No measured net gain or selector optimum.",
+    "evidence": ["rv64_minimum", "adaptive_accounting", "adaptive_break_even", "adaptive_no_gain"],
+    "reproduce": "RecompileRV64Adaptive.md",
+    "unknown": ["runtime prices", "full image", "peak RAM", "latency", "energy", "area"]
+  },
   "rv64_bounds": {
     "scope": "Each fixed Mask cutoff, original form, scratch contract and spare k. All finite sequences of ADDI a1,x0,i, SLT a0,a0,a1 and SLTI a0,a0,i with signed 12-bit i satisfying AxiomProofs.Recompile.RV64.Meets.",
     "metric": "uncompressed block bytes",
@@ -759,6 +783,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_adaptive": {
+      "entry": ["Recompile.RV64.Adaptive.step", "Recompile.RV64.Adaptive.Report.block", "Recompile.RV64.Adaptive.trace"],
+      "domain": "Fresh signed i32 extended to a0, arbitrary a1, x < 7 only, exact RV64I pair at fuel 2 or refusal. Replacement requires dead a1 and exact single at fuel 1.",
+      "observation": "One result per request. Refusal or a0, live a1 and spare fuel. Veto clears before execution. No fallback for invalid sources.",
+      "counter_max": 2, "slots": 1, "checks_per_call_max": 1, "blocks_per_call_max": 1, "both_bodies_bytes": 12,
+      "excluded": "Liveness inference, caller and veto authority, interruption, post-effect retry, boot persistence, guest scheduling and QEMU correctness.",
+      "evidence": ["adaptive_eligible_iff", "adaptive_reference_eq", "adaptive_counter_bounded", "adaptive_reject_no_commit", "adaptive_veto_fallback", "adaptive_check_budget", "adaptive_progress", "adaptive_accept_sound", "adaptive_fallback", "adaptive_step_sound", "adaptive_block_eq", "adaptive_trace_sound", "rv64_recompile_sound"]
+    },
     "nes_fusion": {
       "entry": ["Recompile.NES.compileResetLDAEOR", "Recompile.NES.checkResetLDAEOR"],
       "domain": "Fresh limits.nes_lda_eor lift, matching PC, observeLDA=false, no intermediate events or observation. Byte P supplied to f(i32) -> i32.",
@@ -1024,6 +1056,13 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Adaptive.md, host Lean selector and QEMU 10.2.1 register replay",
+      "bounded_cases": 26, "passed": 26, "requests": 13, "vetoes": 2, "checks": 3, "hits_including_veto": 5,
+      "body_words": {"reference": 26, "adaptive": 20},
+      "illustrative_only": {"setup": 4, "word": 10, "dispatch": 2, "validation": 8, "reuse": 2, "recovery": 5, "reference": 260, "adaptive": 274, "clean_first_strict_gain_calls": 4},
+      "model_runs": 0
+    },
+    {
       "fixture": "RecompileNESFusion.md, Lean 4.36.0 and Node v26.13.1. Both widths at $BFFE, all byte pairs, one Lean status per block, all P in Node. Bytes summed per block without deduplication.",
       "blocks": 131072, "checkpoint_refusals": 131072, "engine_cases_per_form": 33554432, "mismatches": 0,
       "two_module_bytes": 14892544, "fused_bytes": 5750272, "equal_finals_with_distinct_checkpoints": 512
@@ -1157,6 +1196,12 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Adaptive",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Adaptive.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Adaptive.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Adaptive.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Adaptive.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileRV64Adaptive.lean | python3 -c \"$(sed -n '/^mask = /,/^cases = /p' spec/RecompileRV64.md | sed '$d'; sed -n '/^```python$/,/^```$/p' spec/RecompileRV64Adaptive.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESFusion",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESFusion.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESFusion.lean",
@@ -1326,9 +1371,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Packed NES fusion passed the two-call differential replay and met the fixed-frame byte bound. Switch to held-out offline review with a stale checkpoint policy as a negative control.",
+  "switch": "The one-word body meets its bound. Dispatch can consume all savings. Move to bounded runtime integration and measure amortization.",
   "next": [
-    "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
-    "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
+    "Compare an owned batch at a single fresh boundary against the pair baseline in isolated QEMU. Include checking, dispatch, recovery, reuse, image and peak RAM.",
+    "Keep veto and live-scratch controls in the runtime trace. Add a second workload after integration."
   ]
 }
