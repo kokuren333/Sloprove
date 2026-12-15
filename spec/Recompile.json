@@ -1,0 +1,36 @@
+{
+  "milestone": "Whole-program integer addition fold",
+  "entry": "Recompile.optimize",
+  "format": "AxiomVM.Encoding v0",
+  "rewrite": "pushInt a, pushInt b, add -> pushInt (a + b)",
+  "proofs": {
+    "round_trip": "AxiomProofs.Recompile.optimize_encodeCode",
+    "malformed_iff": "AxiomProofs.Recompile.optimize_none_iff",
+    "integer_fold": "AxiomProofs.Recompile.optimize_intAdd",
+    "natural_identity": "AxiomProofs.Recompile.optimize_natAdd",
+    "natural_trap_vs_value": "AxiomProofs.Recompile.natAdd_counterexample",
+    "original_result": "AxiomProofs.Recompile.runEncoded_intAdd",
+    "folded_result": "AxiomProofs.Recompile.runEncoded_pushInt",
+    "preservation": "AxiomProofs.Recompile.runEncoded_optimize",
+    "savings": "AxiomProofs.Recompile.optimize_savings"
+  },
+  "limits": {
+    "preservation": {"min_stack": 2, "min_fuel": 3, "environment": "any"},
+    "folded_integer_result": {"min_stack": 1, "min_fuel": 1},
+    "per_changed_stream": {"exact_instructions_saved": 2, "min_bits_saved": 10},
+    "scope": "All other valid streams pass through unchanged. Natural addition traps with typeMismatch under the source bounds. No prefix folding."
+  },
+  "measurements": [],
+  "targeted_checks": {
+    "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.Recompile",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/Recompile.lean",
+      "lake env lean -DwarningAsError=true tests/Recompile.lean",
+      "python3 scripts/gen_aggregators.py --check"
+    ]
+  },
+  "next": [
+    "Represent integer addition in a typed IR and prove lowering to AxiomVM.",
+    "Prove suffix preservation with an explicit two-unit fuel adjustment."
+  ]
+}

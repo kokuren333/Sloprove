@@ -46,6 +46,7 @@ import AxiomProofs.PolicyInspection
 import AxiomProofs.PrettyPrint
 import AxiomProofs.ReceiverRecompile
 import AxiomProofs.ReceiverSourceCompare
+import AxiomProofs.Recompile
 import AxiomProofs.RestoreCheck
 import AxiomProofs.RestoreLimits
 import AxiomProofs.RestorePolicy
