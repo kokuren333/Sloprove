@@ -1,10 +1,24 @@
 {
-  "milestone": "Metered hosted Wasm selection with a tight magnitude-check bound",
-  "commit_title": "Prove Wasm selection agrees with full replay in at most 82 magnitude checks",
+  "milestone": "Tight leaf and construction bounds for Wasm lifting including malformed prefixes",
+  "commit_title": "Bound Wasm lifting at 81 nodes and eliminate repeated sum range checks",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "scan_read_iff": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_iff",
+    "scan_read_bound": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_bound",
+    "scan_read_bytes": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_bytes",
+    "scan_baseline_bound": "AxiomProofs.Recompile.Wasm.Wide.Scan.baseline_bound",
+    "scan_baseline_tight": "AxiomProofs.Recompile.Wasm.Wide.Scan.baseline_tight",
+    "scan_fits_of_literals": "AxiomProofs.Recompile.Wasm.Wide.Scan.fits_of_literals",
+    "scan_parse_eq": "AxiomProofs.Recompile.Wasm.Wide.Scan.parse_eq",
+    "scan_lift_eq": "AxiomProofs.Recompile.Wasm.Wide.Scan.lift_eq",
+    "scan_lift_bound": "AxiomProofs.Recompile.Wasm.Wide.Scan.lift_bound",
+    "scan_read_exact": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_exact",
+    "scan_parse_exact": "AxiomProofs.Recompile.Wasm.Wide.Scan.parse_exact",
+    "scan_lift_tight": "AxiomProofs.Recompile.Wasm.Wide.Scan.lift_tight",
+    "scan_quota_iff": "AxiomProofs.Recompile.Wasm.Wide.Scan.quota_iff",
+    "scan_recompile_eq": "AxiomProofs.Recompile.Wasm.Wide.Scan.recompile_eq",
     "meter_top_range": "AxiomProofs.Recompile.Wasm.Wide.Meter.top_range",
     "meter_loop_eq": "AxiomProofs.Recompile.Wasm.Wide.Meter.loop_eq",
     "meter_loop_cost": "AxiomProofs.Recompile.Wasm.Wide.Meter.loop_cost",
@@ -103,6 +117,27 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "scan_bounds": {
+    "scope": "Fixed Scan.lift over all byte lists including refusals. Preserve Wide.lift exactly.",
+    "metric": "Worst number of constructed IntSum nodes per lift, including a successful wide literal",
+    "U": 81, "L": 81, "gap": 0, "status": "proved tight for this algorithm",
+    "witness": "Left-associated sum of 41 zeros",
+    "baseline": {
+      "scope": "Scan.read at quota 62 on the suffix after 31 bytes, empty stack, input length at most 155",
+      "metric": "Worst number of constructed postfix nodes before frame checks",
+      "U": 82, "L": 82, "gap": 0, "witness": "42 pushes and 40 reductions without end",
+      "evidence": ["scan_read_bytes", "scan_baseline_bound", "scan_baseline_tight"]
+    },
+    "quota": {
+      "scope": "Scan.read on the body at empty stack preserving every successful narrow Wasm.lift",
+      "metric": "Minimum uniform push quota",
+      "U": 41, "L": 41, "gap": 0, "evidence": ["scan_quota_iff", "scan_read_iff"]
+    },
+    "search_budget": "One bounded postfix scan and existing wide fallback. Structural proofs and explicit witnesses.",
+    "evidence": ["scan_read_bound", "scan_read_exact", "scan_parse_exact", "scan_lift_eq", "scan_lift_bound", "scan_lift_tight"],
+    "reproduce": "targeted_checks.passed and RecompileWasmScan.md",
+    "unknown": ["best alternative parser", "list copying", "latency", "peak memory", "energy", "area"]
+  },
   "meter_bounds": {
     "scope": "Minimum uniform ceiling for the fixed Meter.choose implementation over all contracts and all reference and proposal byte lists and VM fuel pairs. Preserve Wide.select output exactly.",
     "metric": "Operand magnitude comparisons per selection, including refusals",
@@ -160,6 +195,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "scan": {
+      "entry": "Recompile.Wasm.Wide.Scan.recompile",
+      "reader": "Recompile.Wasm.Wide.Scan.lift",
+      "scope": "Same bytes, contracts, VM budgets and refusals as wide_wasm. Empty stack, same replay via Meter.loop. No change to selection or review.",
+      "max_reference_bytes": 155, "max_narrow_pushes": 41, "max_narrow_subtree_abs_before_frame_check": 335872,
+      "resources": "Parser charges distinct from VM fuel. No fits traversal for narrow frame check. Preserve whole frame equality and existing standalone wide fallback.",
+      "evidence": ["scan_fits_of_literals", "scan_parse_eq", "scan_lift_eq", "scan_recompile_eq"]
+    },
     "meter": {
       "entry": "Recompile.Wasm.Wide.Meter.choose",
       "monitor": "Recompile.Wasm.Wide.Meter.inspect",
@@ -235,6 +278,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileWasmScan.md, Node v26.13.1, 84 VM fuel, 41 slots, cap 8192", "bounded_cases": 1377, "passed": 1377, "engine_valid": 45, "local_success": 43, "grid_cases": 1364, "grid_quota62_nodes": 64412, "grid_quota41_nodes": 55802, "grid_reduced": 420, "extra_controls": 13},
     {"fixture": "RecompileWasmMeter.md, Node v26.13.1, both signs and associations, 1 to 41 unit literals, exact fuel, 41 slots and cap 41", "bounded_pairs": 164, "passed": 164, "baseline_magnitude_checks": 52808, "metered_magnitude_checks": 6888, "extra_engine_controls": 7, "negative_control": "1 + 1 at fuel one refuses in both, checks increase from 0 to 1"},
     {"fixture": "RecompileWasmSelect.md, two orders and both signs, Node v26.13.1", "caps": [99,100,127,149,150], "slots": [1,2,3], "fuel": [4,5,8], "offered": [0,1,3,4,5], "bounded_cases": 900, "passed": 900, "value_only_accepts": 900, "selected": 40, "reference_refusals": 700, "fuel_mismatches_after_reference_success": 160, "before_bytes": 42, "selected_bytes": 35},
     {"fixture": "RecompileWasmWide.md, Node v26.13.1", "sources": 244, "passed": 244, "retained": 208, "newly_folded": 36, "input_bytes": 10139, "output_bytes": 8501, "newly_folded_input_bytes": 1496, "newly_folded_output_bytes": 1296, "additional_chain_results": [-253952,253921], "literal_controls": 11, "valid_outside_subset": 4, "invalid": 6},
@@ -252,6 +296,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmScan",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmScan.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmScan.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmScan.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasmScan.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasmScan.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmMeter",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmMeter.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmMeter.lean",
@@ -292,7 +341,7 @@
     ]
   },
   "next": [
-    "Bound malformed Wasm parser work and repeated evaluation during reserialization separately from metered replay. Keep review replay pinned.",
+    "Bound list copying during Wasm reserialization and prove a linear accumulator printer preserves frame equality on both associations. Keep review replay pinned.",
     "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]

@@ -14,6 +14,7 @@ import AxiomLang.RecompileReplay
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
 import AxiomLang.RecompileWasmMeter
+import AxiomLang.RecompileWasmScan
 import AxiomLang.RecompileWasmSelect
 import AxiomLang.RecompileWasmWide
 import AxiomLang.Steps
