@@ -2,11 +2,65 @@
 
 **2026-12-15　第一製品は条件付き GO。** 自作の一画面パズルを両版で調整し、解説やお手本の手順を維持したい作者一人の試作に絞る。単発の移植、物理や音楽との同期が中心の作品、配布ファイルしかない案件は対象外。公開サービスへの投資は保留する。
 
-**一文ピッチ**　自作 Godot ゲームから切り出した盤面を GBA と往復編集し、作者が残したい解き方がどの手で破綻したかを確認する。
+**一文ピッチ（製品仮説）**　自作パズルの盤面を Godot と GBA で往復編集し、両方が狙った版で動き、同じ手で同じマスに着くか確かめる。
+
+## 最初の試験　両方とも古い盤面なら、比較は通ってしまう
+
+**まずは下を1回押し足す。** [Product 固定版の例](https://github.com/kokuren333/Sloprove/blob/89cf19249bc07bd30595954ead896ae5d778f0ba/product/retro/README.md)では、左上の0から右を3回押すと、マス3が床なら3、壁なら2で止まる。マス番号は上から数えた行 × 8 ＋ 左から数えた列で、どちらも0始まり。各ボタンは毎回離す。右を R、下を D、左を L、上を U と書く。
+
+マス3を開く→閉じる→開くと、停止位置は **3→2→3**。最初と最後が同じ盤面 A なら、最初の A を再利用しても盤面全体と操作結果が一致する。そこで元の A→B→A は復元の確認に残し、別試行の最後だけマス3の真下の11も開けた C にする。
+
+| 版 | マス3・11の順（`.` 床、`#` 壁） | 右・右・右 | 続けて下 | 理由 |
+|---|---|---|---:|---|
+| A | `.#` | 1 → 2 → 3 | **3** | 11 が壁 |
+| B（公開例の初期盤面） | `##` | 1 → 2 → 2 | **10** | 2 の真下は床 |
+| C | `..` | 1 → 2 → 3 | **11** | 11 も床 |
+
+### 1　手元で比較する / Run the offline control
+
+このガイドと[検査用スクリプト](crossing-reload.py)を含む版のリポジトリ直下で実行する。Python 3.10 以上の標準ライブラリーだけを使う。調査時の marketing 基準 `13ecdaf240f544a181acbc720fdacfaffa7f2136` は旧ガイドを含むが、この試験は含まない。Godot や GBA、ゲームファイルを使わず、[公開盤面](https://github.com/kokuren333/Sloprove/blob/89cf19249bc07bd30595954ead896ae5d778f0ba/product/retro/board.py)のうちこの入力で関係する7マスだけを模型にした。
+
+```sh
+python3 -I -B marketing/crossing-reload.py
+```
+
+結果10行の最後に `ABC RRRD | 3 10 11 | 5 / 0` と出れば成功。各環境が1回目は1版、2回目は2版、3回目は3版のどれかを使うと仮定する。両環境で6×6通りから全て最新版の1通りを除く。右3回の後に足す方向を変え、**位置の履歴だけ**で古い版の使用を見逃す組み合わせを数えた。
+
+| 試行 | 両者の一致だけで見逃す | 各版の期待位置と比べて見逃す |
+|---|---:|---:|
+| A→B→A、右3回のみ、または上下左右いずれかを1回追加 | 9/35 | 3/35 |
+| A→B→C、右3回のみ、または左・右・上のどれかを1回追加 | 9/35 | 3/35 |
+| A→B→C、下を1回追加 | 5/35 | 0/35 |
+
+最後の5通りは両方が同じ古い履歴をたどる場合。これは用意した取り違えの全数で、障害の発生率ではない。C と表示されても衝突判定だけが A のままなら、右3回までは正しく見え、下を押した時に初めて差が出る。逆に B で第3手を落としても壁に当たった場合と位置が同じになる。入力を受け取った証拠は別に要る。
+
+### 2　6行の観測値を検査する / Check six observations
+
+次は**手作りの正例**。実測値ではない。左から試行順、環境、読み戻したマス3・11、初期位置、右・右・右・下の押下後と解放後の位置を順に並べる。標準入力は ASCII 512 バイト以内、下の順に6行、各行12項目。ROM、PCK、識別情報は渡さない。
+
+```sh
+python3 -I -B marketing/crossing-reload.py --check ABC <<'ROWS'
+1 godot .# 0 1 1 2 2 3 3 3 3
+1 gba .# 0 1 1 2 2 3 3 3 3
+2 godot ## 0 1 1 2 2 2 2 10 10
+2 gba ## 0 1 1 2 2 2 2 10 10
+3 godot .. 0 1 1 2 2 3 3 11 11
+3 gba .. 0 1 1 2 2 3 3 11 11
+ROWS
+```
+
+成功時は `ABC | six rows match | runtime origin unverified`、終了0。最後の2行とも末尾を `3 3` に変えると、両者が一致していても `3 godot move 4 press expected cell 11` で終了1。復元試験は `--check ABA` にして3回目のマスと位置を1回目と同じにする。2マスと位置の一致だけでは、他のマス、読み直した時刻、記録の出所は分からない。
+
+### 3　実行環境で試す条件（未実施）
+
+1. 自作・利用許諾済みの専用盤面で、A→B→A と A→B→C を別々に作る。各段階で PCK と GBA の両方を予定した編集用 JSON と個別に `compare` し、両方の `same_board` を要求する。無編集の往復はバイト一致も調べる。
+2. [Godot 4.3](https://docs.godotengine.org/en/4.3/classes/class_projectsettings.html#class-projectsettings-method-load-resource-pack) の `load_resource_pack()` は既定で同じパスを置き換える。[FileAccess.get_file_as_bytes()](https://docs.godotengine.org/en/4.3/classes/class_fileaccess.html#class-fileaccess-method-get-file-as-bytes) で `res://board.json` を開き直し、空なら中止。ホストが移動判定に使う盤面も照合する。[既に読み込んだクラスの更新に関する開発者の質問](https://forum.godotengine.org/t/load-resource-pack-doesnt-overwrite-class/102812)は読み込み順を調べる動機になる。JSON でも同じ障害が起きたという証拠ではない。
+3. [mGBA の Lua API](https://mgba.io/docs/scripting.html) では GBA の ROM 先頭が `0x08000000`。固定版のマス領域はオフセット `0x302` からなので、`read8()` で `0x08000305` と `0x0800030D` を読み、0 を床、1 を壁として記録する。`setKeys()` と `runFrame()` だけでは1手の完了は分からない。[この版のプログラム](https://github.com/kokuren333/Sloprove/blob/89cf19249bc07bd30595954ead896ae5d778f0ba/product/retro/crossing.py)では現在位置が `r9` にあり、壁でも解放待ちに戻る。押した後は解放待ち、離した後は次の押下待ちに入ったことを確認してから `readRegister("r9")` で読む案を試す。観測できない欄は推測で埋めず保留する。
+4. まず各版を新規起動し、再読込に対応したら同じセッションでも試す。各試行で6行の一致と、C の判定だけ A に戻した負例の検出を継続条件にする。同じ検査を共通 JSON 方式にも使い、二度目の編集で確認の手間が減るかを比べる。
 
 ## 最短手数も表示経路も変わらないのに、解説が使えなくなる
 
-空の 8×8 盤面で左上の 0 から右下隣の 9 へ進む。マス番号は上から数えた行 × 8 ＋ 左から数えた列で、どちらも 0 始まり。右を R、下を D とする。探索が選ぶのは RD、作者が解説に使うのは DR と仮定する。
+空の 8×8 盤面で左上の 0 から右下隣の 9 へ進む。右を R、下を D とする。探索が選ぶのは RD、作者が解説に使うのは DR と仮定する。
 
 | 一つだけ置く壁 | 最短手数 | 探索が選ぶ経路 | 解説の DR |
 |---|---:|---|---|
@@ -18,15 +72,15 @@
 
 ## 公開版で分かること
 
-別ブランチの [Product ガイド](https://github.com/kokuren333/Sloprove/blob/af7106c617289e9718c4669bcd535be87d9c0324/product/retro/README.md) と [試験記録](https://github.com/kokuren333/Sloprove/blob/af7106c617289e9718c4669bcd535be87d9c0324/product/EVIDENCE.md) を `af7106c617289e9718c4669bcd535be87d9c0324` で確認した。対象は Crossing v1 専用 GBA（1,024 バイト）と Godot 4.3.0 用の専用データ PCK（形式 2、352 バイト）。PCK の中身は `res://board.json` 一つ。JSON は編集用の中間表現で、遊ぶには盤面を読む Godot 側のゲームが別途必要だ。
+別ブランチの [Product ガイド](https://github.com/kokuren333/Sloprove/blob/89cf19249bc07bd30595954ead896ae5d778f0ba/product/retro/README.md) と [試験記録](https://github.com/kokuren333/Sloprove/blob/89cf19249bc07bd30595954ead896ae5d778f0ba/product/EVIDENCE.md) を `89cf19249bc07bd30595954ead896ae5d778f0ba` で確認した。対象は Crossing v1 専用 GBA（1,024 バイト）と Godot 4.3.0 用の専用データ PCK（形式 2、352 バイト）。PCK の中身は `res://board.json` 一つ。JSON は編集用の中間表現で、遊ぶには盤面を読む Godot 側のゲームが別途必要だ。
 
-- `compare` の終了 0 は両入力の受理を示す。盤面の一致は `same_board`、端点移動は `changed_endpoints`、壁の位置は `changed_cells` を読む。`move_delta` が 0 でも経路が変わる。[探索](https://github.com/kokuren333/Sloprove/blob/af7106c617289e9718c4669bcd535be87d9c0324/product/retro/board.py) は左・右・上・下の順で同じ長さの経路から一本を選ぶ。
+- `compare` の終了 0 は両入力の受理を示す。盤面の一致は `same_board`、端点移動は `changed_endpoints`、壁の位置は `changed_cells` を読む。`move_delta` が 0 でも経路が変わる。[探索](https://github.com/kokuren333/Sloprove/blob/89cf19249bc07bd30595954ead896ae5d778f0ba/product/retro/board.py) は左・右・上・下の順で同じ長さの経路から一本を選ぶ。
 - ガイドの例は 0 から 63 への盤面で、マス 3 を開くと選ばれる経路が変わり、どちらも14手。旧経路は 3 を通らず、開いた後も成立する。逆に壁を戻すと新経路は第3手で止まる。次の例では、公開された二つの方向列と変更位置からこの差だけを確かめる。
-- [公開試験](https://github.com/kokuren333/Sloprove/blob/af7106c617289e9718c4669bcd535be87d9c0324/product/retro/smoke.py) は各版で得た経路をその版で確認する。編集前に作者が選んだ**別の経路**を編集後も試すことが今回の提案だ。製品コマンドはこのチェックアウトで実行していない。
+- この版の `previous_route` は編集前に探索が選んだ経路を編集後に再検査する。3を閉じる例では `valid: false`、`completed_moves: 2`、最初の失敗は右の第3手。端点移動時は `valid: null` になる。任意の入力列や解放は扱わない。固定版は手元にないため、製品コマンドの結果は公開記録に基づく。
 
-## 手元で試す / Run locally
+## 別解を試す / Test a saved solution
 
-調査時の marketing 基準 `7e399e2408aca140ea5a4890672684209e2c2425` はこのガイドを含まない。以下をシェルにまとめて貼り付ける。Python 3.10 以上の標準ライブラリーだけを使う。ファイル入出力なし。固定の右・下移動だけを調べる合成試験で、ROM や PCK は読まない。
+調査時の marketing 基準 `7e399e2408aca140ea5a4890672684209e2c2425` はこのガイドを含まない。初版は `13ecdaf`。以下をシェルにまとめて貼り付ける。Python 3.10 以上の標準ライブラリーだけを使う。ファイル入出力なし。固定の右・下移動だけを調べる合成試験で、ROM や PCK は読まない。
 
 ```sh
 python3 -I -B - <<'PY'
@@ -95,7 +149,7 @@ RD・DR 欄の数字は最初に壁に当たる手番号、`None` は壁を通�
 
 [Godot の開発者の質問と実装例](https://forum.godotengine.org/t/how-to-record-and-replay-game-events-demo-files/20626)では、デモ再現のため物理フレームごとの入力を記録している。[JSoko](https://jsokoapplet.sourceforge.io/help/level-menu.html) は開始時に全解答を、移動後に現在の履歴を盤面とともに書き出せる。入力の保存には実例がある。GBA との往復を求める作者数は分からない。
 
-**最も強い反証**　今回のように端点が固定で元の手順が正しければ、既存の `changed_cells` で壁になったマスと、作者の通過マスを突き合わせるだけで足りる。専用機能のために新しいツールを導入する理由は弱い。
+**最も強い反証**　共通 JSON と既存の Godot テスト、mGBA でも今回の6行は作れる可能性がある。端点が固定で元の手順が正しければ、解説経路の確認も既存の `changed_cells` と通過マスの照合で足りる。両形式の読み戻しと再試験の手間を減らせなければ専用製品の根拠は弱い。
 
 [Godot 4.3 の AStarGrid2D](https://docs.godotengine.org/en/4.3/classes/class_astargrid2d.html) では盤面サイズ変更後に `update()`、次に壁を設定し、斜め移動を禁止して経路を調べられる。[NetworkX](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.shortest_paths.generic.all_shortest_paths.html) なら同距離の解も列挙できる。Sloprove に残る価値仮説は、両形式から読み直した盤面で同じ入力を検査し、再編集の手間を減らすことだ。
 
@@ -123,7 +177,7 @@ RD・DR 欄の数字は最初に壁に当たる手番号、`None` は壁を通�
 
 ## 他の4レーンへの優先提案
 
-1. **Product**　盤面比較に任意の攻略入力一本を渡し、両側の成否と最初に進めない手（1始まり）を返す。終点9の DR で壁1は成功、壁8は第1手停止を受入例とする。編集前から不成立の入力は退行と数えない。
+1. **Product**　新形式より先に、専用 PCK を読む最小の Godot ホストで移動判定に使うマス3・11と押下・解放後の位置を出力する。上の3版で右3回と下1回を試し、C で判定だけが A の場合に第4手の不一致を出せることを受入条件にする。
 2. **Research**　まず仕様内の66バイトの盤面レコードの往復と、同一盤面からの四方向1手の位置・壁判定の保存を証明対象として依頼する。ファイル全体や実行環境は含めない。
 3. **Web/ROM Lab**　GBA 直接起動の可否を確認し、ローカル固定プレイヤーで押下・解放ごとの位置と再挑戦を記録する。GB/GBC の試験とは分ける。
 4. **CyberSprite**　自作の8×8タイル一枚を透明色込み16枠で描き直し、向きと色を確かめる。盤面変換とは独立に測る。
@@ -136,7 +190,9 @@ RD・DR 欄の数字は最初に壁に当たる手番号、`None` は壁を通�
 
 ## English summary
 
-**Conditional go for a single local trial.** A puzzle creator may want to preserve a tutorial route across edits. On an empty 8×8 grid from 0 to 9, blocking cell 8 leaves the selected two-step RD intact but breaks DR on move one. Paste the first shell block into a terminal with Python 3.10+ to reproduce both sweeps. These are synthetic checks and a calculation on two published routes. Product’s separate Crossing v1 supports a narrowly specified GBA image and Godot 4.3 data pack. A playable Godot host is still needed. Stop if reverse edits or saved solutions are unnecessary, the two versions disagree, or a second edit fails to beat a shared-table workflow in either trial order. No product CLI, emulator, browser, hardware or user trial ran here. No Lean guarantee extends to these tests, tools, performance or demand.
+**Conditional go for one local puzzle trial.** From the checkout containing this guide run `python3 -I -B marketing/crossing-reload.py` with Python 3.10+. Reopening cell 3 recreates the first board, so even a full board comparison cannot show it was reloaded. In a separate run, also open cell 11 on the third build. Press and release Right three times, then Down. Expect **3, 10, 11** across builds. Comparing the two hosts to each other missed five of 35 synthetic stale histories. Comparing each to its expected positions missed none in this model. The six-row example checks supplied observations only.
+
+Product’s separate Crossing v1 supports one GBA template and a Godot 4.3 data pack. A playable Godot host is still needed. Stop if reverse edits or saved solutions are unnecessary, the versions disagree, or the second edit fails to beat shared JSON in either trial order. No Product CLI, engine, browser, hardware or user trial ran here. No Lean guarantee extends to these checks, performance or demand.
 
 ## 付録　回避ゲームの先行試験　勝敗が同じでも入力を落としている
 
