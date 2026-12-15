@@ -7,8 +7,8 @@
 
 ## 最初の実行
 
-評価日 2026-12-15。対象は Sloprove の `784b88f62677aefb2ccca823452aebaaa178a780`。
-この版のリポジトリ直下で、同梱の[評価スクリプト](wasm-evaluation.sh)を実行する。
+評価日 2026-12-15。実装の基準は Sloprove の `784b88f62677aefb2ccca823452aebaaa178a780`。
+[評価スクリプト](wasm-evaluation.sh)とガイドを初めて含む版は `9df6d4303316b04d4129bfb34c39ff949fd2d12b`。こちらのリポジトリ直下で実行する。
 確認環境は Bash 5.3.9、Lean 4.36.0（[指定版](../lean-toolchain)）、Node.js v26.13.1、sed、grep。すべて導入済みとする。ネットワークや事前の Lake ビルドは不要。
 
 ```bash
