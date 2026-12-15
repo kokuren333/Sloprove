@@ -20,6 +20,19 @@
     "uart_source": "fixed operator script",
     "commands_before_quit": 8,
     "qemu_timeout_seconds": 12,
+    "empirical_channel_test": {
+      "observer": "runtime/replay_test.py",
+      "launcher_timeout_seconds_per_case": 180,
+      "refused_at_emission": ["wrong threshold", "newline followed by console keys"],
+      "equal_replays": ["default", "explicit", "explicit with operator stdin"],
+      "compare": ["SHA-256 of temporary ELF at QEMU launch", "complete replay stdout"],
+      "console_extra_command_after_failed_trial": "f",
+      "disabled": {"active": 0, "staged": 1, "undo": 1, "low": 0},
+      "after_restore_and_refused_second_restore": {"active": 1, "staged": 1, "undo": 0, "low": 12},
+      "fixed_commits_per_run": 32,
+      "fixed_checksum_per_run": 4320,
+      "scope": "Direct Python subprocess calls and observed replies. Assumes trusted build inputs and unchanged files through loading."
+    },
     "empirical_link_checks": {
       "base": "0x80000000",
       "entry_alignment_bytes": 4,
@@ -215,7 +228,8 @@
     }
   },
   "unproved": [
-    "host launcher and ELF checks", "C call targets and ABI", "assembly probe and return",
+    "host launcher and ELF checks", "input routing and build authority",
+    "C call targets and ABI", "assembly probe and return",
     "production scratch liveness", "QEMU",
     "guest", "linker", "monitor implementation", "hardware", "intent extraction",
     "UART parser", "guest lifecycle and recovery", "C scheduler and its refinement",

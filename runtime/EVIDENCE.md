@@ -1,71 +1,69 @@
-# Probe signed RV64 calls and scratch before monitor activation
+# Test separation of proposals and operator commands in offline RV64 replay
 
-2026-12-15. Reviewed the preliminary comparison, local recompilation
-research, RV64 and caller contracts, runtime sources and supplied sibling
-evidence. Independently checked the following primary specifications.
+2026-12-15. Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+RV64 and caller contracts, runtime sources and supplied sibling reports.
+Independently checked both primary sources before editing.
 
-- [RISC-V psABI 1.0 §2.1.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
-  widens signed int arguments to XLEN and returns a two-word aggregate
-  in a0 and a1. [Table 1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-register-convention.html)
-  leaves both caller-saved. Use an explicit two-long return in the
-  diagnostic to observe both registers. A normal scalar return offers
-  no such guarantee for a1.
-- [RV64I 2.1 §§3.2.1 and 3.3](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv64.html)
-  specifies that ADDIW with zero immediate sign extends the low word.
-  LW sign extends and LWU zero extends. The ABI specifies the required
-  input, the ISA supplies an independent test. Compare a0 to SEXT.W
-  before dispatch and refuse a mismatch without repairing it. Neither
-  specification establishes the behavior of a particular linked caller.
+- [Python 3.14 subprocess](https://docs.python.org/3.14/library/subprocess.html)
+  specifies that `input` uses a pipe, `env` replaces the inherited environment
+  and the `subprocess.Popen` audit event exposes executable, arguments,
+  directory and environment. Use real child launches and check the
+  effective proposal environment at each one. The event omits stdin
+  bytes, so vary stdin and compare actual guest effects.
+- [QEMU 10.2.1 qemu-options.hx, character devices](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/qemu-options.hx)
+  lines 3694–3702 describe implicit sharing of stdio with the monitor
+  under `-serial mon:stdio` and `-nographic`. Python controls delivery to
+  the process. QEMU chooses the recipient. Check the actual argument
+  vector including `-display none -monitor none -serial stdio` and
+  `-nic none`. Neither source establishes operator identity or isolation.
 
-## Probe and refusal
+## Offline replay and authority
 
-[Offline replay](README.md#replay-the-checked-monitor-offline) runs with
-`python3 -B runtime/smoke.py --replay`. Development data remains a
-maximum of 32 ASCII bytes with only `COUNT_LT 7` accepted. Eight fixed
-operator commands and quit use a 12 second QEMU timeout. No guest model,
-code upload, new command or update authority.
+Run `python3 -B runtime/smoke.py --replay` from the repository root.
+The optional development body is at most 32 ASCII bytes. Only
+`COUNT_LT 7` passes the fixed intent. It selects the existing six-node
+AxiomLang expansion. The local build owns all linked code, checks and
+budgets. The operator can select volatile settings through UART.
+Keep proposal text out of the command stream because keys after a line
+delimiter are independently actionable. Reject using a nonzero exit
+alone as evidence of pre-boot refusal since a failed boot can also exit
+nonzero.
 
-[probe_registers](Emit.lean) specializes `exec_emit` and `low_credit`
-for every signed i32 input at fresh abstract entry. With fuel two and
-one respectively, the pair and single leave zero spare and give the
-bit for x ≤ 6. The pair changes a1 from 101 to 7. The single preserves
-−103. The [diagnostic](probe.S) deliberately observes live scratch.
-Only production calls with dead scratch can use the shortening.
-Reject checksum-only acceptance because even reversing these calls
-would give identical predicate bits.
+[The suite](smoke.py) runs [an observer](replay_test.py) in a fresh
+process for each case, after the ordinary builds. It uses the real
+launcher and tools. Each invocation has a 180 second test timeout.
+Scripted QEMU replay keeps its 12 second limit. The interactive console
+normally waits for the operator.
 
-Both cold images and each trial to turn monitoring on check both
-forms on −2147483648, −1, 0, 6, 7, 8 and 2147483647. Each returned
-four alerts. The guest checks full register values per input before
-accepting totals. In a separate local inspection the flat tables
-matched all seven values. Reconstructing each wrapper's AUIPC and
-[JALR](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html)
-target from executable ELF words, including signed low offset and
-clearing bit zero, gave the addresses below. This was a one-time
-inspection. The smoke suite exercises the calls and checks the named
-blocks and returns in both mappings on each build.
+- Wrong cutoff 6 and the accepted spelling followed by LF and `+fq`
+  each reached only the Lake invocation of `Emit.lean` as one intact
+  argument. Both returned 1 with policy refusal and empty stdout.
+  Neither started a guest build or QEMU. No fallback masked a refusal.
+- Default, explicit and explicit with operator keys on stdin matched
+  byte for byte on replay stdout, including the test SHA-256 of the
+  entire temporary ELF just before launch. No direct tool inherited
+  the proposal variable. Each successful run checked both linked
+  entries and the signed register probes.
+- The same keys through `--console` inserted one fixed run after the
+  refused stage and failed trial, while active, staged and undo stayed
+  (0,1,1). It cost 58559 retired instructions with zero events. Restore
+  cost 498, reaching (1,1,0). The second restore was refused at 59.
+  Fixed work then counted 12 events. Both runs committed 32 batches
+  with checksum 4320. All other guest replies matched exactly.
 
-The extra test console expects 4294967193 instead of −103 only for
-`+` with an undo point. The low 32 bits agree. Both Lean blocks remain
-unchanged. The trial failed after 157 instructions with active, staged
-and undo still (0,1,1). Fixed work counted zero events. Restore cost
-506 and reached (1,1,0). Another restore failed and fixed work counted
-12 events. Both runs committed 32 batches with checksum 4320. The
-ordinary `!` boundary fault remains independent.
+## Measurements and limits
 
-## Measurements
-
-`python3 -B runtime/smoke.py` passed on QEMU virt 10.2.1, one hart,
-32 MiB, TCG icount, no BIOS or NIC. Two small, 73 standard console and
-one fault console boots passed. All 1730 rolling replies matched.
-Lean and C warnings were errors. The live-scratch, low-fuel, malformed,
-wrong-threshold, swapped-label, damaged-return and rollback controls
-passed. A separate [coverage](coverage.json) check found all 39 local
-theorem declarations. Default replay, explicit `COUNT_LT 7` with stray
-stdin and the manual console example agreed on guest replies. Six
-host bodies exited 1 before boot with empty stdout, covering threshold
-6, a newline with keys, leading zero, 33 bytes, a version prefix and a
-non-ASCII digit.
+`python3 -B runtime/smoke.py` passed on Python 3.14.4 and QEMU 10.2.1
+virt with one TCG hart, icount, 32 MiB RAM, no BIOS or NIC. The original
+two small, 73 console and one scratch fault boots passed, including
+1730 rolling replies and the existing low fuel, live scratch, malformed
+block, wrong cutoff, link and rollback controls. Four additional console
+image boots passed. One focused run of the six new cases took 23.5 s
+with prebuilt dependencies. The complete runtime suite took 37.5 s in
+a separate run. These host samples include repeated Lean checks and
+builds. Direct launcher runs without the observer also matched the
+documented manual console replay. [Coverage](coverage.json) matched all
+39 local theorem declarations.
 
 | Image | Pair | Single | Bytes | BSS | Reserved | Free of 16384 | Cold probe instructions |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -73,33 +71,44 @@ non-ASCII digit.
 | Console | 0x800025c0 | 0x800025cc | 11632 | 256 | 15984 | 400 | 380 |
 | Fault console | 0x800025f4 | 0x80002600 | 11680 | 256 | 16032 | 352 | 381 |
 
-Against the pre-edit run the regular images grew by 717 and 574 bytes.
-Reservations rose by 704 and 560 after alignment. BSS stayed constant.
-Clang 21 reported an 80-byte static probe frame in both builds. One
-16-byte assembly frame is nested at a time. The 4096-byte stack
-reservation is unchanged. Peak use and physical MCU fit remain unknown.
+No guest source or resource change. The reservation includes the
+4096-byte stack. Peak stack remains unknown. The eight replay commands
+still cost 2243 for controls and 58944 for fixed work, totaling 61187
+or 61567 with the cold probe. The extra console run brings those
+figures to 119746 and 120126. Serial costs include dispatch, checking,
+recovery and reuse, excluding other boot work, UART waits, formatting
+and quit. The longer monitor lifecycle with one veto cost 543057
+adaptive versus 533466 fixed compact, a loss of 9591 including 2184
+for controls on each side. Small reference, adaptive, veto and fixed
+remained 66504, 59380, 64283 and 58314. No speed or energy claim.
 
-The cold counter covers the probe and its check outside the workloads.
-Serial costs include dispatch, parsing, rechecks, recovery and reuse.
-The eight commands rose from 60038 to 61187, including 2243 for
-controls and 58944 fixed work. With the cold probe this totals 61567.
-The longer lifecycle charged both plans 2184 for controls and included
-one veto. Adaptive lost 543057 to 533466 fixed compact, a gap of 9591.
-Small reference, adaptive, veto and fixed stayed at 66504, 59380, 64283
-and 58314. These counters exclude other boot work, UART waits, formatting,
-quit, development checks and builds. No elapsed-time or energy claim.
+Lean covers the fixed expansion and restricted RV64 semantics. The
+observer checks direct Python launches only. Build inputs, tool
+descendants, unchanged files between inspection and loading, C command
+parsing and state transitions, ABI, linked calls and returns, dead
+production scratch, loader and emulator remain assumptions or empirical
+checks. Matching digests do not authenticate an update. No guest update
+path, new proof, model or token trial, full repository gate or deployment.
 
-The proof stops at the block boundary. C, argument passing, production
-scratch liveness, assembly calls and returns, linker, loader, unchanged
-files, UART authority, QEMU, isolation and performance remain assumptions
-or empirical checks. No model trial, token or monetary measurement,
-full verification gate, commit or deployment here.
+**Next for the product lane.** In its own compact predicate replay,
+hold the operator script fixed while changing only the proposed cutoff.
+Require a wrong but well-typed cutoff to stop before guest build and
+compare the accepted default and explicit artifacts at launch. Keep
+the host plan separate. No sibling revision is assumed present.
 
-**Next for the independent evaluation lane.** Replay the seven signed
-inputs with a1 initialized to 101 and −103 respectively. Compare each
-full register pair to the abstract result and include the upper-word
-mismatch as a control. Report the diagnostic cost apart from the
-production dead-scratch comparison. No sibling code is assumed present.
+## Prior signed register probes
+
+2026-12-15. [RISC-V psABI 1.0 §2.1.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
+and [RV64I 2.1](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv64.html)
+informed two-long returns and the SEXT.W input check. `probe_registers`
+covers signed i32 at fresh entry. The pair changes a1 from 101 to 7
+and the single preserves −103. Seven inputs per form gave four alerts
+each. Both probes observe live scratch and stay outside shortening.
+The upper-word mismatch on re-enable failed at 157 instructions,
+preserving (0,1,1). Restore took 506. Prior one-time inspection
+confirmed the wrapper targets. The added probes grew the regular images
+by 717 and 574 bytes and raised the eight-command total from 60038 to
+61187. Static probe and nested wrapper frames were 80 and 16 bytes.
 
 ## Prior offline binding
 

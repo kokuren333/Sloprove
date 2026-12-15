@@ -164,6 +164,48 @@ def replay_monitor(cmd):
     print("monitor replay controls", sum(costs[:-1]), "fixed", costs[-1], "total", sum(costs))
 
 
+def test_replay_channels():
+    # The suite has already built the Lean prerequisites. Each case runs
+    # the launcher afresh, with stdin distinct from the proposal argument.
+    def launch(policy=None, data=b"", mode="--replay"):
+        env = os.environ.copy()
+        env.pop("SLOPROVE_POLICY", None)
+        if policy is not None:
+            env["SLOPROVE_POLICY"] = policy
+        return sp.run([sys.executable, "-B", "runtime/replay_test.py", mode],
+                      env=env, input=data, capture_output=True, timeout=180)
+
+    # Only an operator can insert an extra fixed run before the first undo.
+    keys = b"a v1 COUNT_LT 7\n+-a v1 COUNT_LT 6\n!frrfq"
+    for body in ("COUNT_LT 6", "COUNT_LT 7\n+fq"):
+        refused = launch(body, keys)
+        check(refused.returncode == 1 and not refused.stdout and
+              b"policy refused" in refused.stderr and b"test stopped after emission" in refused.stderr,
+              "expected policy refusal before guest build or boot")
+
+    def accepted(*args):
+        result = launch(*args)
+        check(result.returncode == 0, result.stderr.decode(errors="replace"))
+        check(result.stdout.count(b"test ELF sha256 ") == 1, "missing boot input")
+        return result.stdout
+
+    baseline = accepted()
+    exact = accepted("COUNT_LT 7")
+    check(baseline == exact, "explicit proposal changed the checked image or replay")
+    check(exact == accepted("COUNT_LT 7", keys), "stdin changed the checked image or replay")
+    guest, summary, _ = baseline.partition(b"monitor replay controls ")
+    check(summary and guest.count(b"> ") == 9 and guest.endswith(b"> bye\n"),
+          "expected eight replay commands and quit")
+    console = accepted("COUNT_LT 7", keys, "--console")
+    extra = re.search(rb"^> f checksum=4320 vetoes=0 low=0 commits=32 "
+                      rb"active=0 staged=1 undo=1 retired=([1-9][0-9]*)\n", console, re.M)
+    check(extra and console[:extra.start()] + console[extra.end():] == guest and
+          console[:extra.start()].splitlines()[-1].startswith(b"> trial failed "),
+          "operator run did not observe disabled state after refusal")
+    print("replay channels passed, two refusals before build, matching ELF and replies,"
+          " disabled fixed", int(extra[1]))
+
+
 def test_scratch_refusal(cmd):
     # Only this build expects a wrong upper word on re-enable. Check both
     # the reported state and actual publications before and after undo.
@@ -664,5 +706,6 @@ if __name__ == "__main__":
     elif not sys.argv[1:]:
         test(policy, "small")
         test(policy, "suite")
+        test_replay_channels()
     else:
         raise SystemExit("expected --console, --replay or no arguments")

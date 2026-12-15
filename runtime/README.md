@@ -55,6 +55,30 @@ labels and separately corrupts the compact return in a copy. Neither
 fixture boots. UART access can select linked options only. There is no
 guest update mechanism.
 
+### Who controls each input
+
+| Source | Authority in this example |
+| --- | --- |
+| Optional development proposal | One bounded body for `Emit.lean`. A refusal ends that invocation before guest compilation or boot. No automatic retry with the default. |
+| Local operator | `--console` accepts UART keys. `--replay` supplies its own eight commands and quit. Both select volatile settings from the same linked image. |
+| Trusted build | The local sources, intent, Lean dependencies, compiler, linker and launcher determine the executable and its checks. Only a separate trusted rebuild can change the linked options. |
+
+The full smoke command runs [a test observer](replay_test.py) in fresh
+Python processes. It checks direct child arguments and proposal variable
+removal, and compares SHA-256 of the temporary ELF at QEMU launch.
+The default, explicit body and explicit body with operator keys on stdin
+must give identical replay output. The same keys through `--console`
+insert one extra `f` after the failed trial, before restore. That run
+must report zero events with 32 commits and checksum 4320. All other
+guest replies must match. A wrong cutoff and a body with a newline and
+keys must reach only the Lean emitter and fail there.
+
+The observer runs only in the test. It cannot establish who supplied
+stdin, validate descendants of the tools or prevent file changes after
+inspection. Keep the build environment and terminal under local control.
+The body is the existing fixed monitor shorthand. The guest never parses
+model output or accepts a host plan, ELF or proof as a command.
+
 ### Check the linked calls
 
 Both images run a cold probe before any timed workload. Look for
