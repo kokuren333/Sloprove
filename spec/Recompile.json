@@ -1,10 +1,18 @@
 {
-  "milestone": "Lift exact rank-one bilinear layers, prove the shortest shared template and validate both intermediate peaks",
-  "commit_title": "Verify rank-one bilinear VM recompilation with peak checks and tight bit bounds",
+  "milestone": "Reuse verified hosted admission with exact invalidation, fresh rollback and tight payload bounds",
+  "commit_title": "Verify hosted preflight reuse and the tight 458-bit payload ceiling",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "reuse_cold_eq": "AxiomProofs.Recompile.Hosted.Reuse.cold_eq",
+    "reuse_entry_spec": "AxiomProofs.Recompile.Hosted.Reuse.entry_spec",
+    "reuse_hit_iff": "AxiomProofs.Recompile.Hosted.Reuse.hit_iff",
+    "reuse_savings": "AxiomProofs.Recompile.Hosted.Reuse.savings",
+    "reuse_run_eq": "AxiomProofs.Recompile.Hosted.Reuse.run_eq",
+    "reuse_warm": "AxiomProofs.Recompile.Hosted.Reuse.warm",
+    "reuse_next_key": "AxiomProofs.Recompile.Hosted.Reuse.next_key",
+    "reuse_payload_iff": "AxiomProofs.Recompile.Hosted.Reuse.payload_iff",
     "factor_eval_source": "AxiomProofs.Recompile.Factor.eval_source",
     "factor_compile_source": "AxiomProofs.Recompile.Factor.compile_source",
     "factor_execute": "AxiomProofs.Recompile.Factor.execute",
@@ -234,6 +242,18 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "reuse_bounds": {
+    "scope": "One in-memory hosted Entry, all accepted Neural twin and merged v0 jobs",
+    "metric": "Least uniform ceiling on the sum of retained artifact lengths in encoded bits",
+    "U": 458, "L": 458, "gap": 0,
+    "status": "Tight payload ceiling for this slot format",
+    "witness": "t=x=0, a=b=76, cap 152, fuel 21/10, 256+202 bits",
+    "search_budget": "One slot, one supplied proposal, zero preflight on a hit, at most one fresh check otherwise",
+    "baseline": "Preflight.run. Each hit saves exactly 21 decodeInstr attempts and 31 simulated steps. Execution unchanged.",
+    "evidence": ["reuse_payload_iff", "reuse_entry_spec", "reuse_savings", "reuse_warm"],
+    "reproduce": "targeted_checks.passed and RecompileReuse.md",
+    "unknown": ["minimum cache representation", "lookup cost", "total memory", "latency", "energy", "area", "lifetime break-even"]
+  },
   "factor_bounds": {
     "scope": "Fixed M with nonzero first row (a,b) and integer multiple k in row two. All dense and shared templates agreeing on every four-integer input, for an admitted pair. S = abs(a)+abs(b).",
     "metric": "AxiomVM v0 encoded bits",
@@ -457,6 +477,12 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "reuse": {
+      "entry": "Recompile.Hosted.Reuse.run",
+      "inputs": "Hosted exact twins only. Match policy, integer input, both v0 streams and fuel. Keep only an internally certified replacement. Fallback and refusal clear the slot.",
+      "observation": "Fresh dispatch receipt or refusal for any journal and veto. Private diagnostics. Veto retains validation only. No shared or persistent state, secret inputs, live patch or timing guarantee.",
+      "evidence": ["reuse_cold_eq", "reuse_hit_iff", "reuse_next_key", "reuse_run_eq", "hosted_dispatch_sound"]
+    },
     "factor": {
       "entry": "Recompile.Factor.recompile",
       "inputs": "Owned dense v0, at most 256 bits after 257-bit screen. Empty stack, four Int inputs (x,z,y,w), at least four slots, reference 19+r fuel.",
@@ -621,6 +647,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileReuse.md, Node v26.13.1, four owned streams x 18 changes x five calls",
+      "bounded_cases": 360, "passed": 360, "hits": 149, "refused": 58, "reference": 68, "committed": 153, "retried": 81,
+      "fresh": {"decoder_attempts": 6720, "simulated_steps": 8862},
+      "reuse": {"decoder_attempts": 3591, "simulated_steps": 4243},
+      "execution_each": 5469, "retry_reference_steps_each": 1701,
+      "jobs_only_false_authorizations": 34, "input_or_policy_changes": 36
+    },
+    {
       "fixture": "RecompileFactor.md, Node v26.13.1, 120 integer matrices × 87 inputs, cap 1000000000",
       "bounded_cases": 10440,
       "passed": 10440,
@@ -673,6 +707,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileReuse",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileReuse.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileReuse.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileReuse.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileReuse.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileReuse.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileFactor",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileFactor.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileFactor.lean",
@@ -772,10 +811,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Neural template bit bounds meet. Either peak check alone admits invalid pairs and binary32 disagrees. Rotate to isolated OS admission with exact arithmetic only.",
+  "switch": "Hosted reuse matches fresh dispatch and the payload bounds meet. Lookup costs remain unknown. Rotate to portable branching with final-byte replay.",
   "next": [
-    "Bind hosted reuse to the checked artifact, input and resource contract. Test stale inputs, cap changes and rollback with separate preflight, execution and veto costs.",
+    "Lift and optimize a bounded two-threshold integer clamp through shared IR and Wasm. Check signed endpoints, eager intermediate peaks, wrong branches and actual engine outputs.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
-    "Revisit hosted adoption only with whole-call measurements including validation, fallback and late veto frequency."
+    "Revisit hosted reuse only with whole-call measurements including lookup, validation, fallback, veto frequency and churn."
   ]
 }

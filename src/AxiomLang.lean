@@ -20,6 +20,7 @@ import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
 import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileReplay
+import AxiomLang.RecompileReuse
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
 import AxiomLang.RecompileWasmMeter
