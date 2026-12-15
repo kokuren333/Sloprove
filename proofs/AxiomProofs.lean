@@ -73,6 +73,7 @@ import AxiomProofs.RecompileRV64Fair
 import AxiomProofs.RecompileRV64Frame
 import AxiomProofs.RecompileRV64Lifecycle
 import AxiomProofs.RecompileRV64Link
+import AxiomProofs.RecompileRV64Memo
 import AxiomProofs.RecompileRV64Mixed
 import AxiomProofs.RecompileRV64Poll
 import AxiomProofs.RecompileRV64Predicate

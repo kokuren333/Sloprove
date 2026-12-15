@@ -1,10 +1,22 @@
 {
-  "milestone": "Bound empty and data polls across repeated compact AxiomLang RV64 replay and recovery",
-  "commit_title": "Verify bounded polling and recovery across RV64 predicate frames",
+  "milestone": "Prove exact repeated-input reuse, eviction and veto recovery for checked signed RV64 predicate calls",
+  "commit_title": "Verify single-entry RV64 predicate result reuse and recovery",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "memo_lookup": "AxiomProofs.Recompile.RV64.Predicate.memo_lookup",
+    "memo_veto": "AxiomProofs.Recompile.RV64.Predicate.memo_veto",
+    "memo_refused": "AxiomProofs.Recompile.RV64.Predicate.memo_refused",
+    "memo_replay_sound": "AxiomProofs.Recompile.RV64.Predicate.memo_replay_sound",
+    "memo_reference": "AxiomProofs.Recompile.RV64.Predicate.memo_reference",
+    "memo_evict": "AxiomProofs.Recompile.RV64.Predicate.memo_evict",
+    "memo_credit": "AxiomProofs.Recompile.RV64.Predicate.memo_credit",
+    "memo_hit_iff": "AxiomProofs.Recompile.RV64.Predicate.memo_hit_iff",
+    "memo_fill": "AxiomProofs.Recompile.RV64.Predicate.memo_fill",
+    "memo_bounds": "AxiomProofs.Recompile.RV64.Predicate.memo_bounds",
+    "memo_break_even": "AxiomProofs.Recompile.RV64.Predicate.memo_break_even",
+    "memo_no_gain": "AxiomProofs.Recompile.RV64.Predicate.memo_no_gain",
     "polls_append": "AxiomProofs.Recompile.RV64.Predicate.polls_append",
     "polls_foldl": "AxiomProofs.Recompile.RV64.Predicate.polls_foldl",
     "polls_exact": "AxiomProofs.Recompile.RV64.Predicate.polls_exact",
@@ -763,6 +775,18 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_memo_bounds": {
+    "scope": "limits.rv64_memo. One admitted batch from empty. Compare one slot with prevalidated fixed compact under identical vetoes and prices in RecompileRV64Memo.md.",
+    "search_budget": "Two policies, five eight-call traces. No model or policy search.",
+    "metric": "Illustrative total units per accepted batch, best tested feasible policy per row",
+    "order": ["requested", "second veto", "alternating", "five hits", "seven hits"],
+    "memo": [118,152,174,104,76], "fixed_compact": [112,127,112,112,112],
+    "U": [112,127,112,104,76], "L": null, "gap": null,
+    "break_even": "Hit word charges must exceed memo extras plus one word per non-veto pair. No strict win if lookup costs a word or more.",
+    "evidence": ["memo_reference", "memo_replay_sound", "memo_break_even", "memo_no_gain"],
+    "reproduce": "RecompileRV64Memo.md and targeted_checks.passed",
+    "unknown": ["actual instructions outside blocks", "image", "peak RAM", "latency", "energy", "area", "lifetime break-even"]
+  },
   "rv64_poll_bounds": {
     "scope": "limits.rv64_poll. One bounded receiver on arbitrary finite chunks. Cost fixture uses cold clean, expired, hot first veto with 3, 4, 3 initial empty polls respectively then nine singleton bytes. Same samples [-8,6,7,8] and preflight for both policies.",
     "max_byte_transitions": {"U": 10, "L": 10, "gap": 0, "status": "Exact worst case for this driver by polls_inspected with one chunk containing encode 7 plus NUL."},
@@ -1082,6 +1106,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_memo": {
+      "entry": "Recompile.RV64.Predicate.memoReplay",
+      "domain": "rv64_predicate admission and masked observations. Exact signed i32 key, Boolean answer and erased proof of completed compact call. Caller starts empty and threads returned state.",
+      "state": "Empty validates if funded, otherwise pair. Whole-batch refusal preserves slot. Veto clears before next call and publishes only the reference. No imported cache.",
+      "slots": 1, "key_bits": 32, "answer_bits": 1, "calls_max": 8, "alerts_max": 8, "checks_max": 8, "body_words_max": 16,
+      "excludes": ["physical representation", "concurrent or untrusted state", "post-effect rollback", "guest execution"],
+      "evidence": ["memo_lookup", "memo_hit_iff", "memo_fill", "memo_veto", "memo_credit", "memo_refused", "memo_replay_sound", "memo_reference", "memo_evict", "memo_bounds", "predicate_ready_iff", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_poll": {
       "entry": "Recompile.RV64.Predicate.pollReplay",
       "history": "Recompile.RV64.Predicate.runFrames",
@@ -1459,6 +1491,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Memo.md. Lean replay only. Body words follow rv64_memo_bounds order.",
+      "inputs": [6,6,7,7,-1,-1,6,6], "bits_with_or_without_second_veto": [1,1,0,0,1,1,1,1], "alerts": 6,
+      "memo_body_words": [4,6,8,3,1], "refusals_followed_by_hit": 12, "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
       "fixture": "RecompileRV64Frame.md. Lean only. c is original partition length, 1..9.",
       "partitions": 256, "refusals": 1024, "veto_recoveries": 1024, "alerts_per_accepted_batch": 2,
       "mutations": ["NUL suffix","threshold 8","early end","1024 excess bytes then valid suffix"],
@@ -1684,6 +1721,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Memo",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Memo.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Memo.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Memo.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Memo.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Poll",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Poll.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Poll.lean",
@@ -1920,8 +1962,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Repeated admission and refusal are proved for the bounded receiver. Adaptive lost 254 to 210 in modeled units. Freeze this example and switch to guest boundary evidence.",
+  "switch": "Exact single-entry reuse is proved. The requested and veto traces lost to fixed compact at fixture prices. Freeze this predicate and move to changing service work.",
   "next": [
+    "Check an input-dependent budget monitor on changing streams against the best fixed policy. Use RecompileRV64Memo.md for guest controls and measure full overhead before adopting reuse.",
     "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",
     "When authorized resources are available, compare held-out compact and existing representations including instructions, retries, repairs and zero-model fallback."
   ]

@@ -34,6 +34,7 @@ import AxiomLang.RecompileRV64Fair
 import AxiomLang.RecompileRV64Frame
 import AxiomLang.RecompileRV64Lifecycle
 import AxiomLang.RecompileRV64Link
+import AxiomLang.RecompileRV64Memo
 import AxiomLang.RecompileRV64Mixed
 import AxiomLang.RecompileRV64Poll
 import AxiomLang.RecompileRV64Predicate
