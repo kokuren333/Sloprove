@@ -57,6 +57,7 @@ import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileSweep
 import AxiomProofs.RecompileWasm
 import AxiomProofs.RecompileWasmMeter
+import AxiomProofs.RecompileWasmPrint
 import AxiomProofs.RecompileWasmScan
 import AxiomProofs.RecompileWasmSelect
 import AxiomProofs.RecompileWasmWide

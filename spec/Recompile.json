@@ -1,10 +1,22 @@
 {
-  "milestone": "Prove monitored hosted Neural admission and exactly one publication across a charged late rollback",
-  "commit_title": "Verify hosted Neural admission and tight retry accounting",
+  "milestone": "Prove minimum canonical Wasm payload construction cost and preserve bounded lifting and recompilation",
+  "commit_title": "Verify a single-pass Wasm payload printer and its tight 124-cell bound",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "print_lower": "AxiomProofs.Recompile.Wasm.Wide.Print.lower",
+    "print_write_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.write_eq",
+    "print_payload_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.payload_eq",
+    "print_minimum": "AxiomProofs.Recompile.Wasm.Wide.Print.minimum",
+    "print_savings": "AxiomProofs.Recompile.Wasm.Wide.Print.savings",
+    "print_pack_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.pack_eq",
+    "print_parse_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.parse_eq",
+    "print_lift_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.lift_eq",
+    "print_recompile_eq": "AxiomProofs.Recompile.Wasm.Wide.Print.recompile_eq",
+    "print_parse_bound": "AxiomProofs.Recompile.Wasm.Wide.Print.parse_bound",
+    "print_parse_exact": "AxiomProofs.Recompile.Wasm.Wide.Print.parse_exact",
+    "print_ceiling_iff": "AxiomProofs.Recompile.Wasm.Wide.Print.ceiling_iff",
     "hosted_fits_iff": "AxiomProofs.Recompile.Hosted.fits_iff",
     "hosted_probe_sound": "AxiomProofs.Recompile.Hosted.probe_sound",
     "hosted_probe_complete": "AxiomProofs.Recompile.Hosted.probe_complete",
@@ -180,6 +192,24 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "print_bounds": {
+    "scope": "Fixed IntSum t, exact Wasm.body t plus end, all Built constructions from empty with cons and append.",
+    "metric": "Logical payload list cells, one per cons plus left length per append",
+    "U": "length(body t) + 1", "L": "length(body t) + 1", "gap": 0,
+    "status": "Proved optimum in Built. No free lists or mutation.",
+    "witness": "Recompile.Wasm.Wide.Print.payload t",
+    "baseline": "original t costs at least U + length(body t) + 6 * t.adds",
+    "ceiling": {
+      "scope": "Minimum uniform ceiling for Print.parse on all byte lists, including refusals",
+      "metric": "Logical narrow payload cells per parse",
+      "U": 124, "L": 124, "gap": 0, "witness": "64 plus forty zeros, left chain",
+      "evidence": ["print_parse_bound", "print_parse_exact", "print_ceiling_iff"]
+    },
+    "search_budget": "One structural pass per completed narrow tree. Compare one append baseline. No enumeration for the proof.",
+    "evidence": ["print_lower", "print_write_eq", "print_payload_eq", "print_minimum", "print_savings", "print_pack_eq"],
+    "reproduce": "targeted_checks.passed and RecompileWasmPrint.md",
+    "unknown": ["total preflight cost", "physical allocations", "host peak memory", "latency", "energy", "area"]
+  },
   "hosted_bounds": {
     "scope": "Each accepted exact twin and eligible merged job on one fixed integer input and policy. Both late veto outcomes, any prior journal, full reference rerun on veto.",
     "metric": "least uniform ceiling on staged AxiomVM instructions per dispatch, excluding preflight",
@@ -314,6 +344,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "print": {
+      "entry": "Recompile.Wasm.Wide.Print.recompile",
+      "inputs": "Scan grammar, 155 bytes, 41 narrow leaves or standalone wide literal. Fresh VM entry.",
+      "observation": "Same Scan lift and node charge, Wide refusal or identical output bytes and fuel for every contract.",
+      "excludes": "31-byte prefix, wide fallback, result encoding and replay excluded from narrow payload metric. No engine proof.",
+      "evidence": ["print_parse_eq", "print_lift_eq", "print_recompile_eq"]
+    },
     "hosted": {
       "entry": "Recompile.Hosted.dispatch",
       "inputs": "Owned exact Neural v0 twins and supplied single, at most 256 bits each. Fresh empty stack, one immutable integer, fixed policy and private staging.",
@@ -438,6 +475,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileWasmPrint.md, Node v26.13.1, two chain directions, six signed pairs", "bounded_cases": 484, "passed": 484, "engine_valid": 476, "local_success": 474, "grid_cases": 472, "grid_original_cells": 655582, "grid_accumulator_cells": 29962, "extra_controls": 12},
     {"fixture": "RecompileHosted.md, Node v26.13.1, 27 pairs, 6 inputs, 5 caps, 4 allowances, both veto outcomes", "bounded_cases": 6480, "passed": 6480, "refused": 2856, "reference": 2466, "committed": 579, "retried": 579, "peak_cases": 810, "reference_only_fits": 25, "trial_only_fits": 34},
     {"fixture": "RecompileNeural.md, Node v26.13.1, D=2, 243 pairs, 21 samples each", "bounded_cases": 5103, "passed": 5103, "before_bits": 27972, "after_bits": 13680, "stream_refusals": 8, "binary32_numeric_differences": 48, "counterexample": {"t": 0, "a": 3, "b": -2, "x": 5592407, "twin": 2796203, "single": 2796203.5}},
     {"fixture": "RecompileWindow.md, synthetic held-out review, Node v26.13.1", "bounded_cases": 13, "passed": 13, "capacity_checks": 84, "records": 10, "reloads": 4, "rollbacks": 3, "wasm_accepted": 4, "wasm_refused": 5, "full_json_bytes": 10758, "compact_json_bytes": 7915, "full_messages": 39, "compact_messages": 63, "net_bytes_before_other_costs": "2843 - 24 * framing_bytes_per_message", "tokens": null},
@@ -461,6 +499,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmPrint",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmPrint.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmPrint.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmPrint.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasmPrint.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasmPrint.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileHosted",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileHosted.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileHosted.lean",
@@ -530,10 +573,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Hosted rollback met the scoped 31-step bound and passed replay. Return to Wasm emission costs before runtime integration.",
+  "switch": "The narrow Wasm printer meets both logical cell bounds and passed replay. Switch to a minimal RV64 exit. Keep review replay pinned.",
   "next": [
-    "Bound list copying during Wasm reserialization and prove a linear accumulator printer preserves frame equality on both associations. Keep review replay pinned.",
+    "Check an owned minimal RV64 fixture against shared IR and an independent emulator. Specify observable machine state, overflow behavior and budget assumptions before runtime integration.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
-    "For runtime follow-up, account for preflight work and independently replay an owned minimal RV64 fixture before integration. See RecompileAdmission.md."
+    "Bound hosted preflight separately from execution and retry costs before any runtime integration. See RecompileAdmission.md."
   ]
 }
