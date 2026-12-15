@@ -1,4 +1,4 @@
-# Bound offline AxiomLang proposal intake and check fallback after timeout
+# Check exact AxiomLang artifact and review types before offline activation
 
 2026-12-15 · [Application CLI](os/APP.md) · [Predicate limits](os/os1.json)
 
@@ -6,52 +6,60 @@ Read the preliminary review, [local research](../spec/RecompileResearch.md),
 [RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
 Independently checked these primary references before editing.
 
-- [Python 3.14 poll.poll](https://docs.python.org/3.14/library/select.html#select.poll.poll)
-  takes milliseconds and returns an empty list on timeout. A negative
-  timeout can wait indefinitely. Check the remaining monotonic budget
-  before each call, round positive fractions up and check again after
-  wakeup. A new interval per byte would let a slow writer extend intake.
-- [Linux poll(2)](https://man7.org/linux/man-pages/man2/poll.2.html)
-  allows queued data after POLLHUP and warns of scheduler overruns.
-  [Linux pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)
-  distinguishes EAGAIN with a writer from a zero read at EOF. Python's
-  wait limits time spent polling. Only a raw read resolves the record
-  boundary. Drain up to byte 19 with nonblocking reads and restore the
-  descriptor mode. Accepting at LF or hangup could miss trailing bytes.
+- [Python 3.14 built-in types](https://docs.python.org/3.14/builtins/stdtypes.html#boolean-type-bool)
+  defines `bool` as an `int` subclass. `True`, `1` and `1.0` compare
+  equal, so comparing dictionaries can miss a change of fuel type.
+  Check the type at each field and trace position before equality.
+- [python-jsonschema 4.25.0 type checkers](https://python-jsonschema.readthedocs.io/en/v4.25.0/_modules/jsonschema/_types/)
+  explicitly exclude Boolean values in `is_integer`. Its Draft 6
+  redefinition also accepts a float when `is_integer()` succeeds.
+  That would admit a trace bit of `1.0`. Rejected a schema dependency.
+  The fixed [p1 structure](os/predicate.py) already supplies the expected
+  types, string keys, list lengths and values from the independent pin.
 
-## Open writer and recovery
+## Refusal before activation
 
-Before the edit a complete LF-terminated line on an open pipe still
-blocked [proposal](os/predicate.py) at a 1.5 s test guard. The host now
-allows 1000 ms total for a prepared record of at most 18 bytes through
-EOF. One local open-writer probe returned `proposal_timeout` in 1.0051 s
-for intake alone and restored blocking mode. This is an admission
-deadline. It cannot guarantee host scheduling or bound storage, import
-builds, Lean, output or end-to-end latency. Older protocols are unchanged.
+Before the edit, three separate changes during preview reached one
+activation each. Boolean fuel entered the plan, a float bit printed as
+`1.0`, and integer eligibility survived in the review. These were
+host-side substitutions. The compact grammar cannot supply those fields.
 
-`python3 -B product/smoke.py` passed all eight groups with Python 3.14.4
-and Lean 4.36.0. [Pipe tests](smoke.py) kept the writer open through
-CLI exit. The launcher refused with exit 1, no decoded proposal and zero
-activations. Checking the independent pin via [Stream.lean](os/Stream.lean)
-and `RV64.recompile` yielded FIXED batch 1, `13257500` at fuel 1,
-`111100` and four alerts. With Lean unavailable the same open pipe gave
-exit 2, `reference_unavailable`, no preview and no plan.
+`python3 -B product/smoke.py` passed all eight groups on Python 3.14.4
+and Lean 4.36.0. [Tests](smoke.py) changed copies of real
+[Stream.lean](os/Stream.lean) output during preview. Boolean compact
+fuel and a float first trace bit each gave `inconsistent_reference`.
+Changing only the displayed fuel to Boolean or eligibility to integer
+gave `inconsistent_review`. All four returned exit 2 with no plan
+before the scheduler ran. A fresh Lean replay after each matched the
+clean trial. Wrong intent, veto, timeout and unavailable Lean still passed.
 
-Real pipes with a controlled clock accepted two fragments and EOF at
-300 ms, rejected a trailing byte after LF as malformed, and refused
-350 ms spacing across three fragments and EOF exactly at 1000 ms in
-separate timeout cases. The [launcher example](os/APP.md) also passed
-with a real clock. **Fixed compact still won** at 37 modeled units
-against 38 after timeout and 48 on admission. The ledger excludes the
-host wait. No model, token or monetary measurements.
+The [launcher sample](os/APP.md) exited 0. Separate capture confirmed
+one JSON record per stream despite outer stream descriptor warnings.
+The preview showed `x < 7`, Bool and effects `[]`. `RV64.recompile`
+produced `13257500` at fuel 1. Six commits yielded `111100` and four
+alerts. **Fixed compact won 37 to 48** modeled units. No host cost,
+model, token or monetary measurement this run.
 
-The existing proof covers the restricted fresh block. Host intake,
-intent, replay and isolation remain outside it. No full verification
-gate, guest integration, persistent recovery or deployment here.
-Runtime should replay the pinned six samples with an absent proposal
-after timeout, independently check the linked compact block and dead
-scratch, and verify six publications with no extension activation.
-Keep the timer on the development host. No sibling revision assumed.
+The Lean block proof and `os1` transport are unchanged. Host checks,
+intent, isolation and replay remain outside the proof. Full verification
+is external. Guest integration and persistent recovery remain open.
+Runtime should keep the previous selection on a planless refusal,
+then independently check the linked compact word and dead a1 on clean
+resubmission and confirm six publications at fresh boundaries.
+No sibling revision assumed.
+
+## Earlier open writer and recovery
+
+2026-12-15 · [Python poll.poll](https://docs.python.org/3.14/library/select.html#select.poll.poll)
+uses milliseconds. [Linux poll(2)](https://man7.org/linux/man-pages/man2/poll.2.html)
+allows queued bytes on hangup. [pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)
+distinguishes EAGAIN from EOF. Keep one 1000 ms deadline for 18 bytes
+through EOF, probe byte 19 and restore blocking mode. This bounds intake
+waits only. An open writer previously blocked at 1.5 s. The updated
+probe timed out at 1.0051 s. Two fragments passed at 300 ms. A trailing
+byte, slow fragments and EOF at expiry failed. Timeout gave exit 1,
+zero activations and checked FIXED batch 1 at 38 modeled units excluding
+host wait. Missing Lean gave exit 2 with no preview or plan.
 
 ## Earlier compact AxiomLang alert replay
 

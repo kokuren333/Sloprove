@@ -64,6 +64,11 @@ sample. It checks both RV64 forms as [below](#execution-and-recovery).
 The launcher compares the regenerated source to the entire record
 apart from LF. It checks the policy, both words of the pair, the single,
 fuels and both traces against the pin before and after preview.
+The host checks exact field names, list lengths, types and values.
+For example, fuel and trace bits must be integers and eligibility must
+be Boolean. A changed artifact gives `inconsistent_reference`. A changed
+preview gives `inconsistent_review`. Both stop before activation with
+exit 2 and no plan. These fields are internal to the host.
 
 This is a product-local source profile. The result keeps `os1` plans,
 with COOP batch 1 on admission and FIXED batch 1 on fallback. Neither

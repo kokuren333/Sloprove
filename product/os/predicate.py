@@ -92,6 +92,20 @@ def expression(cut):
                 mask=f"if x < {cut} then 1 else 0", mask_result="Int")
 
 
+def exact(actual, expected):
+    """Compare against a fixed p1 structure without numeric coercion."""
+    if type(actual) is not type(expected):
+        return False
+    if type(expected) is dict:
+        return len(actual) == len(expected) and all(
+            type(key) is str and key in expected and exact(value, expected[key])
+            for key, value in actual.items())
+    if type(expected) is list:
+        return len(actual) == len(expected) and all(
+            exact(a, b) for a, b in zip(actual, expected))
+    return actual == expected
+
+
 def review(pin, candidate, blocks):
     """Bind the canonical Lean round trip and both traces to this invocation."""
     cut = pin.threshold
@@ -101,13 +115,13 @@ def review(pin, candidate, blocks):
     imm = (cut & 0xfff) << 20
     original = dict(hex=(imm | 0x593).to_bytes(4, "little").hex() + "3325b500", fuel=2)
     compact = dict(hex=(imm | 0x52513).to_bytes(4, "little").hex(), fuel=1)
-    expected = [int(x < cut) for x in pin.samples]
+    bits = [int(x < cut) for x in pin.samples]
+    expected = dict(source=source, vm_bits=32 + abs(cut), matched=offered_cut == cut,
+                    original=original, compact=compact, pair_bits=bits, compact_bits=bits)
     if (pin != requirement(pin.generation, cut, pin.samples)
             or (candidate is not None and candidate.batch != 1)
             or source != f"p1:{pin.generation}:x<{offered_cut}"
-            or blocks != dict(source=source, vm_bits=32 + abs(cut), matched=offered_cut == cut,
-                              original=original, compact=compact,
-                              pair_bits=expected, compact_bits=expected)):
+            or not exact(blocks, expected)):
         raise ValueError("inconsistent_reference")
     witness = None
     if offered_cut != cut:

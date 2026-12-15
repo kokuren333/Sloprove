@@ -6,7 +6,9 @@ import select
 import subprocess
 import sys
 import tempfile
-from io import BytesIO
+from contextlib import redirect_stdout
+from copy import deepcopy
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -312,6 +314,10 @@ def check_predicate(env):
 
     base = invoke()
     trial = invoke(good + b"\n")
+    assert trial["review"]["decoded"]["predicate"] == "x < 7"
+    assert trial["plan"]["block"] == dict(hex="13257500", fuel=1)
+    assert type(trial["plan"]["block"]["fuel"]) is int
+    assert trial["selected"]["costs"]["commits"] == 6
     assert trial["selected"]["alerts"] == f["alerts"] == 4
     assert "".join(t["bits"] for t in trial["selected"]["trace"]) == f["bits"] == "111100"
     assert trial["selected"]["units"] == 48 and trial["best_fixed"]["units"] == base["selected"]["units"] == 37
@@ -347,6 +353,10 @@ def check_predicate(env):
     blocks = app.checked_blocks(pin, offer, env, pure=True)
     for broken in [dict(blocks, compact=f["original"]), dict(blocks, original=f["compact"]),
                    dict(blocks, source="p2:00000001:x<7"), dict(blocks, compact_bits=[1] * 6),
+                   dict(blocks, pair_bits=blocks["pair_bits"][:-1]),
+                   dict(blocks, compact_bits=blocks["compact_bits"] + [0]),
+                   dict(blocks, matched=1), dict(blocks, vm_bits=39.0),
+                   dict(blocks, compact=dict(f["compact"], extra=1)),
                    dict(blocks, compact=dict(f["compact"], fuel=2))]:
         try:
             app.predicate.review(pin, offer, broken)
@@ -362,6 +372,35 @@ def check_predicate(env):
         assert str(error) == "inconsistent_review"
     else:
         raise AssertionError("changed policy accepted")
+
+    # Keep a handle to the actual Lean artifact while the review is visible.
+    # Each substitution preserves ordinary Python equality, even inside a dict.
+    for field, reason in [("fuel", "inconsistent_reference"), ("bit", "inconsistent_reference"),
+                          ("review_fuel", "inconsistent_review"),
+                          ("eligible", "inconsistent_review")]:
+        artifact = deepcopy(blocks)
+        output = StringIO()
+        previews = []
+
+        def change_type(review):
+            previews.append(deepcopy(review))
+            if field == "fuel":
+                artifact["compact"]["fuel"] = True
+            elif field == "bit":
+                artifact["compact_bits"][0] = 1.0
+            elif field == "review_fuel":
+                review["compact"]["fuel"] = True
+            else:
+                review["eligible"] = 1
+            assert artifact == blocks and review == trial["review"]
+
+        with patch.object(app, "checked_blocks", return_value=artifact), redirect_stdout(output), patch.object(
+                app.schedule, "compare", wraps=app.schedule.compare) as compare:
+            code = app.launch(args + ["--proposal"], BytesIO(good), env=env, preview=change_type)
+        assert previews == [trial["review"]]
+        compare.assert_not_called()
+        assert code == 2 and json.loads(output.getvalue()) == dict(status="refused", reason=reason, plan=None)
+        assert invoke(good) == trial
 
 
 def check_app(env):

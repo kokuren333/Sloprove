@@ -149,7 +149,7 @@ def run(args, stdin, env=None, preview=None):
         review = predicate.review(pin, candidate, blocks)
         if preview is not None:
             preview(review)
-        if review != predicate.review(pin, candidate, blocks):
+        if not predicate.exact(review, predicate.review(pin, candidate, blocks)):
             raise ValueError("inconsistent_review")
     elif isinstance(pin, fair_roll.Session):
         review = fair_roll.review(pin, candidate, blocks)
@@ -185,16 +185,21 @@ def run(args, stdin, env=None, preview=None):
                 matched=matched, intent=asdict(pin), veto=veto, plan=plan, **comparison)
 
 
-def main():
+def launch(args, stdin, *, preview, env=None):
+    """Emit the CLI result, including a planless refusal on failed checks."""
     try:
-        report = run(sys.argv[1:], sys.stdin.buffer,
-                     preview=lambda data: print(json.dumps(data), file=sys.stderr, flush=True))
+        report = run(args, stdin, env, preview)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError):
         report = dict(status="refused", reason="reference_unavailable", plan=None)
     except ValueError as error:
         report = dict(status="refused", reason=str(error), plan=None)
     print(json.dumps(report, separators=(",", ":")))
     return 2 if report["plan"] is None else int(report["status"] == "refused")
+
+
+def main():
+    return launch(sys.argv[1:], sys.stdin.buffer,
+                  preview=lambda data: print(json.dumps(data), file=sys.stderr, flush=True))
 
 
 if __name__ == "__main__":
