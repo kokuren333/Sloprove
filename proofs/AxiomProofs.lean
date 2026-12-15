@@ -69,6 +69,7 @@ import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
 import AxiomProofs.RecompileRV64Adaptive
 import AxiomProofs.RecompileRV64Link
+import AxiomProofs.RecompileRV64Resume
 import AxiomProofs.RecompileRV64Schedule
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileReuse

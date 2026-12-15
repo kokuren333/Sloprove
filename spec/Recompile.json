@@ -1,10 +1,23 @@
 {
-  "milestone": "Bounded reversible RV64 scheduling and signed alert counts across two FIFO streams",
-  "commit_title": "Verify bounded RV64 scheduling and compare fixed policies on changing demand",
+  "milestone": "Resumable RV64 alert streams with shared validation credit and exactly-once FIFO recovery",
+  "commit_title": "Verify credit conservation and FIFO recovery across RV64 dispatch pauses",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "resume_initial": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.initial",
+    "resume_payload": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.payload",
+    "resume_suspended": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.suspended",
+    "resume_admission": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.admission",
+    "resume_funding": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.funding",
+    "resume_conservation": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.conservation",
+    "resume_exactly_once": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.exactly_once",
+    "resume_signed_count": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.signed_count",
+    "resume_peer_bound": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.peer_bound",
+    "resume_work_conserving": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.work_conserving",
+    "resume_veto_once": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.veto_once",
+    "resume_reports_eq": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.reports_eq",
+    "resume_break_even": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.break_even",
     "schedule_stage_iff": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.stage_iff",
     "schedule_enable_iff": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.enable_iff",
     "schedule_fail_closed": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.fail_closed",
@@ -624,6 +637,17 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_resume_bounds": {
+    "scope": "limits.rv64_resume, 14 calls with B refill after two dispatches. Identical grants, arrivals and per-task results across policies. Final veto is a separate case.",
+    "metric": "Illustrative total work units per cold replay, RecompileRV64Resume.md",
+    "clean": {"U": 248, "L": null, "gap": null, "best": "fixed 3:1 with prechecked compact"},
+    "final_veto": {"U": 329, "L": null, "gap": null, "best": "fixed 3:1 with selector"},
+    "search_budget": "Three fixed rotations and one depth rule. Pair and selector on both traces, compact only on clean.",
+    "status": "Best found in fixture. Equal rotation lowers peak wait. No measured speed gain or optimality claim.",
+    "evidence": ["resume_conservation", "resume_exactly_once", "resume_peer_bound", "resume_reports_eq", "resume_break_even"],
+    "reproduce": "RecompileRV64Resume.md and targeted_checks.passed",
+    "unknown": ["guest instructions", "image bytes", "peak RAM", "latency", "energy", "area", "lifetime cost"]
+  },
   "rv64_schedule_bounds": {
     "scope": "limits.rv64_schedule, three sealed bursts (24,8), (8,24), (16,16), same per-task inputs, max peer wait 3. Fixed 1:1, 3:1, 1:3 and depth-based rotation with pair, prechecked compact or cold selector.",
     "metric": "Illustrative total units in RecompileRV64Schedule.md, including dispatch, task changes, screening, observation, validation, activation, reuse and recovery",
@@ -807,6 +831,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_resume": {
+      "entry": ["Recompile.RV64.Adaptive.Schedule.Resume.advance", "Recompile.RV64.Adaptive.Schedule.Resume.replay"],
+      "domain": "Finite histories of serialized arrivals, trusted UInt8 grants, version 1 policy updates and fresh polls. Same signed threshold and observations as rv64_adaptive.",
+      "observation": "FIFO completed occurrences and outstanding tails, refusal or COUNT_LT 7 per task, remaining credits, drained flag, lifecycle and veto receipts.",
+      "pending_max": 32, "source_bytes_max": 8, "offer_bytes_max": 4, "call_balance_max": 32, "shared_check_balance_max": 32,
+      "slots": 4, "peer_wait_max": 3, "blocks_per_poll_max": 1, "body_words_per_poll_max": 2, "checks_per_command_max": 1,
+      "excluded": "No elapsed time bound, concurrent or physical publication, post-effect recovery, transport, guest or boot guarantee. Offline history and counts grow with commands.",
+      "evidence": ["resume_initial", "resume_payload", "resume_admission", "resume_funding", "resume_suspended", "resume_work_conserving", "resume_veto_once", "resume_signed_count", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_schedule": {
       "entry": ["Recompile.RV64.Adaptive.Schedule.transition", "Recompile.RV64.Adaptive.Schedule.respond", "Recompile.RV64.Adaptive.Schedule.publish", "Recompile.RV64.Adaptive.Schedule.alerts"],
       "domain": "Two FIFO bursts of fresh rv64_adaptive requests. All ready at admission. Finish the entire burst before changing policy.",
@@ -1089,6 +1122,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Resume.md, Lean 4.36.0, 14 calls, counts [2,3], 2 suspensions, 3 granted checks. Illustrative costs only.",
+      "order": ["fixed 1:1", "fixed 3:1", "fixed 1:3", "by demand"],
+      "peak_peer_wait": [1,3,3,3], "reset_control_peak": 4, "changes": [7,3,7,7], "checks_spent": [1,1,1,3],
+      "scheduler": [116,100,116,142], "pair": [396,380,396,422], "compact_clean": [264,248,264,290],
+      "selector_clean": [330,314,330,356], "selector_veto": [345,329,345,371],
+      "body_words": {"pair": 28, "compact_clean": 14, "selector_clean": 15, "selector_veto": 16}, "model_runs": 0
+    },
+    {
       "fixture": "RecompileRV64Schedule.md, Lean 4.36.0, 96 calls per replay, signed alert counts [15,12]. Illustrative costs only.",
       "order": ["fixed 1:1", "fixed 3:1", "fixed 1:3", "by demand", "by demand with activation veto in burst 2"],
       "peak_peer_wait": [1,3,3,3,3], "task_changes": [63,35,34,63,63],
@@ -1237,6 +1278,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Resume",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Resume.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Resume.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Resume.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Resume.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Schedule",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Schedule.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Schedule.lean",
@@ -1417,9 +1463,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Depth matching lost to fixed 1:3 across changing bursts. At equal volume and no fewer changes, nonnegative scheduler charges cannot rescue it. Move to independent guest replay.",
+  "switch": "Interrupted FIFO service and shared credit conservation now hold in Lean. Demand lost 42 units against fixed 3:1 with either selector trace. Move to guest replay before more policy search.",
   "next": [
-    "Replay the 96-call schedule in isolated QEMU with per-task FIFO, veto and refusal evidence, retired instructions, image and peak RAM. Retain fixed compact 1:3 and equal controls.",
-    "Revisit adaptive scheduling when changing work alters service costs. Preserve the three-peer bound and compare to every fixed rotation."
+    "Runtime handoff: replay the 14-call refill and final veto with fixed 3:1 and equal in isolated QEMU. Check exact exhaustion, retained slot, signed outputs, credit debits, retired instructions, image and peak RAM.",
+    "Keep the 96-call sealed comparator. Revisit adaptation when changing service costs can offset checking and switching under the same three-peer bound."
   ]
 }
