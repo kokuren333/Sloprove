@@ -19,6 +19,7 @@ import AxiomLang.RecompileWasmMeter
 import AxiomLang.RecompileWasmScan
 import AxiomLang.RecompileWasmSelect
 import AxiomLang.RecompileWasmWide
+import AxiomLang.RecompileWindow
 import AxiomLang.Steps
 import AxiomLang.Surface
 import AxiomLang.Typing

@@ -58,6 +58,7 @@ import AxiomProofs.RecompileWasmMeter
 import AxiomProofs.RecompileWasmScan
 import AxiomProofs.RecompileWasmSelect
 import AxiomProofs.RecompileWasmWide
+import AxiomProofs.RecompileWindow
 import AxiomProofs.RestoreCheck
 import AxiomProofs.RestoreLimits
 import AxiomProofs.RestorePolicy
