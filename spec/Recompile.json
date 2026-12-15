@@ -1,10 +1,21 @@
 {
-  "milestone": "Minimum whole-event responses for exact offline review with repeated demand",
-  "commit_title": "Verify minimum weighted review replies and replay held-out Wasm decisions",
+  "milestone": "Exact two-input max pooling from residual ReLU bitstreams",
+  "commit_title": "Verify residual ReLU lifting and a 30-bit minimum for VM max pooling",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "pool_in_tree": "AxiomProofs.Recompile.Pool.in_tree",
+    "pool_eval_source": "AxiomProofs.Recompile.Pool.eval_source",
+    "pool_compile_source": "AxiomProofs.Recompile.Pool.compile_source",
+    "pool_execute": "AxiomProofs.Recompile.Pool.execute",
+    "pool_run_bits": "AxiomProofs.Recompile.Pool.run_bits",
+    "pool_bits_size": "AxiomProofs.Recompile.Pool.bits_size",
+    "pool_minimum": "AxiomProofs.Recompile.Pool.minimum",
+    "pool_lift_iff": "AxiomProofs.Recompile.Pool.lift_iff",
+    "pool_recompile_iff": "AxiomProofs.Recompile.Pool.recompile_iff",
+    "pool_continuation": "AxiomProofs.Recompile.Pool.continuation",
+    "pool_recompile_sound": "AxiomProofs.Recompile.Pool.recompile_sound",
     "packet_request_spec": "AxiomProofs.Recompile.Review.Packet.request_spec",
     "packet_lookup_eq": "AxiomProofs.Recompile.Review.Packet.lookup_eq",
     "packet_review_eq": "AxiomProofs.Recompile.Review.Packet.review_eq",
@@ -268,6 +279,18 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "pool_bounds": {
+    "scope": "All compiled Pool.Tree terms computing max on every integer pair. Two slots in the environment, integer literals, +, -, *, nested less-than selects. Eligible source budgets.",
+    "metric": "AxiomVM v0 encoded bits",
+    "U": 30, "L": 30, "gap": 0,
+    "status": "Proved optimum in this grammar by parity at (0,-1) and (0,1)",
+    "witness": "Recompile.Pool.bits .direct",
+    "baseline": "Skip y 50 bits, skip x 49. Both 10 steps and 4 stack slots. Direct 6 steps and 3 slots.",
+    "search_budget": "One bounded decode, two complete template checks at most, one direct candidate. Structural lower bound.",
+    "evidence": ["pool_in_tree", "pool_eval_source", "pool_compile_source", "pool_bits_size", "pool_minimum", "pool_recompile_sound"],
+    "reproduce": "targeted_checks.passed and RecompilePool.md",
+    "unknown": ["general VM optimum", "latency", "physical memory", "energy", "area", "trained quality"]
+  },
   "packet_bounds": {
     "scope": "Fixed valid archive a and successful full recovery of msg. Any whole-event list decoded by recover with the same ordered result, no prior detail.",
     "metric": "sum of fixed natural event weights w per reply",
@@ -526,6 +549,11 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "pool": {
+      "entry": "Recompile.Pool.recompile",
+      "inputs": "Owned whole v0 residual in either orientation. Screen 51 bits, decode at most 50. Two Int inputs, empty stack, at least 4 slots and 10+k fuel.",
+      "observation": "Exact maximum, unchanged stack ceiling, 6+k fuel and k spare. Arbitrary separately linked suffix outcomes preserved. No rounded arithmetic, magnitude cap, timing, live replacement or fallback authority."
+    },
     "packet": {
       "entry": "Recompile.Review.Window.review", "lookup": "Recompile.Review.Packet.bounded",
       "inputs": "Synthetic immutable snapshots with faithful transport, v1 scan and Window demand. Sender retains full history. No cross-round detail cache.",
@@ -711,6 +739,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompilePool.md, Node v26.13.1, two emitted residuals and direct max, independent BigInt replay",
+      "bounded_cases": 338, "passed": 338, "single_bit_mutations_rejected": 99,
+      "binary32_disagreements": 16, "skip_y_witness": {"inputs": [1,-16777216], "residual": 0, "direct": 1}
+    },
+    {
       "fixture": "RecompilePacket.md, Node v26.13.1, two held-out synthetic 16-round traces",
       "bounded_cases": 32, "passed": 32, "stopped_each": 4, "records_each": 11,
       "modes": ["full", "ordered", "packet"], "messages_each": [48,70,70],
@@ -785,6 +818,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePool",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePool.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePool.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePool.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompilePool.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompilePool.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePacket",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePacket.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePacket.lean",
@@ -899,10 +937,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Whole-record response bounds meet. Repeats reduced bytes, single reads saved only nine bytes and timing quartiles overlap. Keep offline and rotate to Neural.",
+  "switch": "The max-pool tree bounds meet and rounded replay fails. Keep the exact integer rewrite and rotate to hosted admission.",
   "next": [
-    "Test a synthetic Neural graph rewrite beyond identical twins and rank-one readouts, with exact typed VM replay and a finite-precision counterexample.",
-    "Then check hosted admission and rollback for the new artifact under peak and fuel constraints.",
-    "Revisit offline packets with representative repeat rates, actual token accounting and measured lifecycle costs."
+    "Check isolated hosted admission and rollback for both residuals and direct max under fuel, stack and intermediate magnitude limits, including a discarded oversized difference.",
+    "Retain original candidates for changed ceilings. Revisit offline packets with representative repeat rates, token accounting and lifecycle costs."
   ]
 }

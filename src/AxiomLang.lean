@@ -17,6 +17,7 @@ import AxiomLang.RecompileNeural
 import AxiomLang.RecompilePacket
 import AxiomLang.RecompilePareto
 import AxiomLang.RecompilePartition
+import AxiomLang.RecompilePool
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
