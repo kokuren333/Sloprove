@@ -13,17 +13,17 @@ python3 -B runtime/smoke.py --console
 
 ## Compare rolling counts
 
-This offline replay enables monitoring and rolling counts, compares two
-fixed plans, corrupts a tentative result, changes strides, disables reuse,
-fails a trial and restores the option.
+This offline replay enables monitoring and rolling counts, compares full
+and fixed rolling plans, corrupts the last A count, disables reuse, fails
+a trial, restores the option and exercises suspension on larger jumps.
 
 ```sh
-printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCdfdidWpwXdwZUpwq' | python3 -B runtime/smoke.py --console
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCgfgigeg6XgrZUg6jrq' | python3 -B runtime/smoke.py --console
 ```
 
 Stage with exactly `c v1 ROLL 8` (11 ASCII bytes followed by CR or LF).
-`C` enables the option after checking the predicate and both 8→7 and
-0→1 updates. `X` disables it, `U` undoes one change and `Z` injects
+`C` enables the option after checking the predicate and the 8→7,
+0→1, 8→6 and 0→2 updates. `X` disables it, `U` undoes one change and `Z` injects
 a failed activation trial. Each extension has its own volatile history.
 
 Send **two adjacent keys** per comparison. The first selects the starts
@@ -39,25 +39,33 @@ They leave the scheduler and rolling settings unchanged.
 | `m` | One on A, two on B |
 | `p` | A takes eight steps of one then seven of two. B takes eight of two then seven of one. |
 | `t`, `u` | One except for steps of two at ordinals 4 and 12, or 3 and 4 respectively, counting from zero |
+| `j` | A takes four steps of three, four of one and seven of two. B reverses this sequence. |
 
 | Second key | Policy |
 | --- | --- |
 | `f` | Recompute every count with eight compact calls. |
-| `a`, `b`, `i` | Always try rolling on A alone, B alone or both. Recompute elsewhere. |
-| `w` | Use the current extension. Off recomputes all counts. |
+| `a`, `b`, `i` | Fixed stride-one reuse on A alone, B alone or both. Recompute elsewhere. |
+| `e` | Fixed stride-one and stride-two reuse on both jobs. |
+| `w`, `r` | Use the enabled extension on both jobs with stride one only or both strides respectively. Off recomputes all counts. |
 | Uppercase second key | Same policy with a flipped low bit in A's eighth tentative count (H). |
+| `0` through `6` | Select `f a b i e w r` respectively and flip the low bit at A's final credit (P). |
 
 Each job starts without a cached count. At adjacent starts, subtract
 the departing alert bit and add the entering one with two fresh compact
-calls. A gap requires a full count. The enabled extension suspends reuse
-on that job after two consecutive gaps until the next group of eight
-windows. Resume with a full seed. Cache data lasts one replay. Only
-the checked count, including a successful reference retry, can seed the
-next window. In the sample, `dW` reports `retried=H`, `commits=32` and
-`low=12`. The decimal `slides=65534,65534` masks mark attempts on A and
-B at ordinals 1–15, including H and the subsequent I. Disabled `dw`
-reports `slides=0,0`. See [measured costs](EVIDENCE.md) before choosing
-a policy. Fixed rolling won the six-profile mix.
+calls. At stride two, `e` and enabled `r` remove two bits and add two
+using four fresh calls. Unsupported strides require a full count. After
+two consecutive misses on a job, adaptive modes suspend reuse until its
+next group of eight windows. Resume with a full seed. Cache data lasts
+one replay. Only the checked count, including a successful reference
+retry, can seed the next window.
+
+Decimal masks `slides` and `doubles` mark stride-one and stride-two
+attempts on A and B, with bit zero for the first ordinal. In the sample,
+`g6` reports `doubles=65534,65534`, `retried=P`, `commits=32` and
+`low=12` before disable and after restore. Disabled `gr` reports both
+masks zero. In `jr`, A reseeds at ordinal 8 and rolls at 9–15. See
+[measured costs](EVIDENCE.md). Fixed `e` won the six-profile mix.
+Full recomputation still won on uniform stride two.
 
 ## Replay changing queue depths
 
@@ -174,8 +182,11 @@ publication for complete per-job executions in its abstract model. Its
 two-job guard preserves the wait bound for arbitrary preferences from a
 valid state. Given seven shared samples and an exact previous count,
 `slide_exact` bounds the arithmetic and `slide_blocks` relates two fresh
-RV64 single-block executions to an accepted update. `rejected` and
-`retry_once` cover the abstract cursor, position, count and credit.
+RV64 single-block executions to an accepted update. `slideTwo_exact`
+and `slideTwo_blocks` cover six shared samples and four fresh calls.
+`reseed_slideTwo` starts from an arbitrary stale count and a full sum.
+`rejected`, `retry_once` and `last_mismatch` cover the abstract cursor,
+position, count and credit, including a final low-bit error.
 Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.

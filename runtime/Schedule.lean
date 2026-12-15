@@ -58,6 +58,31 @@ theorem slide_exact (x y : Int) (shared : Batch) (width : shared.length = 7)
   dsimp only [slide]
   omega
 
+-- Two departures precede both arrivals. Bound every intermediate in
+-- that order so unsigned subtraction never needs wraparound.
+def slideTwo (previous x₀ x₁ y₀ y₁ : Int) : Int :=
+  previous - mask.value x₀ - mask.value x₁ + mask.value y₀ + mask.value y₁
+
+theorem slideTwo_exact (x₀ x₁ y₀ y₁ : Int) (shared : Batch)
+    (width : shared.length = 6) (previous : Int)
+    (valid : previous = alerts (x₀ :: x₁ :: shared)) :
+    let first := previous - mask.value x₀
+    let rest := first - mask.value x₁
+    let partialCount := rest + mask.value y₀
+    let result := slideTwo previous x₀ x₁ y₀ y₁
+    0 ≤ first ∧ first ≤ 7 ∧ 0 ≤ rest ∧ rest ≤ 6 ∧
+      0 ≤ partialCount ∧ partialCount ≤ 7 ∧ 0 ≤ result ∧ result ≤ 8 ∧
+      result = alerts (shared ++ [y₀, y₁]) := by
+  have first := alert_bounds (x₁ :: shared)
+  have rest := alert_bounds shared
+  have part := alert_bounds (shared ++ [y₀])
+  have full := alert_bounds (shared ++ [y₀, y₁])
+  dsimp only [slideTwo]
+  simp only [← batch_value, List.map_append, List.map_cons, List.map_nil,
+    List.sum_append, List.sum_cons, List.sum_nil, List.length_append,
+    List.length_cons, List.length_nil, width] at first rest part full valid ⊢
+  omega
+
 -- Model one checked attempt on a released window. Cursor counts public
 -- records, so remaining credit is 16 - cursor. Position is a sample index.
 structure Committed where
@@ -103,6 +128,66 @@ theorem slide_blocks (s : Committed) (x y : Int) (shared : Batch)
       split <;> decide
     rw [bit, bit, ← slide, (slide_exact x y shared width s.count valid).2.2.2.2]
     simp [attempt]
+
+open Recompile.RV64 in
+theorem slideTwo_blocks (s : Committed) (x₀ x₁ y₀ y₁ : Int) (shared : Batch)
+    (width : shared.length = 6) (valid : s.count = alerts (x₀ :: x₁ :: shared))
+    (hx₀ : -128 ≤ x₀ ∧ x₀ < 128) (hx₁ : -128 ≤ x₁ ∧ x₁ < 128)
+    (hy₀ : -128 ≤ y₀ ∧ y₀ < 128) (hy₁ : -128 ≤ y₁ ∧ y₁ < 128)
+    (a b c d : Reg) :
+    ∃ u v w z : Reg,
+      exec (emit mask .single) 1 (word x₀) a = some (u, a, 0) ∧
+      exec (emit mask .single) 1 (word x₁) b = some (v, b, 0) ∧
+      exec (emit mask .single) 1 (word y₀) c = some (w, c, 0) ∧
+      exec (emit mask .single) 1 (word y₁) d = some (z, d, 0) ∧
+      attempt s (s.position + 2) (shared ++ [y₀, y₁])
+        (s.count - u.toInt - v.toInt + w.toInt + z.toInt) false =
+          ⟨s.cursor + 1, s.position + 2, alerts (shared ++ [y₀, y₁])⟩ := by
+  refine ⟨word (mask.value x₀), word (mask.value x₁),
+    word (mask.value y₀), word (mask.value y₁), ?_, ?_, ?_, ?_, ?_⟩
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single x₀ (by omega) (by omega) a 0
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single x₁ (by omega) (by omega) b 0
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single y₀ (by omega) (by omega) c 0
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single y₁ (by omega) (by omega) d 0
+  · have bit (x : Int) : (word (mask.value x)).toInt = mask.value x := by
+      rw [AxiomProofs.Recompile.Mask.value_eq]
+      split <;> decide
+    obtain ⟨_, _, _, _, _, _, _, _, eq⟩ :=
+      slideTwo_exact x₀ x₁ y₀ y₁ shared width s.count valid
+    rw [bit, bit, bit, bit, ← slideTwo, eq]
+    simp [attempt]
+
+-- The last window has no subsequent slide that could expose a bad
+-- cache entry. Check its committed state and exhausted credit directly.
+theorem last_mismatch (s : Committed) (last : s.cursor = 15) (pos : Nat) (xs : Batch) :
+    let n := alerts xs
+    let corrupt := if n % 2 = 0 then n + 1 else n - 1
+    let privateState := attempt s pos xs corrupt false
+    let retry := attempt privateState pos xs (xs.map mask.value).sum false
+    privateState = s ∧ retry = ⟨16, pos, n⟩ ∧ 16 - retry.cursor = 0 := by
+  dsimp only
+  have bad : (if alerts xs % 2 = 0 then alerts xs + 1 else alerts xs - 1) ≠ alerts xs := by
+    split <;> omega
+  rw [rejected _ _ _ _ _ (Or.inr bad), batch_value]
+  simp [attempt, last]
+
+-- After a suspension the old cache can have arbitrary contents. A
+-- fresh full sum supplies the exact count for the next two-step slide.
+theorem reseed_slideTwo (s : Committed) (credit : s.cursor + 2 ≤ 16) (pos : Nat)
+    (x₀ x₁ y₀ y₁ : Int) (shared : Batch) (width : shared.length = 6) :
+    let xs := x₀ :: x₁ :: shared
+    let ys := shared ++ [y₀, y₁]
+    let seed := attempt s pos xs (xs.map mask.value).sum false
+    let next := attempt seed (seed.position + 2) ys
+      (slideTwo seed.count x₀ x₁ y₀ y₁) false
+    next = ⟨s.cursor + 2, pos + 2, alerts ys⟩ ∧
+      16 - next.cursor + 2 = 16 - s.cursor := by
+  obtain ⟨_, _, _, _, _, _, _, _, eq⟩ :=
+    slideTwo_exact x₀ x₁ y₀ y₁ shared width _ rfl
+  dsimp only
+  rw [batch_value]
+  simp [attempt, eq]
+  omega
 
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []

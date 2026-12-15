@@ -12,6 +12,10 @@
       "Schedule.alert_bounds",
       "Schedule.slide_exact",
       "Schedule.slide_blocks",
+      "Schedule.slideTwo_exact",
+      "Schedule.slideTwo_blocks",
+      "Schedule.reseed_slideTwo",
+      "Schedule.last_mismatch",
       "Schedule.rejected",
       "Schedule.retry_once",
       "Schedule.ordered_once",
@@ -19,7 +23,7 @@
       "Schedule.guarded_step"
     ],
     "scope": "Complete per-job projections preserve ordered credit and alert pairs. The abstract two-job guard preserves the wait invariant for arbitrary job preferences.",
-    "rolling_scope": "Given an exact previous count and seven shared samples, two fresh compact blocks on signed bytes give the next count in the abstract attempt model. Rejection preserves committed state. A correct retry with available credit spends one credit.",
+    "rolling_scope": "With an exact previous count, seven or six shared samples and signed byte changes, two or four fresh compact blocks give the next count in the abstract attempt model. The stride two residual is in [0,6], adjacent intermediates in [0,7] and final count in [0,8]. A fresh mask sum followed by a stride two update spends two available credits. Rejection preserves committed state. A mask sum retry after a final credit low bit mismatch exhausts the last credit exactly once.",
     "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {
@@ -76,19 +80,27 @@
       "active_slots": 1,
       "undo_depth": 1,
       "persistent": false,
-      "profile_keys": ["d", "g", "m", "p", "t", "u"],
+      "profile_keys": ["d", "g", "m", "p", "t", "u", "j"],
+      "fixed_modes": ["f", "a", "b", "i", "e"],
+      "adaptive_modes_when_enabled": ["w", "r"],
       "control_bytes": 2,
       "quantum": 4,
       "signed_bytes_per_stream": 38,
       "window_starts_inclusive": [0, 30],
-      "strides": [1, 2],
-      "reuse_stride": 1,
+      "strides": [1, 2, 3],
+      "reuse_strides_when_tracking": {
+        "a": [1], "b": [1], "i": [1], "w": [1],
+        "e": [1, 2], "r": [1, 2]
+      },
+      "compact_calls_per_count": {"full": 8, "stride_one": 2, "stride_two": 4},
+      "reference_calls_per_retry": 8,
       "cache_bytes_per_job": 4,
       "cache_lifetime": "one replay",
       "group_windows": 8,
       "suspend_after_consecutive_gaps": 2,
       "injected_fault_job": 0,
-      "injected_fault_ordinal_zero_based": 7,
+      "injected_fault_ordinal_zero_based": {"uppercase": 7, "digit": 15},
+      "digit_modes_from_zero": "fabiewr",
       "retries_per_window_max": 1
     }
   },

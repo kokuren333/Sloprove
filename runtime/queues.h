@@ -8,9 +8,9 @@ static const signed char samples[2][LAST+WIDTH]={
      -4,6,-1,5,0,-2,8,7,9,12,8,6,-7,127,-128}
 };
 
-/* Fixed plans are bit sets of jobs. AUTO starts both jobs rolling and
-   suspends a job after two consecutive gaps until its next group. */
-enum { FULL=0, ROLL_A=1, ROLL_B=2, BOTH=3, AUTO=4 };
+/* Job bits select the caches. TWO accepts a second stride. ADAPT
+   suspends a job after two consecutive misses until its next group. */
+enum { FULL=0, ROLL_A=1, ROLL_B=2, BOTH=3, TWO=4, ADAPT=8 };
 typedef struct {
     unsigned char adjacent, count, resume, gap;
 } Cache;
@@ -25,6 +25,9 @@ static unsigned position(unsigned profile, unsigned job, unsigned i) {
     }
     case 't': return i+(i>=4)+(i>=12);
     case 'u': return i+(i>=3)+(i>=4);
+    case 'j': /* Four jumps, four adjacent starts, seven doubles. Reverse on B. */
+        if(job) return i<8 ? 2*i : i+7+2*(i>11 ? i-11 : 0);
+        return i<4 ? 3*i : i+8+(i>8 ? i-8 : 0);
     default: return i;
     }
 }
@@ -46,12 +49,13 @@ static int trial_schedule(int inject) {
 
 static struct {
     unsigned commits, dispatches, switches, peak, at_limit, retries, low;
-    unsigned slides[2];
+    unsigned slides[2], doubles[2];
     char retried, log[3*WORK+1];
 } replay;
 
 static unsigned count_window(const signed char *xs, Op op) {
     unsigned total=0;
+#pragma clang loop unroll(full)
     for(unsigned i=0;i<WIDTH;i++) total+=op(xs[i]);
     return total;
 }
@@ -62,13 +66,25 @@ static unsigned slide(unsigned previous, const signed char *xs) {
     return rest+compact(xs[WIDTH-1]);
 }
 
+/* xs begins two samples after the committed window. Keep the four
+   predicate calls in the caller to avoid another register save frame. */
+__attribute__((always_inline)) static inline unsigned slide_two(
+        unsigned previous, const signed char *xs) {
+    unsigned first=previous-compact(xs[-2]);
+    unsigned rest=first-compact(xs[-1]);
+    unsigned partial=rest+compact(xs[WIDTH-2]);
+    return partial+compact(xs[WIDTH-1]);
+}
+
 static int trial_roll(int inject) {
     unsigned high=count_window(samples[0],compact);
     unsigned low=count_window(samples[0]+8,compact);
     unsigned down=slide(high,samples[0]+1);
     unsigned up=slide(low,samples[0]+9);
-    if(inject) ++down;
-    return high==8 && low==0 && down==7 && up==1;
+    unsigned down_two=slide_two(high,samples[0]+2);
+    unsigned up_two=slide_two(low,samples[0]+10);
+    if(inject) ++down_two;
+    return high==8 && low==0 && down==7 && up==1 && down_two==6 && up_two==2;
 }
 
 /* Each record carries dispatch quantum (zero for continuation), stream
@@ -80,11 +96,22 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
     const signed char *xs=&samples[job][pos];
     char id=(char)((job ? 'a' : 'A')+ordinal);
     unsigned expected=0;
+#pragma clang loop unroll(full)
     for(unsigned i=0;i<WIDTH;i++) expected+=xs[i]<=6;
     int track=ordinal>=cache->resume;
-    int adjacent=track && pos && pos==cache->adjacent;
-    unsigned count=adjacent ? slide(cache->count,xs) : count_window(xs,compact);
-    /* Exercise the real mismatch check at H. Keep the legacy P veto. */
+    /* adjacent encodes the last accepted start plus one, zero means
+       unseeded. Require a valid seed before either negative offset. */
+    unsigned *attempts=0;
+    unsigned count;
+    if(track && cache->adjacent && pos==cache->adjacent) {
+        attempts=&replay.slides[job];
+        count=slide(cache->count,xs);
+    } else if(track && cache->adjacent && (plan&TWO) && pos==cache->adjacent+1u) {
+        attempts=&replay.doubles[job];
+        count=slide_two(cache->count,xs);
+    } else count=count_window(xs,compact);
+    /* Rolling replays corrupt the candidate at H or P. Scheduler-only
+       runs keep the explicit P veto. */
     if(profile && veto) {
         count^=1;
         veto=0;
@@ -97,10 +124,10 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
     require(count==expected);
     if(track) {
         unsigned next=pos+1;
-        if(adjacent) {
-            replay.slides[job]|=1u<<ordinal;
+        if(attempts) {
+            *attempts|=1u<<ordinal;
             cache->gap=0;
-        } else if(plan==AUTO && cache->adjacent) {
+        } else if((plan&ADAPT) && cache->adjacent) {
             if(cache->gap) {
                 cache->resume=ordinal<8 ? 8 : WINDOWS;
                 cache->gap=0;
@@ -111,25 +138,24 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
         cache->count=count;
     }
     if(monitor.active) replay.low+=compact(WINDOWS-ordinal);
-    unsigned offset=3*replay.commits;
+    U offset=3UL*replay.commits;
     replay.log[offset]=(char)('0'+tag);
     replay.log[offset+1]=id;
     replay.log[offset+2]=(char)('0'+count);
     ++replay.commits;
 }
 
-static void run_queues(unsigned fixed, int veto, unsigned profile, unsigned plan) {
+/* fault is an A ordinal or WINDOWS for a clean replay. */
+static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigned plan) {
     unsigned next[2]={0,0}, released[2]={8,0};
     Cache cache[2]={0};
-    if(plan!=AUTO) {
-        if(!(plan&ROLL_A)) cache[0].resume=WINDOWS;
-        if(!(plan&ROLL_B)) cache[1].resume=WINDOWS;
-    }
-    unsigned fault=profile ? 7 : WINDOWS-1;
+    if(!(plan&ROLL_A)) cache[0].resume=WINDOWS;
+    if(!(plan&ROLL_B)) cache[1].resume=WINDOWS;
     unsigned job=0, last=0;
     replay.commits=replay.dispatches=replay.switches=0;
     replay.peak=replay.at_limit=replay.retries=replay.low=0;
     replay.slides[0]=replay.slides[1]=0;
+    replay.doubles[0]=replay.doubles[1]=0;
     replay.retried='-';
     while(replay.commits<WORK) {
         if(next[job]==released[job]) job^=1;
@@ -147,7 +173,7 @@ static void run_queues(unsigned fixed, int veto, unsigned profile, unsigned plan
             if(next[peer]<released[peer]) ++wait;
             if(wait>replay.peak) replay.peak=wait;
             require(wait<=GAP && replay.commits<WORK);
-            publish(job,next[job],used ? 0 : q,veto && !job && next[job]==fault,
+            publish(job,next[job],used ? 0 : q,!job && next[job]==fault,
                     profile,plan,&cache[job]);
             ++next[job];
             switch(replay.commits) {
@@ -164,7 +190,7 @@ static void run_queues(unsigned fixed, int veto, unsigned profile, unsigned plan
     }
     replay.log[3*WORK]=0;
     require(next[0]==WINDOWS && next[1]==WINDOWS);
-    require(replay.retries==(unsigned)veto && replay.low==(monitor.active ? 12u : 0u));
+    require(replay.retries==(fault<WINDOWS) && replay.low==(monitor.active ? 12u : 0u));
 }
 
 static void show_queues(unsigned char cmd, unsigned char mode) {
@@ -172,6 +198,7 @@ static void show_queues(unsigned char cmd, unsigned char mode) {
     if(mode) {
         put(mode);
         say(" slides="); num(replay.slides[0]); put(','); num(replay.slides[1]);
+        say(" doubles="); num(replay.doubles[0]); put(','); num(replay.doubles[1]);
     }
     say(" trace="); say(replay.log);
     say(" dispatches="); num(replay.dispatches);

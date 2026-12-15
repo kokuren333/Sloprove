@@ -84,12 +84,12 @@ def test_console(cmd):
     print("adaptive minus fixed", totals[0] - totals[1])
 
 
-def queue_result(key, counts, active, monitored, *, mid_fault=False):
+def queue_result(key, counts, active, monitored, *, fault="-"):
     """Predict each publication from release times and per-job FIFO order."""
     fixed = {"1": 1, "2": 2, "4": 4, "J": 1, "K": 2, "L": 4}.get(key)
     if fixed is None and not active:
         fixed = 1
-    retry = "H" if mid_fault else "P" if key in "WJKL" else "-"
+    retry = "P" if key in "WJKL" else fault
     releases = [[0]*8 + [12]*8, [5]*4 + [12]*8 + [28]*4]
     done = [0, 0]
     waits = [0, 0]
@@ -166,9 +166,13 @@ def test_queues(cmd, counts):
     print("best fixed quantum", best, "adaptive minus fixed", totals["w"] - totals[best])
 
 
+FIXED = "fabie"
+POLICIES = FIXED + "wr"
+
+
 def rolling_result(keys, counts, state, monitored=True):
     """Select full Lean sums by absolute start. Predict slide attempts
-    separately from counts, including the rejected attempt at H."""
+    separately from counts, including the rejected attempt at H or P."""
     dense = list(range(16))
     gaps = list(range(0, 32, 2))
     isolated = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]
@@ -177,26 +181,34 @@ def rolling_result(keys, counts, state, monitored=True):
         "d": [dense, dense], "g": [gaps, gaps], "m": [dense, gaps],
         "p": [dense[:9] + list(range(10, 23, 2)), gaps[:9] + list(range(17, 24))],
         "t": [isolated, isolated], "u": [paired, paired],
+        "j": [[0, 3, 6, 9, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30],
+              [0, 2, 4, 6, 8, 10, 12, 14, 15, 16, 17, 18, 21, 24, 27, 30]],
     }[keys[0]]
-    mode = keys[1].lower()
-    slides, expected = [], []
+    final = keys[1].isdigit()
+    mode = POLICIES[int(keys[1])] if final else keys[1].lower()
+    fault = "P" if final else "H" if keys[1].isupper() else "-"
+    slides, doubles, expected = [], [], []
     for job, offsets in enumerate(starts):
         check(len(offsets) == 16, "bad workload")
         expected.append([counts[job][i] for i in offsets])
-        hits = [i for i in range(1, 16) if offsets[i] - offsets[i-1] == 1]
-        if mode == "w" and state[0]:
-            # Two consecutive gaps suppress reuse through the next seed.
-            # Derive these intervals directly from the stride sequence.
+        strides = [0] + [b-a for a, b in zip(offsets, offsets[1:])]
+        limit = 2 if mode in "er" else 1
+        hits = [i for i in range(1, 16) if strides[i] <= limit]
+        if mode in "wr" and state[0]:
+            # A pair of unsupported strides suppresses reuse through
+            # the next seed. Derive intervals from the input alone.
             seed = 0
             for i in range(2, 16):
-                if i >= seed + 2 and offsets[i] - offsets[i-2] == 4:
+                if i >= seed + 2 and min(strides[i-1:i+1]) > limit:
                     seed = 8 if i < 8 else 16
                     hits = [k for k in hits if k < i or k > seed]
-        elif mode not in ("i", "ab"[job]):
+        elif mode not in ("i", "e", "ab"[job]):
             hits = []
-        slides.append(sum(1 << i for i in hits))
-    trace = queue_result("4", expected, False, monitored, mid_fault=keys[1].isupper())
-    return keys, f"{keys} slides={slides[0]},{slides[1]}{trace[1:]}", state
+        slides.append(sum(1 << i for i in hits if strides[i] == 1))
+        doubles.append(sum(1 << i for i in hits if strides[i] == 2))
+    trace = queue_result("4", expected, False, monitored, fault=fault)
+    return (keys, f"{keys} slides={slides[0]},{slides[1]}"
+            f" doubles={doubles[0]},{doubles[1]}{trace[1:]}", state)
 
 
 def test_rolling(cmd, counts):
@@ -211,6 +223,7 @@ def test_rolling(cmd, counts):
 
     console_trace(cmd, [
         ("C", "refused", empty), ("U", "refused", empty), ("d?", "refused", empty),
+        ("g7", "refused", empty), ("jQ", "refused", empty), work("gr", empty, False),
         ("c v1 ROLL 7\n", "refused", empty), ("c v2 ROLL 8\n", "refused", empty),
         ("c v1 ROLL 8\0\n", "refused", empty),
         (add[:-1] + "x"*256 + "Cdwq\n", "refused", empty),
@@ -218,23 +231,25 @@ def test_rolling(cmd, counts):
         ("C", "rolling on", enabled), ("C", "refused", enabled),
         work("dW", enabled, False), *monitor,
         ("s v1 FAIR 2\n", "staged", ready), ("E", "scheduler on", enabled),
-        work("dw", enabled), ("X", "rolling off", disabled),
+        work("dw", enabled), work("g6", enabled), ("X", "rolling off", disabled),
         ("X", "refused", disabled), ("Z", "trial failed", disabled),
-        work("dw", disabled), ("c v1 ROLL 9\n", "refused", disabled),
-        ("U", "rolling on", restored), work("dw", restored),
+        work("dw", disabled), work("g6", disabled), ("c v1 ROLL 9\n", "refused", disabled),
+        ("U", "rolling on", restored), work("dw", restored), work("g6", restored),
+        work("jr", restored),
         ("U", "refused", restored), ("w", queue_result("w", counts, True, True), enabled),
         ("X", "rolling off", disabled), ("C", "rolling on", enabled),
         ("U", "rolling off", ready), work("dw", ready), ("h", None, enabled),
     ])
 
     # Each plan gets a cold boot, the same monitor and fixed quantum four.
-    # Only the adaptive plan pays for staging, validation and activation.
+    # Only adaptive plans pay for staging, validation and activation.
     profiles = "dgmptu"
     totals = {}
     phases = {}
-    for mode in "fabiw":
-        setup = monitor + (activate if mode == "w" else [])
-        state = enabled if mode == "w" else empty
+    final_totals = {}
+    for digit, mode in enumerate(POLICIES):
+        setup = monitor + (activate if mode in "wr" else [])
+        state = enabled if mode in "wr" else empty
         cases = [work(profile + key, state) for profile in profiles
                  for key in (mode, mode.upper(), mode)]
         costs = console_trace(cmd, setup + cases)
@@ -255,10 +270,26 @@ def test_rolling(cmd, counts):
         check(sum(costs[:len(setup)]) == init, "unstable activation cost")
         phases[mode] = list(accumulate(costs))[len(setup):]
         print("phase cumulative", mode, phases[mode])
-    best = min("fabi", key=totals.get)
-    print("rolling best fixed", best, "adaptive minus fixed", totals["w"] - totals[best])
-    margins = [phases["w"][i] - min(phases[m][i] for m in "fabi") for i in range(16)]
-    print("phase adaptive minus best fixed", margins)
+
+        # Separate cold replay. P spends the final A credit under the
+        # monitor. Include jumps beyond the enhanced plan's reuse limit.
+        cases = [work(profile + key, state) for profile in profiles + "j"
+                 for key in (mode, str(digit), mode)]
+        costs = console_trace(cmd, setup + cases)
+        check(sum(costs[:len(setup)]) == init, "unstable activation cost")
+        final_totals[mode] = sum(costs)
+        for i, profile in enumerate(profiles + "j"):
+            start = len(setup) + 3*i
+            runs = costs[start:start+3]
+            check(runs[0] == runs[2], "cost changed after final retry")
+            print("final credit", profile, mode, "runs", runs)
+        print("final total", mode, final_totals[mode])
+    for mode in "wr":
+        for label, costs in (("rolling", totals), ("final", final_totals)):
+            best = min(FIXED, key=costs.get)
+            print(label, "best fixed", best, mode, "minus fixed", costs[mode] - costs[best])
+        margins = [phases[mode][i] - min(phases[m][i] for m in FIXED) for i in range(16)]
+        print("phase", mode, "minus best fixed", margins)
 
 
 def test(console=False, interactive=False):
@@ -298,7 +329,8 @@ def test(console=False, interactive=False):
                 for row in run("llvm-nm", elf).splitlines()
                 if row.split() and row.split()[-1] in {"bss_start","bss_end","stack_top","image_end"}}
         print("BSS", syms["bss_end"]-syms["bss_start"], "stack reservation",
-              syms["stack_top"]-syms["bss_end"], "alignment", syms["bss_start"]-syms["image_end"])
+              syms["stack_top"]-syms["bss_end"], "alignment", syms["bss_start"]-syms["image_end"],
+              flush=True)
         for b in blocks:
             check(image.count(b + bytes.fromhex("67800000")) == 1, "linked block changed")
         cmd = ["qemu-system-riscv64", "-machine", "virt", "-bios", "none",

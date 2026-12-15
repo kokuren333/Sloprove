@@ -173,16 +173,25 @@ static const char *stage(Extension *slot, U *start) {
 }
 /* Two-byte workload controls never alter staged settings. */
 static const char *compare_windows(unsigned char profile, unsigned char mode) {
-    unsigned plan;
+    unsigned plan, fault=WINDOWS;
+    if(mode>='0' && mode<='6') {
+        mode="fabiewr"[mode-'0'];
+        fault=WINDOWS-1;
+    } else if(mode>='A' && mode<='Z') {
+        mode+='a'-'A';
+        fault=7;
+    }
     switch(mode) {
-    case 'f': case 'F': plan=FULL; break;
-    case 'a': case 'A': plan=ROLL_A; break;
-    case 'b': case 'B': plan=ROLL_B; break;
-    case 'i': case 'I': plan=BOTH; break;
-    case 'w': case 'W': plan=rolling.active ? AUTO : FULL; break;
+    case 'f': plan=FULL; break;
+    case 'a': plan=ROLL_A; break;
+    case 'b': plan=ROLL_B; break;
+    case 'i': plan=BOTH; break;
+    case 'e': plan=BOTH|TWO; break;
+    case 'w': plan=rolling.active ? BOTH|ADAPT : FULL; break;
+    case 'r': plan=rolling.active ? BOTH|TWO|ADAPT : FULL; break;
     default: return "refused";
     }
-    run_queues(4,mode<'a',profile,plan);
+    run_queues(4,fault,profile,plan);
     return 0;
 }
 static void console(void) {
@@ -191,8 +200,9 @@ static void console(void) {
         "s v1 FAIR 2 + Enter / E enable / D disable / R revert / T fail trial\n"
         "w queues / 1,2,4 fixed / W,J,K,L same with final credit veto\n"
         "c v1 ROLL 8 + Enter / C enable / X disable / U revert / Z fail trial\n"
-        "d dense,g gaps,m mixed,p phases,t isolated,u paired + f full,a A,b B,i both,w current\n"
-        "uppercase second key corrupts H / fixed quantum 4\n");
+        "d dense,g doubles,m mixed,p phases,t isolated,u paired,j jumps + policy key\n"
+        "f full,a A,b B,i both,e both strides,w adaptive,r adaptive both strides\n"
+        "uppercase corrupts H / 0123456 for fabiewr corrupt P / fixed quantum 4\n");
     for (;;) {
         say("> ");
         unsigned char cmd=receive();
@@ -216,11 +226,12 @@ static void console(void) {
             slot=&scheduler;
             unsigned fixed=cmd=='w' || cmd=='W' ? !scheduler.active :
                 cmd=='1' || cmd=='J' ? 1 : cmd=='2' || cmd=='K' ? 2 : 4;
-            run_queues(fixed,cmd=='W' || cmd=='J' || cmd=='K' || cmd=='L',0,FULL);
+            int veto=cmd=='W' || cmd=='J' || cmd=='K' || cmd=='L';
+            run_queues(fixed,veto ? WINDOWS-1 : WINDOWS,0,FULL);
         } else if(cmd=='C' || cmd=='X' || cmd=='U' || cmd=='Z') {
             slot=&rolling;
             result=change(slot,cmd=='C' ? '+' : cmd=='X' ? '-' : cmd=='U' ? 'r' : '!');
-        } else if(cmd=='d' || cmd=='g' || cmd=='m' || cmd=='p' || cmd=='t' || cmd=='u') {
+        } else if(cmd=='d' || cmd=='g' || cmd=='m' || cmd=='p' || cmd=='t' || cmd=='u' || cmd=='j') {
             slot=&rolling;
             mode=argument(&start);
             result=compare_windows(cmd,mode);
