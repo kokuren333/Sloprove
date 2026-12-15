@@ -1,10 +1,21 @@
 {
-  "milestone": "Interleave two admitted RV64 COUNT_LT 7 queues with global refusal and completion-only scores",
-  "commit_title": "Verify interleaved RV64 count replay and terminal score retention",
+  "milestone": "Verify staged RV64 COUNT_LT 7 releases, dynamic grants and terminal recovery",
+  "commit_title": "Verify staged RV64 count replay and bounded grants",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "staged_schedule": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.schedule",
+    "staged_admission": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.admission",
+    "staged_binding": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.binding",
+    "staged_simulation": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.simulation",
+    "staged_guarded": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.guarded",
+    "staged_denial": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.denial",
+    "staged_publication": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.publication",
+    "staged_last_completed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.last_completed",
+    "staged_terminal": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.terminal",
+    "staged_job_prefix": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.job_prefix",
+    "staged_break_even": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.break_even",
     "interleave_trace_exact": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.trace_exact",
     "interleave_terminal_pair": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.terminal_pair",
     "interleave_projection": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.projection",
@@ -846,6 +857,21 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_predicate_staged_bounds": {
+    "scope": "limits.rv64_predicate_staged. Cold m then p stops on 5,6,12,13,28,29 then recovery on 13. Compare identical effects within each route only.",
+    "metric": "Illustrative total units including admission, scheduling, switching, checking, recovery and reuse. Separate executed predicate body words.",
+    "search_budget": "Learning versus fixed rolling on both queues (RR) per route. RR best found. No optimality proof.",
+    "routes": {
+      "dynamic": {"U":14768,"L":null,"gap":null,"body_words":{"U":434,"L":null,"gap":null}},
+      "dynamic_yield12": {"U":14706,"L":null,"gap":null,"body_words":{"U":433,"L":null,"gap":null}},
+      "four": {"U":14566,"L":null,"gap":null,"body_words":{"U":434,"L":null,"gap":null}},
+      "four_yield12": {"U":14568,"L":null,"gap":null,"body_words":{"U":433,"L":null,"gap":null}}
+    },
+    "break_even": "Learning loses 3584 units without yield, 3510 with yield before acquisition. No repeated cold history repays the premium.",
+    "evidence": ["staged_simulation","staged_job_prefix","staged_break_even"],
+    "reproduce": "RecompileRV64PredicateStaged.md and targeted_checks.passed",
+    "unknown": ["denial cost","host work","guest instructions","image","peak RAM","latency","energy","area","lifetime savings"]
+  },
   "rv64_predicate_interleave_bounds": {
     "scope": "limits.rv64_predicate_interleave. Five admitted requests from cold in fixture order. Same chronological marks and terminal boundary for every policy. Internal scores excluded.",
     "metric": "Illustrative total units. Score tariff with both setups at entry, dispatch per reached grant and 4 per job change starting from A.",
@@ -1256,6 +1282,17 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_predicate_staged": {
+      "entry": "Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.replayStaged",
+      "domain": "rv64_predicate_scores preflights. Exactly two immutable 16-window jobs. Caller chooses dynamic or fixed four and optional yield after publication 12. Only scores cross requests.",
+      "observation": "Denial or ordered job, tag, ordinal, wait, signed count, retry and terminal marks. Only installations advance releases. Failed retry preserves slots and both scores.",
+      "released_by_publication": {"0":[8,0],"5":[8,4],"12":[16,12],"28":[16,16]},
+      "dynamic_by_peer_depth_0_1_more": [4,1,2], "ready_head_peer_publications_max": 2,
+      "width": 8, "tickets_max": 32, "private_retries_per_ticket_max": 1, "body_reserve_per_job": 512,
+      "calls_max": 512, "body_words_max": 1024, "selector_validations_max": 32, "packed_retained_bits": 8,
+      "excludes": ["guest scheduler", "lifecycle cache transitions", "concurrency", "crash recovery", "faults outside private counts"],
+      "evidence": ["staged_schedule","staged_admission","staged_binding","staged_simulation","staged_guarded","staged_denial","staged_publication","staged_last_completed","staged_terminal","staged_job_prefix","count_attempt_exact","rv64_recompile_sound"]
+    },
     "rv64_predicate_interleave": {
       "entry": "Recompile.RV64.Predicate.CountReplay.Learning.Interleave.replayPair",
       "domain": "rv64_predicate_scores admission and pricing inputs. Both queues ready at entry. Fixed one-window FAIR grants from A, skip empty peers. Caller owns faults. Only scores survive.",
@@ -1703,6 +1740,16 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64PredicateStaged.md. Lean. Each route passed 6 boundary recoveries and 6 stops, first and last refusal and last veto. QEMU 10.2.1 replays only the dynamic predicate blocks on stop 13.",
+      "routes": ["dynamic","dynamic_yield12","four","four_yield12"], "policies": ["learned","RR"],
+      "units": [[18352,14768],[18216,14706],[18150,14566],[18078,14568]],
+      "body_words": [[718,434],[711,433],[718,434],[711,433]],
+      "trained_clean_p_units": [[3799,2565],[3786,2552],[3755,2521],[3758,2524]],
+      "trained_clean_p_body_words": [158,61], "scores_train_stop_complete": [[0,15],[0,15],[7,8]],
+      "qemu_register_pairs_matched": {"dynamic":63,"dynamic_yield12":56},
+      "model_runs": 0, "tokens": null, "monetary_cost": null
+    },
+    {
       "fixture": "RecompileRV64PredicateInterleave.md. Offline Lean. Illustrative costs, both queues ready. All 32 refusal positions on full queues passed.",
       "rows": ["train","stop_A","stop_B","clean","retry_veto"], "order": ["learned","RR","RC","CR","CC"],
       "stop_B_publications": [[4,3,4],[4,3]], "retained": [[1,15],[1,15],[1,15],[3,3],[3,3]],
@@ -1986,6 +2033,12 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateStaged",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateStaged.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateStaged.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64PredicateStaged.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64PredicateStaged.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileRV64PredicateStaged.lean blocks | python3 -c \"$(sed -n '/^mask = /,/^cases = /p' spec/RecompileRV64.md | sed '$d'; sed -n '/^```python$/,/^```$/p' spec/RecompileRV64PredicateStaged.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateInterleave",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateInterleave.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateInterleave.lean",
@@ -2263,9 +2316,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Fixed-one interleaved terminal prefixes now proved. Learning lost to RR. Switch to staged releases and actual guest effects before further tuning.",
+  "switch": "Staged waits, score retention and failed prefixes proved. RR won all four comparisons. Move to lifecycle cache transitions and guest evidence before further selection work.",
   "next": [
-    "Extend RecompileRV64PredicateInterleave.md to runtime releases at 5, 12 and 28 publications with dynamic grants. Compare both prefixes, score stores and retained slots, instructions, image and RAM against fixed rolling.",
+    "Use RecompileRV64PredicateStaged.md fixed-four yield trace to check disable at 12, failed probe at 14 and revert at 16. Verify cleared slots, no hidden reseed, terminal prefixes and guest stores against fixed controls.",
     "Runtime handoff in RecompileRV64PredicateCountReplay.md. Verify actual guest denial, retry, terminal prefix, slot and selector, instructions, image and RAM versus fixed rolling and compact. Include reset from RecompileRV64CountRecovery.md.",
     "Replay RecompileRV64Recovery.md on the isolated guest. Check both reached faults, prefix, selector and terminal refusal against fixed full and early, including grouped and alternating instructions, image and peak RAM.",
     "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",
