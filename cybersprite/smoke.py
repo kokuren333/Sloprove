@@ -378,6 +378,95 @@ class ThresholdChecks(unittest.TestCase):
     def setUpClass(cls):
         cls.blocks = rv.lean_blocks()
 
+    def test_fault_position_sweep(self):
+        cmd = [sys.executable, "-B", boot.__file__, "--sweep"]
+        result = subprocess.run(cmd, input=predicate.INTENT, capture_output=True,
+                                timeout=205, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["blocks"], [code.hex() for code in self.blocks])
+        self.assertEqual(report["image_sha256"], boot.IMAGE_SHA256)
+        layout = report["layout"]
+        self.assertEqual((layout["flash_bytes"], layout["sram_reserved"],
+                          layout["with_monitor"], report["limits"]["sram_bytes"]),
+                         (144, 304, 336, 320))
+        self.assertFalse(layout["monitor_fits"])
+        self.assertIsNone(report["proved_ram_bound"])
+        runs = report["runs"]
+        self.assertEqual(len(runs), 17)
+        self.assertEqual([runs[key]["total"] for key in ("fixed", "reference", "adaptive")],
+                         [123, 131, 159])
+        prefix = [1, 2, 3, 3, 3, 3, 3, 3]
+        for i in range(1, 8):
+            for name, faults in (("veto", 1), ("refuse", 3)):
+                case = name if i == 7 else f"{name}_{i}"
+                with self.subTest(case=case):
+                    run = runs[case]
+                    refused = name == "refuse"
+                    commits = prefix[:i] if refused else prefix
+                    self.assertEqual((run["fault_index"], run["fault_mask"], run["remaining_mask"]),
+                                     (i, faults << i, 0))
+                    self.assertEqual(run["committed_counts"], commits)
+                    self.assertEqual(run["final_count"], commits[-1])
+                    self.assertIs(run["refused"], refused)
+                    self.assertEqual(run["published"], [] if refused else [3])
+                    self.assertEqual(run["selected"], self.blocks[0].hex())
+                    self.assertEqual(run["max_sp_depth"], 16)
+                    self.assertIsNone(run["peak_ram"])
+                    # Only the original trial can hit. All calls from retry on use the pair.
+                    hits = max(0, i - 5)
+                    self.assertEqual(run["hits"], hits)
+                    indices = list(range(i + 1)) + ([i] if refused else list(range(i, 8)))
+                    expected = []
+                    for attempt, index in enumerate(indices):
+                        trial = 1 <= attempt <= i
+                        bit = int(index < 3)
+                        flip = attempt == i or (refused and attempt == i + 1)
+                        expected.append([index, 1 if trial else 2, bit, 100 if trial else 7,
+                                         bit ^ int(flip)])
+                    self.assertEqual(run["attempts"], expected)
+                    self.assertEqual(run["discarded"], [[i, int(i >= 3)]] * (2 if refused else 1))
+                    n = len(indices)
+                    costs = dict(startup=5, dispatch=5 * n + i, reuse=4 * (i + 1) - 2 * hits,
+                                 body=2 * n - i, check_and_fault=5 * n, recovery=4 if refused else 3,
+                                 accumulate=3 * len(commits), publish=0 if refused else 2, shutdown=4)
+                    self.assertEqual(run["costs"], costs)
+                    self.assertEqual(run["total"], sum(costs.values()))
+                    self.assertEqual(run["minus_fixed"], None if refused else run["total"] - 123)
+
+    def test_fault_trace_controls(self):
+        case = "refuse_2"  # The failed retry at x = 6 must leave exactly two alerts.
+        result = boot.boot(boot.link(self.blocks), case)
+        rows, _ = boot.trace(result.stderr)
+        run = boot.compare(case, result.stderr, result.stdout, self.blocks)
+        self.assertEqual(run["final_count"], 2)
+        with self.assertRaisesRegex(ValueError, "publication"):
+            boot.compare(case, result.stderr, bytes([2]), self.blocks)
+        for pc, field in ((20, "t4"), (21, "a0"), (22, "s2"), (5, "s0"), (6, "t0"),
+                          (16, "a0"), (25, "s1"), (27, "s3"), (31, "s3"), (35, "s2")):
+            changed = [row.copy() for row in rows]
+            next(row for row in reversed(changed) if row["pc"] == pc)[field] ^= 1
+            with self.subTest(pc=pc, field=field), patch.object(boot, "trace", return_value=(changed, 0)):
+                with self.assertRaisesRegex(ValueError, f"unexpected {field} at word {pc}"):
+                    boot.compare(case, result.stderr, result.stdout, self.blocks)
+        # Duplicate an actual addition or insert a UART store before shutdown.
+        add = next(j for j, row in enumerate(rows) if row["pc"] == 26)
+        stop = next(j for j, row in enumerate(rows) if row["pc"] == 31)
+        for pos, extra in ((add, rows[add:add + 3]), (stop, [dict(rows[stop], pc=30)])):
+            changed = rows[:pos] + extra + rows[pos:]
+            with patch.object(boot, "trace", return_value=(changed, 0)):
+                with self.assertRaisesRegex(ValueError, "instruction path"):
+                    boot.compare(case, result.stderr, result.stdout, self.blocks)
+
+    def test_sweep_preflight(self):
+        checked = predicate.check(predicate.INTENT)
+        with patch.object(boot.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "budget"):
+                boot.measure(checked, sweep=True, monitor=True)
+            for case in ("veto_0", "refuse_8"):
+                with self.assertRaisesRegex(ValueError, "unknown boot case"):
+                    boot.boot(boot.link(self.blocks), case)
+            launch.assert_not_called()
+
     def test_lean_bytes_and_registers(self):
         pair, single = self.blocks
         self.assertEqual(pair.hex(), "930570003325b500")

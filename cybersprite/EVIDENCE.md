@@ -1,89 +1,98 @@
-# Measure compact RV64 predicate recovery and stack depth in QEMU
+# Check RV64 rollback and retry refusal at every eligible sample
 
-2026-12-16 · Reviewed the supplied preliminary comparison, lane reports,
+2026-12-16 · Reviewed the preliminary comparison, supplied lane evidence,
 [local research](../spec/RecompileResearch.md) and
 [RV64 contract](../spec/RecompileRV64.md). Independently checked
-these primary references before editing.
+both primary sources before editing.
 
-- [QEMU system invocation, TCG accelerator](https://www.qemu.org/docs/master/system/invocation.html)
-  specifies that `one-insn-per-tb=on` puts one guest instruction in
-  each translation block and slows emulation. Local 10.2.1 help
-  describes `-d cpu` as the register state before block entry.
-  Compare the successor PC and both registers at fallthrough. A
-  dispatch alone gives no completion result. Across 30 exploratory
-  boots only entry sometimes repeated. Collapse consecutive identical
-  entry PC and integer register frames and report the repeat count.
-- [RISC-V psABI v1.0 §2.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
-  requires downward stack growth and 128-bit alignment throughout
-  standard procedure execution. QEMU gives samples while the ABI
-  supplies the alignment criterion. Require 16-byte alignment from
-  SP setup to shutdown. Neither source gives peak bytes touched.
-  Reject adding an analyzer thread with its own stack to this comparison.
-- [QEMU generic loader](https://www.qemu.org/docs/master/system/generic-loader.html)
-  accepts up to eight bytes per data write, little-endian by default.
-  A separate address with CPU number sets PC. Use those operations
-  for the owned flat image and fixed data. The local Clang lacked
-  an RV64 assembler target. Link two checked Lean slots into annotated
-  caller words in memory and pin the whole image digest before each boot.
+- [SQLite testing §§3.2–3.4](https://www.sqlite.org/testing.html)
+  advances the failing I/O operation under one-shot and persistent
+  faults. Crash tests check completion or rollback. Compound tests
+  also fail recovery. Apply that distinction to one private result
+  and its only retry. Recount every surviving signed prefix, since
+  the same final total can hide skipped zero contributions.
+- [Linux v5.5 fault injection](https://www.kernel.org/doc/html/v5.5/fault-injection/fault-injection.html)
+  reports zero after a configured `fail-nth` fault fires and a positive
+  value while pending. This exposes a different question from SQLite's
+  state check. Did the scheduled fault actually occur? Check the mask
+  before and after each shift, the flip bit against the sample and
+  retry position, both private results and zero remaining at shutdown.
+  Neither source establishes RV64 behavior. No kernel or storage
+  fault injection was used.
 
-## Cold boot results
+## Rollback costs by sample
 
-[Fixture and limits](rv64/README.md#boot-the-compact-predicate)
+Use [the bounded sweep](rv64/README.md#sweep-every-eligible-rollback)
+with host-owned masks. Random sampling could miss an early retry
+or a repeated input. The caller digest, Lean blocks and default five
+boots are unchanged. Sample zero uses the pair and cannot veto.
 
 ```sh
-printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/boot.py
+printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/boot.py --sweep
+python3 -B cybersprite/smoke.py ThresholdChecks
 python3 -B cybersprite/smoke.py PredicateChecks
 python3 -B cybersprite/smoke.py
 ```
 
-Sample exited 0. All nine focused and all 70 lane tests passed.
-The 16-byte proposal has a 26-byte cap, three Raw nodes and depth
-two. Lean uses six VM instructions, 39 bits, three slots and fuel
-six under a 30 second timeout. Require dead a1, source fuel two
-and reserve three. Wrong intent, malformed input, stale bytes,
-changed caller, live scratch, insufficient fuel or reserve and
-excess memory failed before execution. Trace controls caught wrong
-registers, SP, missing successor and missing, extra or wrong output.
+Sample exited 0 on Lean 4.36.0 and QEMU 10.2.1. Both focused suites
+passed nine tests each. All 73 lane tests passed. The 17 boots included
+fixed compact at 123 instructions, reference at 131 and adaptive at 159.
+Totals count startup through the finisher store, including dispatch,
+reuse, checks, fault instrumentation, recovery and any publication.
+The final WFI and host preparation are excluded.
 
-| Cold case | Block steps | Through shutdown store | Extra over fixed | UART bytes |
-| --- | ---: | ---: | ---: | --- |
-| Fixed single | 8 | 123 | 0 | 03 |
-| Reference pair | 16 | 131 | 8 | 03 |
-| Adaptive | 9 | 159 | 36 | 03 |
-| Veto | 11 | 174 | 51 | 03 |
-| Retry failed | 11 | 170 | — | none |
+| Index | Masks, single / double | Recovered | Extra over fixed | Refused | Samples kept | Alerts kept |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2 / 6 | 154 | 31 | 60 | 1 | 1 |
+| 2 | 4 / 12 | 158 | 35 | 79 | 2 | 2 |
+| 3 | 8 / 24 | 162 | 39 | 98 | 3 | 3 |
+| 4 | 16 / 48 | 166 | 43 | 117 | 4 | 3 |
+| 5 | 32 / 96 | 170 | 47 | 136 | 5 | 3 |
+| 6 | 64 / 192 | 172 | 49 | 153 | 6 | 3 |
+| 7 | 128 / 384 | 174 | 51 | 170 | 7 | 3 |
 
-Fixed compact won. Two repeated inputs hit, yet reuse cost 28,
-dispatch added seven and the first pair added one. Veto flipped
-the last private zero to one and retried the same input with the
-pair once. A second flip aborted before publication. The trace
-covers startup, dispatch, reuse, checking and injection, retry,
-accumulation, publication and shutdown up to the successor WFI.
-Host preparation and final WFI execution are excluded.
+All seven single faults retried the same input once with the pair,
+disabled reuse through shutdown and published 03 once. All lost to
+the clean fixed compact baseline. Double faults preserved the listed
+private prefixes with no UART byte. Their shorter paths do incomplete
+work. Trace changes to flip, retry input, cursor, mode, count or mask
+failed, as did duplicate accumulation and premature publication.
+A repeat sweep matched all seven table rows. An extra index option,
+a trailing newline and cutoff eight each exited 2 with empty stdout.
 
-The 144-byte executable has zero padding. Single and pair begin
-at offsets 56 and 64. External data and alignment reserve 48 SRAM
-bytes and stack reserves 256. Adding the monitor raises 304 to
-336 and fails the unchanged 320-byte budget. All cases set SP
-directly 16 bytes below top and kept it there. Peak RAM and proved
-RAM bounds remain unknown. QEMU virt actually maps 32 MiB of RAM,
-with one TCG hart, no BIOS or NIC, ten seconds per boot and trace
-acceptance capped at 192 frames and 512 KiB after capture.
+Executable size stayed 144 bytes, with 48 static and 256 stack bytes
+reserved in SRAM. The monitor raised 304 to 336 and failed the 320-byte
+limit before launch. Maximum observed stack displacement was 16 bytes
+on every boot. Total peak RAM and a proved bound remain unknown.
+One fixed stream, one volatile slot and private XOR faults only.
+No speed, OS security, physical MCU or deployment result. No new proof
+or model run. Repository verification remains external.
 
-This is a fixed stream with reset s3 zero and a zero sentinel for
-nonzero inputs. The guest check shares SLTI with the compact block.
-The independent signed oracle and artifact admission run on the host.
-Lean covers the restricted transform. No new proof, model, token
-comparison, speed claim, physical MCU fit, persistent activation,
-OS security result or deployment. Repository verification is external.
+**Handoff.** Runtime can compare its published recovery work with
+indices 2 and 6. At 2 the failed retry must preserve two alerts after
+two samples. At 6 it must preserve three after six despite a reuse hit.
+Check the exact cursor, publish nothing on refusal and charge all
+post-veto pair calls against fixed compact on changing windows.
+Sibling integration is unconfirmed. No new transform is needed here.
 
-**Handoff.** Runtime should compare its published two-fault recovery
-path with these final two attempts, each at index seven. Require
-fallthrough (a0,a1) of (0,100) then (0,7), private bits (1,1)
-and no new publication. Preserve any earlier committed prefix.
-Measure that hook against fixed compact on changing windows before
-promoting reuse. The sibling runtime is absent here. No new
-transform requested.
+## Earlier compact cold boot
+
+2026-12-16 · [QEMU TCG](https://www.qemu.org/docs/master/system/invocation.html)
+one-instruction blocks and [psABI v1.0 §2.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
+guided successor checks and 16-byte stack alignment. The
+[generic loader](https://www.qemu.org/docs/master/system/generic-loader.html)
+wrote the pinned image directly. Only identical consecutive entry
+frames collapse. All 70 earlier tests passed. The original five costs
+are reproduced above. Two hits still cost 28 reuse instructions.
+
+The 16-byte proposal has a 26-byte cap, three Raw nodes and depth two.
+VM checks use 39 bits, three slots and fuel six. Require fresh dead a1,
+source fuel two and reserve three. Lean timeout is 30 seconds. QEMU
+uses one TCG hart, 32 MiB, no BIOS or NIC and ten seconds per boot.
+Accept at most 192 frames and 512 KiB after capture. Wrong intent,
+malformed input, stale blocks, changed caller, live scratch and low
+budgets failed preflight. The guest check shares SLTI with the single.
+The signed oracle runs on the host. Lean covers the restricted transform.
 
 ## Earlier compact predicate replay
 

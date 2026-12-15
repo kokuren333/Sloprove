@@ -40,8 +40,8 @@ The [host replay](#replay-one-compact-predicate) runs first. The same
 26-byte limit, canonical ASCII grammar, independent intent, policy and
 block budgets apply. Only the exact 16 bytes above are eligible.
 No model, parameters, guest source or instruction input. A failed check,
-tool failure or timeout exits 2 without a JSON report. Exit 0 means
-all five comparisons passed, including the expected refusal.
+tool failure or timeout exits 2 without a JSON report. By default,
+exit 0 means all five comparisons passed, including the expected refusal.
 
 [boot.py](boot.py) places the Lean output in a fixed flat caller,
 decodes it, checks the slots and pins the SHA-256 of all 36 words before
@@ -100,6 +100,34 @@ These observations compare policies in the same image. They exclude
 host elaboration, image binding and loader setup. They establish no
 speedup, target timing, general OS properties or sibling integration.
 Run `python3 -B cybersprite/smoke.py PredicateChecks` for the controls.
+
+### Sweep every eligible rollback
+
+```sh
+printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/boot.py --sweep
+```
+
+This runs 17 fresh boots serially with the same source and per-boot
+limits. The three clean controls run once each. The first sample uses
+the pair. At each zero-based index i from 1 through 7, `veto_i` flips
+the single's private bit with mask 1 << i and `refuse_i` also flips
+the pair retry with mask 3 << i. Index 7 keeps the names `veto` and
+`refuse`. The host fixes the schedules. No mask or index is accepted
+from stdin or the command line.
+
+Each run reports `fault_index`, `fault_mask` and the remaining mask
+at shutdown (`remaining_mask`, always zero). Compare the per-attempt
+mask against the expected flip at that sample and retry. Check s0–s3
+at every dispatch from the first load through the final WFI frame.
+`committed_counts` lists observed s3 after each accepted addition,
+checked against a fresh signed count of the corresponding stream prefix.
+`final_count` must still match at shutdown. These counts are private.
+Only a complete stream publishes the byte 03. A failed retry has
+`published: []` and `minus_fixed: null` because the work is incomplete.
+
+Run `python3 -B cybersprite/smoke.py ThresholdChecks` for the sweep,
+instruction breakdowns and trace controls. See the
+[measurements](../EVIDENCE.md#rollback-costs-by-sample) for all 14 schedules.
 
 ## Replay one compact predicate
 

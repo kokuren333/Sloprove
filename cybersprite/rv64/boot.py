@@ -25,9 +25,19 @@ TIMEOUT = 10
 TOP = BASE + FLASH + STATIC + STACK
 PAIR, SINGLE = 16, 14  # Word indices in the linked image
 IMAGE_SHA256 = "625ee86e91611a9736684c175b9e016c621578693991581c407fdd568979fc3e"
+# Attempt zero runs the pair. Only subsequent single calls can roll back.
+# Preserve the original final-position names and the five-boot default.
+CONTROLS = {"fixed": (-1, 0), "reference": (0, 0), "adaptive": (1, 0)}
+DEFAULT_CASES = (*CONTROLS, "veto", "refuse")
+FAULTS = {
+    (name if index == 7 else f"{name}_{index}"): (index, fail_retry)
+    for index in range(1, 8)
+    for name, fail_retry in (("veto", False), ("refuse", True))
+}
 # Signed dispatch mode and one fault bit per attempt, consumed LSB first.
-CASES = {"fixed": (-1, 0), "reference": (0, 0), "adaptive": (1, 0),
-         "veto": (1, 128), "refuse": (1, 384)}
+CASES = dict(CONTROLS)
+CASES.update({name: (1, (3 if fail_retry else 1) << index)
+              for name, (index, fail_retry) in FAULTS.items()})
 
 
 def link(blocks):
@@ -141,36 +151,43 @@ def charges(rows):
 
 def compare(case, log, uart, blocks):
     """Require every successor, including fallthrough before the private fault."""
+    rv.require(case in CASES, "unknown boot case")
+    mode, mask = CASES[case]
+    fault_index, fail_retry = FAULTS.get(case, (None, False))
     rows, repeats = trace(log)
     pos = 0
+    count = 0
+    cursor = BASE + 400
 
     def at(pc, **registers):
         nonlocal pos
         rv.require(pos < len(rows) and rows[pos]["pc"] == pc, "instruction path")
         row = rows[pos]
+        # Hold the prefix and input cursor through both faults and shutdown.
+        if pc >= 5:
+            registers.update(s0=cursor, s1=mode, s2=mask, s3=count)
         for key, value in registers.items():
             rv.require(row.get(key) == value % (1 << 64), f"unexpected {key} at word {pc}")
         pos += 1
         return row
 
-    mode, mask = CASES[case]
     at(0, s3=0)
     at(1, s0=BASE)
     at(2)
     at(3, s1=mode)
     at(4, s2=mask)
     pair, single = blocks
-    count = hits = body = 0
+    hits = body = 0
     attempts = []
     discarded = []
+    committed = []
     last = 0
     refused = False
     for index, x in enumerate(predicate.STREAM):
         for retry in (False, True):
-            cursor = BASE + 400 + 4 * index
-            at(5, s0=cursor, s3=count, s1=mode)
+            at(5)
             at(6, t0=x)
-            at(7)
+            at(7, a0=x)
             at(8, a0=x, a1=100)
             if mode >= 0:
                 at(9)
@@ -193,63 +210,73 @@ def compare(case, log, uart, blocks):
                 at(SINGLE + 1, a0=bit, a1=scratch)
             done = at(18, a0=bit, a1=scratch, t0=x)
             body += steps
-            at(19, t2=int(x < 7), s2=mask)
-            at(20, t4=mask & 1, a0=bit)
-            private = bit ^ (mask & 1)
-            mask >>= 1
+            expected = int(x < 7)
+            at(19, t2=expected)
+            # Derive the expected flip from the sample and retry, separately
+            # from the guest's shifting per-attempt mask.
+            flip = int(index == fault_index and (not retry or fail_retry))
+            rv.expect(mask & 1, flip, "fault position")
+            at(20, t4=flip, a0=bit)
+            private = expected ^ flip
             at(21, a0=private)
-            check = at(22, a0=private, t2=bit, s2=mask)
+            mask >>= 1
+            check = at(22, a0=private, t2=expected)
             attempts.append([index, steps, done["a0"], done["a1"], check["a0"]])
             if private == bit:
-                at(26, s3=count, a0=bit)
-                count += bit
-                at(27, s3=count)
-                at(28, s0=cursor + 4)
+                at(26, a0=expected)
+                count = sum(value < 7 for value in predicate.STREAM[:index + 1])
+                committed.append(at(27)["s3"])
+                cursor += 4
+                at(28)
                 break
-            at(23, s1=mode, s3=count)
+            at(23)
             discarded.append([index, private])
             if retry:
                 refused = True
                 break
             rv.require(mode == 1 and code == single, "unexpected veto")
             at(24)
-            at(25, s1=0)
             mode = 0
+            at(25)
         if refused:
             break
 
-    rv.require(refused == (case == "refuse") and mask == 0, "fault schedule")
+    rv.require(refused == fail_retry and mask == 0, "fault schedule")
+    rv.expect(len(committed), fault_index if refused else len(predicate.STREAM), "prefix length")
     if not refused:
         rv.require(count == sum(x < 7 for x in predicate.STREAM) == 3, "alert count")
-        at(29, s3=count)
-        at(30, t0=0x10000000, s3=count)
+        at(29)
+        at(30, t0=0x10000000)
     rv.expect(uart, b"" if refused else bytes([count]), "publication")
-    at(31, s1=mode)
+    at(31)
     at(32)
     at(33)
     at(34, t0=0x100000, t1=0x5555)
-    at(35)  # Successor of shutdown store. WFI itself is outside the count.
+    final = at(35)  # Successor of shutdown store. WFI itself is outside the count.
     rv.require(pos == len(rows), "trailing dispatch")
     stack = [row["sp"] for row in rows[2:]]
     rv.require(all(sp == TOP - 16 and sp % 16 == 0 for sp in stack), "stack frame")
     costs = charges(rows)
     rv.expect(costs["body"], body, "block execution count")
     return dict(attempts=attempts, hits=hits, discarded=discarded, published=list(uart),
+                fault_index=fault_index, fault_mask=CASES[case][1], remaining_mask=final["s2"],
+                committed_counts=committed, final_count=final["s3"],
                 selected=(pair if mode == 0 else single).hex(), refused=refused,
                 costs=costs, body=body, total=len(rows) - 1, entry_repeats=repeats,
                 max_sp_depth=TOP - min(stack), peak_ram=None)
 
 
-def measure(checked, *, live=False, fuel=2, reserve=3, monitor=False):
+def measure(checked, *, live=False, fuel=2, reserve=3, monitor=False, sweep=False):
+    rv.require(type(sweep) is bool, "sweep flag")
     host = predicate.replay(checked, live=live, fuel=fuel, reserve=reserve)
     image = link(checked.blocks)
     admission(image, checked.blocks, monitor)
     rv.expect(len(image), host["limits"]["flash_bytes"], "flash limit")
     runs = {}
-    for case in CASES:
+    for case in (CASES if sweep else DEFAULT_CASES):
         result = boot(image, case)
         run = compare(case, result.stderr, result.stdout, checked.blocks)
-        if case != "refuse":
+        if case in CONTROLS or case == "veto":
             expected = host["loads"]["off"]["runs"][case]
             for key in ("body", "hits", "selected", "published", "discarded"):
                 rv.expect(run[key], expected[key], "fixture disagreement")
@@ -268,9 +295,10 @@ def measure(checked, *, live=False, fuel=2, reserve=3, monitor=False):
 
 def main():
     try:
-        rv.require(len(sys.argv) == 1, "expected one predicate on stdin")
+        rv.require(sys.argv[1:] in ([], ["--sweep"]),
+                   "expected optional --sweep and predicate on stdin")
         checked = predicate.check(sys.stdin.buffer.read(predicate.MAX_BYTES + 1))
-        print(json.dumps(measure(checked), separators=(",", ":")))
+        print(json.dumps(measure(checked, sweep=len(sys.argv) == 2), separators=(",", ":")))
     except subprocess.SubprocessError:
         print("boot refused: Lean or QEMU failed or timed out", file=sys.stderr)
         return 2
