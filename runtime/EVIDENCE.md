@@ -1,115 +1,136 @@
-# Stage and revert bounded RV64 scheduling for changing queues
+# Verify reversible rolling alert counts and measure RV64 crossover
 
-2026-12-15. Reviewed the preliminary comparison and local RV64 contract.
-Independently checked these primary sources before editing.
+2026-12-15. Reviewed the preliminary comparison, earlier queue results
+and local RV64 contract before editing. Independently checked both
+primary sources.
 
-- [Zephyr workqueue threads and work item lifecycle](https://docs.zephyrproject.org/latest/kernel/services/threads/workqueue.html)
-  describe FIFO processing, yielding between items and resubmission from
-  a handler to do work in stages. Keep each window indivisible and inspect
-  readiness between windows. Yielding alone gives no numeric bound on
-  intervening commits for these two jobs.
-- [Linux 6.17 NAPI datapath API](https://docs.kernel.org/6.17/networking/napi.html#datapath-api)
-  caps receive work per poll. Returning the budget signals more work,
-  yet completion exactly at budget needs special handling around
-  `napi_complete_done()`. Keep separate release, consumption and grant
-  counts. Check the exact four-window tail without a phantom dispatch.
-  No interrupts, packet processing or concurrent ownership here.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  requires the inverse to recover the exact state. Returning null from
+  `minvfunc` requests recomputation. Its floating-point example loses a
+  small addend. Use bounded integer counts and reseed on any missed start.
+- [SQLite window functions §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  removes the oldest contribution via `xInverse`, inserts via `xStep` and
+  reads without destroying context via `xValue`. Its sum goes from 12 to
+  16 after removing 4 and adding 8. This separates observation from
+  mutation, while PostgreSQL also specifies a fallback. Compute privately
+  and publish only after a direct sum agrees. Neither API establishes
+  rollback, resource bounds or a performance gain for this guest.
 
-## Design and scope
+## Decision and proof boundary
 
-[FAIR 2](README.md#replay-changing-queue-depths) selects a quantum of
-4, 1 or 2 for zero, one or more pending peer windows respectively.
-A single ready peer window gets an earlier turn. Reject draining a queue
-until empty. A late burst can become ready inside a dispatch. Every
-policy yields after two intervening publications and tries the peer
-first. Arrivals depend only on the global publication index. Keep the
-scheduler's stage, active setting and undo point separate from the monitor.
-An add line cannot enable either extension.
+[ROLL 8](README.md#compare-rolling-counts) keeps one four-byte cache per
+FIFO for one replay. A shared cache would confuse job switches with sample
+adjacency. Use two compact calls only at consecutive starts. On a gap
+recompute, and in adaptive mode suspend reuse after two consecutive gaps
+until the next group of eight. The first prototype suspended after one.
+It lost 1844 instructions to fixed rolling across d, g, m, p and t,
+including 1774 on isolated gaps before activation costs. That motivated
+the second observation and an additional paired-gap stress case u.
 
-[Schedule.lean](Schedule.lean) proves equality of mask sums and the
-independent signed intent. For any complete per-job projection of vetoes
-and commits, `ordered_once` gives the exact ordered pre-credit and count
-pairs and one commit per input window. `guarded_step` preserves the two-job
-wait invariant from a valid state for any preference. The existing
-[block proof](Emit.lean) still applies at fresh signed i32 entry with
-dead a1 and source fuel two. No new instruction transform.
-The proofs do not establish that C implements either model, that a
-schedule terminates, or that the CLI, lifecycle, counter or timings are
-correct. [Coverage and limits](coverage.json) list the separate scopes.
+[Schedule.lean](Schedule.lean) proves the residual is 0–7 and the result
+is 0–8 and exact given a correct prior count and seven shared samples.
+`slide_blocks` uses `exec_emit` for both fresh RV64 singles on signed
+bytes. `rejected` preserves cursor, position and count. `retry_once`
+spends one available credit after rejection. The [original admission](Emit.lean)
+still requires a fresh dead a1 and pair fuel two. No new instruction
+rewrite. [Coverage](coverage.json) separates these model results from C,
+cache validity, scheduling, toolchain, UART, lifecycle and measurements.
 
-## Offline results
+## Offline checks
 
-`python3 -B runtime/smoke.py` passed with Lean 4.36.0 and isolated QEMU
-virt 10.2.1, one hart, TCG icount, no BIOS or NIC. Two small and eight
-console boots passed. Both images contained the expected little-endian
-pair and single with returns. The original live-scratch, low-fuel and
-malformed controls passed. `SLOPROVE_POLICY="COUNT_LT 6"` exited 1 with
-policy refusal before boot. Both documented piped console examples passed.
+`python3 -B runtime/smoke.py` passed with Lean 4.36.0, clang 21.1.8
+and QEMU virt 10.2.1 TCG icount, one hart, no BIOS or NIC. Two small and
+19 console boots passed. Both images contained the linked little-endian
+pair and single with returns. Live scratch, low fuel, malformed bytes and
+wrong threshold controls passed. `SLOPROVE_POLICY="COUNT_LT 6"` exited 1
+before boot. All three piped [console examples](README.md) passed.
 
-- The serial oracle checked each of 32 IDs, counts and dispatch markers
-  against Lean window counts and a Python release schedule. A alone,
-  B arriving after five publications, sustained contention after twelve
-  and B's final four all ran. With monitoring on, every run reported
-  twelve low-credit events, including the single reference retry at P.
-  With monitoring off, zero. Reuse preserved normal costs and results.
-- Missing stage, wrong version or bound, NUL and overlong input including
-  command keys were refused. A failed depth-one probe after disable
-  preserved the undo point. Restoration recovered the adaptive trace.
-  Reverse undo, exhausted undo and independent monitor state passed.
+- Each of 90 comparison runs and 80 phase replays checked all 32 IDs,
+  dispatch markers and counts against Python release times and Lean
+  direct sums at the selected starts. Both streams cover starts 0–30.
+  Fixed quantum four produced 13 dispatches, 11 switches, peak wait two,
+  nine waits at the limit and twelve monitored events per run.
+- The H fault flipped the tentative count before comparison. Dense H
+  retried through the pair, published 1 once and rolled to I with 0.
+  Both attempt masks were 65534. Peer results were unchanged. Gaps,
+  resumption and the paired-gap lost opportunities matched the masks.
+- Wrong width, version, missing stage, unknown mode, NUL and overlong
+  tails were refused. Disable, failed probe and restore cost 89, 272
+  and 309 respectively. Undo survived the failed probe. Reverse undo,
+  exhausted undo and independent monitor and scheduler settings passed.
 
-Each policy starts from a cold console. Retired guest instructions
-include monitor setup, queue setup, selection, dispatch, window checks,
-monitoring, trace recording, retry and final assertions. Adaptive alone
-pays for scheduler staging and activation. Each sequence runs normal,
-veto and normal again. Counts of dispatches, job switches and waits
-reaching two are per run.
+## Measured tradeoff
 
-| Policy | Setup | Normal | Veto | Reuse | Total | Dispatches | Switches | Peak gap | Waits of two |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed 1 | 407 | 8793 | 8874 | 8793 | 26867 | 32 | 23 | 1 | 0 |
-| Fixed 2 | 407 | 7401 | 7482 | 7401 | 22691 | 16 | 11 | 2 | 9 |
-| Fixed 4 | 407 | 7148 | 7229 | 7148 | 21932 | 13 | 11 | 2 | 9 |
-| Adaptive | 1103 | 7535 | 7622 | 7535 | 23795 | 15 | 13 | 2 | 7 |
+Retired guest instructions in the same console image. Each column
+started from a cold boot. Monitor staging and activation cost 440.
+Adaptive also paid 244 to stage and 302 to activate. Each profile row
+sums normal, H fault and normal again, excluding the setup row. The
+total includes setup once. All normal repeats matched.
 
-Adaptive lost to fixed four by **1863 instructions (8.49%)**. Even on
-reuse it lost by 387. Two fewer waits reached the limit, with the same
-peak. No instruction crossover. Separately, disable, failed activation
-and restore cost 63, 121 and 465. The comparison excludes those extra
-operator tests, boot, UART reads, waits, response formatting, quit,
-host build and oracle work. No wall-time, energy or MCU fit conclusion.
-No model run or full repository gate in this lane.
+| Profile | Full | Roll A | Roll B | Roll both | Adaptive |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Setup | 440 | 440 | 440 | 440 | 986 |
+| Dense d | 24138 | 22539 | 22546 | 20937 | 20947 |
+| Stride two g | 23946 | 24372 | 24379 | 24795 | 24523 |
+| Mixed m | 24426 | 22827 | 24859 | 23250 | 23119 |
+| Changing p | 24714 | 24060 | 24202 | 23538 | 23407 |
+| Isolated gaps t | 24714 | 23385 | 23392 | 22053 | 22159 |
+| Paired gaps u | 25098 | 23769 | 23776 | 22437 | 23497 |
+| Total | 147476 | 141392 | 143594 | 137450 | 138638 |
+
+**Fixed rolling won the mix by 1188 instructions.** Suspending after
+paired gaps skipped useful overlap. Dense fixed rolling cost 6953 per
+normal run versus 8020 full. Stride two reversed that ordering at 8239
+versus 7956. All static controls use the shared dispatch implementation.
+
+A separate cold boot per policy replayed p sixteen times with one H fault
+on replay eight. A changes from stride one to two and B from two to one.
+Adaptive cost 7776 normally and 7855 with recovery. Fixed rolling, best
+among the four fixed plans at every prefix, cost 7820 and 7898.
+Including setup, adaptive trailed by 19 after twelve runs, **first led
+by 25 at thirteen** and finished at 125481 versus 125638, saving 157.
+This small crossover is specific to repeated phase changes in this image.
+
+The interval includes command handling, setup as listed, queue dispatch,
+selection, both count checks and retries where applicable, monitoring,
+trace recording and final assertions. Excluded are boot, UART input
+waits and reads, reply formatting, quit, separate operator tests, host
+build and oracle work. No elapsed-time, energy, hardware or general
+speed claim. No model run, deployment or full verification gate here.
 
 | Build | Image bytes (change) | Reserved bytes (change) | Aligned BSS |
 | --- | ---: | ---: | ---: |
 | Small | 2355 (0) | 6528 (0) | 64 |
-| Console | 7536 (+3195) | 11840 (+3312) | 208 |
+| Console | 9378 (+1842) | 13712 (+1872) | 224 |
 
-The linker caps reservations including alignment and 4096 stack bytes
-at 16384. Stack high water is unknown. QEMU uses 32 MiB.
+The console uses 14 alignment bytes plus a 4096-byte stack reservation
+under the 16384-byte cap. Actual stack peak is unknown. QEMU uses 32 MiB.
 
-**Research handoff.** Prove that the two FIFO cursors and local wait
-reset at dispatch refine the global wait guard, including arrivals at
-the last grant and a private retry. Before adding a transform that reuses
-overlapping work, prove that dropping the outgoing sample and adding
-the incoming sample preserves each signed eight-sample count and that
-veto leaves the cached count and cursor unchanged.
+**Research handoff.** Prove a stride-two update removing two contributions
+and adding two with bounded intermediates, including the reseed after
+a suspension and the retry at the last credit. Keep the existing request
+to relate the local dispatch wait counter to the global two-job guard.
 
-## Earlier monitor and baseline
+## Earlier scheduler and monitor
 
-2026-12-15. [Zephyr Settings](https://docs.zephyrproject.org/latest/services/storage/settings/index.html#handlers)
-separates loading from commit. [MCUboot test swaps](https://docs.mcuboot.com/design.html#boot-swap-types)
-inspired trial then revert. The monitor retains a volatile one-step undo,
-with no flash or reset recovery. Previously the paired monitor lifecycle
-cost 541256 adaptive versus 531662 fixed compact, a loss of 9594. This
-build measured 541745 versus 532161, a loss of 9584. Every original run
-still published 32 turns with checksum 4320. The previous console occupied
-4341 image bytes and reserved 8528.
+2026-12-15. [Zephyr workqueues](https://docs.zephyrproject.org/latest/kernel/services/threads/workqueue.html)
+and [Linux 6.17 NAPI](https://docs.kernel.org/6.17/networking/napi.html#datapath-api)
+informed the staged FAIR 2 quantum and explicit release counts.
+`ordered_once` and `guarded_step` cover complete per-job projections and
+the abstract two-job wait guard. Adaptive scheduling previously cost
+23795 versus 21932 fixed four. The shared loop now costs 26492 versus
+24565, a regression for both. Fixed one and two cost 29855 and 25398.
+The original final-credit P veto and retry remain covered.
 
-[QEMU virt](https://www.qemu.org/docs/master/system/riscv/virt.html) and
-[RISC-V counters](https://docs.riscv.org/reference/isa/v20260120/unpriv/counters.html)
-support the firmware-free UART replay and RDINSTRET observations. The
-small loop still measured 66504 reference, 59380 adaptive, 64283 with veto
-and 58314 fixed compact. An earlier development-side SmolLM2-135M-Instruct
-Q4_K_M hint probe matched 1 of 8 decisions, with four unsafe suggestions
-and three misses. One Luna COUNT_LT 7 proposal passed the separate intent.
-Neither establishes general model quality or synthesis correctness.
+[Zephyr Settings](https://docs.zephyrproject.org/latest/services/storage/settings/index.html#handlers)
+and [MCUboot swaps](https://docs.mcuboot.com/design.html#boot-swap-types)
+informed volatile one-step monitor undo. The monitor lifecycle now costs
+541988 adaptive versus 532390 fixed compact, previously 541745 versus
+532161. All original runs retained 32 commits and checksum 4320.
+[QEMU virt](https://www.qemu.org/docs/master/system/riscv/virt.html)
+and [RISC-V counters](https://docs.riscv.org/reference/isa/v20260120/unpriv/counters.html)
+support the offline observations. Small reference, adaptive, veto and
+fixed compact stayed at 66504, 59380, 64283 and 58314. Earlier host-only
+SmolLM2-135M-Instruct Q4_K_M hints matched 1 of 8 decisions with four
+unsafe suggestions and three misses. One Luna COUNT_LT 7 proposal passed
+the independent intent. No general synthesis conclusion.

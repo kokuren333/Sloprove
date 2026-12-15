@@ -1,5 +1,6 @@
 """Build only the local, proof-selected guest. No arbitrary guest input."""
 import ast
+from itertools import accumulate
 import os
 from pathlib import Path
 import re
@@ -83,12 +84,12 @@ def test_console(cmd):
     print("adaptive minus fixed", totals[0] - totals[1])
 
 
-def queue_result(key, counts, active, monitored):
+def queue_result(key, counts, active, monitored, *, mid_fault=False):
     """Predict each publication from release times and per-job FIFO order."""
     fixed = {"1": 1, "2": 2, "4": 4, "J": 1, "K": 2, "L": 4}.get(key)
     if fixed is None and not active:
         fixed = 1
-    veto = key in "WJKL"
+    retry = "H" if mid_fault else "P" if key in "WJKL" else "-"
     releases = [[0]*8 + [12]*8, [5]*4 + [12]*8 + [28]*4]
     done = [0, 0]
     waits = [0, 0]
@@ -119,7 +120,7 @@ def queue_result(key, counts, active, monitored):
         remaining -= 1
     check(done == [16, 16] and peak <= 2, "invalid scheduling oracle")
     return (f"{key} trace={''.join(trace)} dispatches={dispatches} switches={switches}"
-            f" gap={peak} at_limit={at_limit} retries={int(veto)} retried={'P' if veto else '-'}"
+            f" gap={peak} at_limit={at_limit} retries={int(retry != '-')} retried={retry}"
             f" low={low} commits=32")
 
 
@@ -165,6 +166,101 @@ def test_queues(cmd, counts):
     print("best fixed quantum", best, "adaptive minus fixed", totals["w"] - totals[best])
 
 
+def rolling_result(keys, counts, state, monitored=True):
+    """Select full Lean sums by absolute start. Predict slide attempts
+    separately from counts, including the rejected attempt at H."""
+    dense = list(range(16))
+    gaps = list(range(0, 32, 2))
+    isolated = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17]
+    paired = [0, 1, 2, 4] + list(range(6, 18))
+    starts = {
+        "d": [dense, dense], "g": [gaps, gaps], "m": [dense, gaps],
+        "p": [dense[:9] + list(range(10, 23, 2)), gaps[:9] + list(range(17, 24))],
+        "t": [isolated, isolated], "u": [paired, paired],
+    }[keys[0]]
+    mode = keys[1].lower()
+    slides, expected = [], []
+    for job, offsets in enumerate(starts):
+        check(len(offsets) == 16, "bad workload")
+        expected.append([counts[job][i] for i in offsets])
+        hits = [i for i in range(1, 16) if offsets[i] - offsets[i-1] == 1]
+        if mode == "w" and state[0]:
+            # Two consecutive gaps suppress reuse through the next seed.
+            # Derive these intervals directly from the stride sequence.
+            seed = 0
+            for i in range(2, 16):
+                if i >= seed + 2 and offsets[i] - offsets[i-2] == 4:
+                    seed = 8 if i < 8 else 16
+                    hits = [k for k in hits if k < i or k > seed]
+        elif mode not in ("i", "ab"[job]):
+            hits = []
+        slides.append(sum(1 << i for i in hits))
+    trace = queue_result("4", expected, False, monitored, mid_fault=keys[1].isupper())
+    return keys, f"{keys} slides={slides[0]},{slides[1]}{trace[1:]}", state
+
+
+def test_rolling(cmd, counts):
+    empty, ready = (0, 0, 0), (0, 1, 0)
+    enabled, disabled, restored = (1, 1, 1), (0, 1, 1), (1, 1, 0)
+    add = "c v1 ROLL 8\n"
+    monitor = [("a v1 COUNT_LT 7\n", "staged", ready), ("+", "monitor on", enabled)]
+    activate = [(add, "staged", ready), ("C", "rolling on", enabled)]
+
+    def work(keys, state, monitored=True):
+        return rolling_result(keys, counts, state, monitored)
+
+    console_trace(cmd, [
+        ("C", "refused", empty), ("U", "refused", empty), ("d?", "refused", empty),
+        ("c v1 ROLL 7\n", "refused", empty), ("c v2 ROLL 8\n", "refused", empty),
+        ("c v1 ROLL 8\0\n", "refused", empty),
+        (add[:-1] + "x"*256 + "Cdwq\n", "refused", empty),
+        (add[:-1] + "\r", "staged", ready), work("dw", ready, False),
+        ("C", "rolling on", enabled), ("C", "refused", enabled),
+        work("dW", enabled, False), *monitor,
+        ("s v1 FAIR 2\n", "staged", ready), ("E", "scheduler on", enabled),
+        work("dw", enabled), ("X", "rolling off", disabled),
+        ("X", "refused", disabled), ("Z", "trial failed", disabled),
+        work("dw", disabled), ("c v1 ROLL 9\n", "refused", disabled),
+        ("U", "rolling on", restored), work("dw", restored),
+        ("U", "refused", restored), ("w", queue_result("w", counts, True, True), enabled),
+        ("X", "rolling off", disabled), ("C", "rolling on", enabled),
+        ("U", "rolling off", ready), work("dw", ready), ("h", None, enabled),
+    ])
+
+    # Each plan gets a cold boot, the same monitor and fixed quantum four.
+    # Only the adaptive plan pays for staging, validation and activation.
+    profiles = "dgmptu"
+    totals = {}
+    phases = {}
+    for mode in "fabiw":
+        setup = monitor + (activate if mode == "w" else [])
+        state = enabled if mode == "w" else empty
+        cases = [work(profile + key, state) for profile in profiles
+                 for key in (mode, mode.upper(), mode)]
+        costs = console_trace(cmd, setup + cases)
+        init = sum(costs[:len(setup)])
+        totals[mode] = sum(costs)
+        print("rolling", mode, "setup", init, "total", totals[mode])
+        for i, profile in enumerate(profiles):
+            start = len(setup) + 3*i
+            runs = costs[start:start+3]
+            check(runs[0] == runs[2], "rolling cost changed on reuse")
+            print("profile", profile, mode, "runs", runs, "with setup", init + sum(runs))
+
+        # Independent boot. Observe every prefix of a longer run with
+        # two reversals of stride per replay across the two queues.
+        repeated = [work("p" + (mode.upper() if i == 7 else mode), state)
+                    for i in range(16)]
+        costs = console_trace(cmd, setup + repeated)
+        check(sum(costs[:len(setup)]) == init, "unstable activation cost")
+        phases[mode] = list(accumulate(costs))[len(setup):]
+        print("phase cumulative", mode, phases[mode])
+    best = min("fabi", key=totals.get)
+    print("rolling best fixed", best, "adaptive minus fixed", totals["w"] - totals[best])
+    margins = [phases["w"][i] - min(phases[m][i] for m in "fabi") for i in range(16)]
+    print("phase adaptive minus best fixed", margins)
+
+
 def test(console=False, interactive=False):
     if not Path(".lake/build/lib/lean/AxiomProofs/RecompileRV64.olean").exists():
         run("lake", "build", "AxiomProofs.RecompileRV64", timeout=480)
@@ -178,7 +274,7 @@ def test(console=False, interactive=False):
     if console:
         oracle = run("lake", "env", "lean", "-DwarningAsError=true", "--run", "runtime/Schedule.lean")
         counts = [ast.literal_eval(line) for line in oracle.splitlines()]
-        check(len(counts) == 2 and all(len(row) == 16 and all(0 <= x <= 8 for x in row)
+        check(len(counts) == 2 and all(len(row) == 31 and all(0 <= x <= 8 for x in row)
                                       for row in counts), "invalid window counts")
     with tempfile.TemporaryDirectory(dir="runtime") as tmp:
         base = Path(tmp)
@@ -214,7 +310,8 @@ def test(console=False, interactive=False):
             return
         if console:
             test_console(cmd)
-            test_queues(cmd, counts)
+            test_queues(cmd, [row[:16] for row in counts])
+            test_rolling(cmd, counts)
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)

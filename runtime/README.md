@@ -11,9 +11,57 @@ python3 -B runtime/smoke.py
 python3 -B runtime/smoke.py --console
 ```
 
+## Compare rolling counts
+
+This offline replay enables monitoring and rolling counts, compares two
+fixed plans, corrupts a tentative result, changes strides, disables reuse,
+fails a trial and restores the option.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCdfdidWpwXdwZUpwq' | python3 -B runtime/smoke.py --console
+```
+
+Stage with exactly `c v1 ROLL 8` (11 ASCII bytes followed by CR or LF).
+`C` enables the option after checking the predicate and both 8→7 and
+0→1 updates. `X` disables it, `U` undoes one change and `Z` injects
+a failed activation trial. Each extension has its own volatile history.
+
+Send **two adjacent keys** per comparison. The first selects the starts
+of 16 eight-sample windows in each pinned 38-byte signed stream. Both
+start at zero. The second selects the policy. All comparisons use fixed
+quantum four, the releases and wait guard below, and the current monitor.
+They leave the scheduler and rolling settings unchanged.
+
+| First key | Stride between window starts |
+| --- | --- |
+| `d` | One on both streams |
+| `g` | Two on both streams |
+| `m` | One on A, two on B |
+| `p` | A takes eight steps of one then seven of two. B takes eight of two then seven of one. |
+| `t`, `u` | One except for steps of two at ordinals 4 and 12, or 3 and 4 respectively, counting from zero |
+
+| Second key | Policy |
+| --- | --- |
+| `f` | Recompute every count with eight compact calls. |
+| `a`, `b`, `i` | Always try rolling on A alone, B alone or both. Recompute elsewhere. |
+| `w` | Use the current extension. Off recomputes all counts. |
+| Uppercase second key | Same policy with a flipped low bit in A's eighth tentative count (H). |
+
+Each job starts without a cached count. At adjacent starts, subtract
+the departing alert bit and add the entering one with two fresh compact
+calls. A gap requires a full count. The enabled extension suspends reuse
+on that job after two consecutive gaps until the next group of eight
+windows. Resume with a full seed. Cache data lasts one replay. Only
+the checked count, including a successful reference retry, can seed the
+next window. In the sample, `dW` reports `retried=H`, `commits=32` and
+`low=12`. The decimal `slides=65534,65534` masks mark attempts on A and
+B at ordinals 1–15, including H and the subsequent I. Disabled `dw`
+reports `slides=0,0`. See [measured costs](EVIDENCE.md) before choosing
+a policy. Fixed rolling won the six-profile mix.
+
 ## Replay changing queue depths
 
-This local example enables both extensions, runs normal and vetoed work,
+This local example enables monitoring and scheduling, runs normal and vetoed work,
 disables the scheduler, fails a trial, restores it and compares fixed four.
 
 ```sh
@@ -31,11 +79,11 @@ printf 'a v1 COUNT_LT 7\n+s v1 FAIR 2\nEwWDTRw4q' | python3 -B runtime/smoke.py 
 
 The scheduler and monitor have independent volatile slots. Status fields
 refer to the extension addressed by the command. The monitor also observes
-queue runs. Only the two exact add lines can stage an option. The guest
+queue runs. Only the three exact add lines can stage an option. The guest
 accepts no uploaded code, input stream or free-form policy.
 
 Each run starts two FIFO streams A and B with 16 credits each. The input
-is two pinned sequences of 23 signed bytes. Window i covers samples i
+uses the first 23 signed bytes of each stream. Window i covers samples i
 through i+7. Publish the count of samples at most six, in order per job.
 Each fresh call uses the linked compact predicate. Check each tentative
 count against a direct sum. On veto or mismatch, discard it and retry
@@ -86,7 +134,7 @@ printf 'ba v1 COUNT_LT 7\nh+h-h!hrfa v1 COUNT_LT 6\nvq' | python3 -B runtime/smo
 | `v`, `V` | Run adaptive or fixed compact with one late batch veto and reference retry. |
 | `q` | Terminate QEMU. |
 
-The monitor add line is exactly 15 ASCII bytes before CR or LF. After `a` or `s` the
+The monitor add line is exactly 15 ASCII bytes before CR or LF. After `a`, `s` or `c` the
 console waits for the delimiter even on mismatch. It discards malformed
 tails in constant space with bounded work per byte. Only the accepted
 ID survives. Single keys are local operator controls. Never pipe model
@@ -124,7 +172,11 @@ UART, counter, assembler, linker, emulator, model, hardware or full OS correct.
 [Schedule.lean](Schedule.lean) proves ordered counts and one credit per
 publication for complete per-job executions in its abstract model. Its
 two-job guard preserves the wait bound for arbitrary preferences from a
-valid state. Matching the C loop to that model remains empirical. The
+valid state. Given seven shared samples and an exact previous count,
+`slide_exact` bounds the arithmetic and `slide_blocks` relates two fresh
+RV64 single-block executions to an accepted update. `rejected` and
+`retry_once` cover the abstract cursor, position, count and credit.
+Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.
 

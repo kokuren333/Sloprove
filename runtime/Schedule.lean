@@ -29,6 +29,81 @@ theorem batch_value (xs : Batch) :
   rw [eq]
   rfl
 
+theorem alert_bounds (xs : Batch) : 0 ≤ alerts xs ∧ alerts xs ≤ xs.length := by
+  induction xs with
+  | nil => simp [alerts]
+  | cons x xs ih =>
+    simp only [alerts, List.map_cons, List.sum_cons, List.length_cons] at *
+    split <;> omega
+
+-- Adjacent windows in one immutable stream share precisely this tail.
+-- Bound the subtraction separately, before the unsigned guest addition.
+def slide (previous outgoing incoming : Int) : Int :=
+  previous - mask.value outgoing + mask.value incoming
+
+theorem slide_exact (x y : Int) (shared : Batch) (width : shared.length = 7)
+    (previous : Int) (valid : previous = alerts (x :: shared)) :
+    let rest := previous - mask.value x
+    let result := slide previous x y
+    0 ≤ rest ∧ rest ≤ 7 ∧ 0 ≤ result ∧ result ≤ 8 ∧
+      result = alerts (shared ++ [y]) := by
+  have mid := alert_bounds shared
+  have full := alert_bounds (shared ++ [y])
+  have before : previous = mask.value x + alerts shared := by
+    rw [valid, ← batch_value, ← batch_value, List.map_cons, List.sum_cons]
+  have after : alerts (shared ++ [y]) = alerts shared + mask.value y := by
+    rw [← batch_value, ← batch_value, List.map_append, List.sum_append]
+    simp
+  simp only [List.length_append, List.length_cons, List.length_nil] at full
+  dsimp only [slide]
+  omega
+
+-- Model one checked attempt on a released window. Cursor counts public
+-- records, so remaining credit is 16 - cursor. Position is a sample index.
+structure Committed where
+  cursor : Nat
+  position : Nat
+  count : Int
+
+def attempt (s : Committed) (pos : Nat) (xs : Batch) (candidate : Int)
+    (veto : Bool) : Committed :=
+  if veto || candidate != alerts xs then s else ⟨s.cursor + 1, pos, candidate⟩
+
+theorem rejected (s : Committed) (pos : Nat) (xs : Batch) (candidate : Int)
+    (veto : Bool) (bad : veto = true ∨ candidate ≠ alerts xs) :
+    attempt s pos xs candidate veto = s := by
+  rcases bad with h | h <;> simp [attempt, h]
+
+theorem retry_once (s : Committed) (pos : Nat) (xs : Batch) (candidate : Int)
+    (veto : Bool) (bad : veto = true ∨ candidate ≠ alerts xs) (credit : s.cursor < 16) :
+    let retry := attempt (attempt s pos xs candidate veto) pos xs
+      (xs.map mask.value).sum false
+    retry = ⟨s.cursor + 1, pos, alerts xs⟩ ∧ 16 - retry.cursor + 1 = 16 - s.cursor := by
+  rw [rejected _ _ _ _ _ bad, batch_value]
+  simp [attempt]
+  omega
+
+open Recompile.RV64 in
+-- Two independent fresh entries, each consuming one instruction. Only
+-- a0 is used by the mathematical update. The caller provides the overlap.
+theorem slide_blocks (s : Committed) (x y : Int) (shared : Batch)
+    (width : shared.length = 7) (valid : s.count = alerts (x :: shared))
+    (hx : -128 ≤ x ∧ x < 128) (hy : -128 ≤ y ∧ y < 128) (a b : Reg) :
+    ∃ out inc : Reg,
+      exec (emit mask .single) 1 (word x) a = some (out, a, 0) ∧
+      exec (emit mask .single) 1 (word y) b = some (inc, b, 0) ∧
+      attempt s (s.position + 1) (shared ++ [y])
+        (s.count - out.toInt + inc.toInt) false =
+          ⟨s.cursor + 1, s.position + 1, alerts (shared ++ [y])⟩ := by
+  refine ⟨word (mask.value x), word (mask.value y), ?_, ?_, ?_⟩
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single x (by omega) (by omega) a 0
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single y (by omega) (by omega) b 0
+  · have bit (z : Int) : (word (mask.value z)).toInt = mask.value z := by
+      rw [AxiomProofs.Recompile.Mask.value_eq]
+      split <;> decide
+    rw [bit, bit, ← slide, (slide_exact x y shared width s.count valid).2.2.2.2]
+    simp [attempt]
+
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []
   | [], _ :: _ | _ :: _, [] => none
@@ -96,14 +171,17 @@ theorem guarded_step {a b : Nat} (readyA readyB preferB : Bool)
 #guard serve [true, true] [[7]] == none
 #guard serve [false] [[7]] == none
 
--- Independent fixtures for the serial oracle. Each sliding window has
--- eight signed samples and positions 0 through 15 start a new window.
+-- Cover every possible start including the final stride-two window.
 def streams : List (List Int) :=
-  [[-128, -2, 0, 6, 6, -7, 1, 5, 7, 8, 9, 127, 7, 8, 12, 10, -3, 4, 7, -1, 1, 8, 6],
-   [7, 9, 6, -1, 0, 10, 8, 7, -8, 6, 2, 0, 6, -128, -3, 9, 7, 11, 10, 8, 8, 5, 127]]
+  [[-128, -2, 0, 6, 6, -7, 1, 5, 7, 8, 9, 127, 7, 8, 12, 10, -3, 4, 7, -1, 1, 8, 6,
+    8, 9, 11, 127, 7, -5, 6, 0, -1, 6, -128, 7, 10, 5, 4],
+   [7, 9, 6, -1, 0, 10, 8, 7, -8, 6, 2, 0, 6, -128, -3, 9, 7, 11, 10, 8, 8, 5, 127,
+    -4, 6, -1, 5, 0, -2, 8, 7, 9, 12, 8, 6, -7, 127, -128]]
 
 def windows (xs : List Int) : List Batch :=
-  (List.range 16).map fun i => (xs.drop i).take 8
+  (List.range 31).map fun i => (xs.drop i).take 8
+
+#guard streams.all fun xs => xs.length == 38 && (windows xs).all (·.length == 8)
 
 end Schedule
 

@@ -9,12 +9,18 @@
     "module": "runtime/Schedule.lean",
     "theorems": [
       "Schedule.batch_value",
+      "Schedule.alert_bounds",
+      "Schedule.slide_exact",
+      "Schedule.slide_blocks",
+      "Schedule.rejected",
+      "Schedule.retry_once",
       "Schedule.ordered_once",
       "Schedule.bounded_wait",
       "Schedule.guarded_step"
     ],
     "scope": "Complete per-job projections preserve ordered credit and alert pairs. The abstract two-job guard preserves the wait invariant for arbitrary job preferences.",
-    "uses": ["AxiomProofs.Recompile.Mask.value_eq"]
+    "rolling_scope": "Given an exact previous count and seven shared samples, two fresh compact blocks on signed bytes give the next count in the abstract attempt model. Rejection preserves committed state. A correct retry with available credit spends one credit.",
+    "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {
     "cut": 7,
@@ -62,11 +68,33 @@
       },
       "retries_per_window_max": 1,
       "trace_bytes_before_terminator": 96
+    },
+    "rolling": {
+      "add_line": "c v1 ROLL 8",
+      "ascii_bytes_before_delimiter": 11,
+      "staged_slots": 1,
+      "active_slots": 1,
+      "undo_depth": 1,
+      "persistent": false,
+      "profile_keys": ["d", "g", "m", "p", "t", "u"],
+      "control_bytes": 2,
+      "quantum": 4,
+      "signed_bytes_per_stream": 38,
+      "window_starts_inclusive": [0, 30],
+      "strides": [1, 2],
+      "reuse_stride": 1,
+      "cache_bytes_per_job": 4,
+      "cache_lifetime": "one replay",
+      "group_windows": 8,
+      "suspend_after_consecutive_gaps": 2,
+      "injected_fault_job": 0,
+      "injected_fault_ordinal_zero_based": 7,
+      "retries_per_window_max": 1
     }
   },
   "unproved": [
     "guest", "linker", "monitor implementation", "hardware", "intent extraction",
     "UART parser", "lifecycle and recovery", "C scheduler and its refinement",
-    "arrival handling", "performance"
+    "arrival handling", "C cache validity and selection", "performance"
   ]
 }
