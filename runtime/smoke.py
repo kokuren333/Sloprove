@@ -114,11 +114,17 @@ def test_entry_binding(elf, image, syms, blocks):
     refuse(broken, syms, "wrong ELF mapping at compact")
 
 
+def check_probe(trace):
+    match = re.findall(r"^probe pair=4 single=4 retired=([0-9]+)$", trace, re.M)
+    check(len(match) == 1 and int(match[0]) > 0, "missing signed register probe")
+
+
 def console_trace(cmd, cases, *, transitions=None):
     data = "".join(keys for keys, _, _ in cases) + "q"
     trace = sp.check_output(cmd, input=data.encode("ascii"), timeout=12).decode()
     print(trace, end="")
     lines = trace.split("> ")
+    check_probe(lines[0])
     check("PASS\n" in lines[0] and lines[-1] == "bye\n", "console did not exit")
     check(len(lines) == len(cases) + 2, "missing or extra command response")
     costs = []
@@ -156,6 +162,19 @@ def replay_monitor(cmd):
         ("r", "monitor on", restored), ("r", "refused", restored), ("f", None, restored),
     ])
     print("monitor replay controls", sum(costs[:-1]), "fixed", costs[-1], "total", sum(costs))
+
+
+def test_scratch_refusal(cmd):
+    # Only this build expects a wrong upper word on re-enable. Check both
+    # the reported state and actual publications before and after undo.
+    disabled, restored = (0, 1, 1), (1, 1, 0)
+    costs = console_trace(cmd, [
+        ("a v1 COUNT_LT 7\n", "staged", (0, 1, 0)),
+        ("+", "monitor on", (1, 1, 1)), ("-", "monitor off", disabled),
+        ("+", "trial failed", disabled), ("f", None, disabled),
+        ("r", "monitor on", restored), ("r", "refused", restored), ("f", None, restored),
+    ])
+    print("scratch refusal", costs[3], "restore", costs[5], "total", sum(costs))
 
 
 def test_console(cmd):
@@ -567,11 +586,19 @@ def test(policy, mode):
     check(m, report)
     blocks = [bytes(ast.literal_eval(group)) for group in m.groups()]
     check(blocks == [bytes.fromhex("930570003325b500"), bytes.fromhex("13257500")], "unexpected plan")
+    counts = None
     if console:
         oracle = run("lake", "env", "lean", "-DwarningAsError=true", "--run", "runtime/Schedule.lean")
         counts = [ast.literal_eval(line) for line in oracle.splitlines()]
         check(len(counts) == 2 and all(len(row) == 31 and all(0 <= x <= 8 for x in row)
                                       for row in counts), "invalid window counts")
+    build_and_boot(blocks, counts, mode)
+    if mode == "suite":
+        build_and_boot(blocks, counts, "bad_scratch")
+
+
+def build_and_boot(blocks, counts, mode):
+    console = mode != "small"
     with tempfile.TemporaryDirectory(dir="runtime") as tmp:
         base = Path(tmp)
         asm, elf, flat = [base / s for s in ("ops.S", "guest.elf", "image.bin")]
@@ -580,11 +607,13 @@ def test(policy, mode):
             ",".join(map(str, block)) + "\nret\n"
             for name, block in zip(ENTRIES, blocks)))
         objs = []
-        for src in ("runtime/boot.S", "runtime/kernel.c", asm):
+        for src in ("runtime/boot.S", "runtime/kernel.c", "runtime/probe.S", asm):
             obj = base / (Path(src).stem + ".o")
             run(os.environ.get("RVCC","clang-21"), "--target=riscv64-unknown-elf",
                 "-march=rv64im_zicsr", "-mabi=lp64", "-mcmodel=medany", "-mno-relax",
-                *(["-DCONSOLE"] if console else []), "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+                *(["-DCONSOLE"] if console else []),
+                *(["-DTEST_BAD_SCRATCH"] if mode == "bad_scratch" else []),
+                "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
                 "-Wall", "-Wextra", "-Werror", "-c", src, "-o", obj)
             objs.append(obj)
         run("ld.lld", "-m", "elf64lriscv", "--no-relax", "-T", "runtime/image.ld", *objs, "-o", elf)
@@ -605,6 +634,9 @@ def test(policy, mode):
         if mode == "--console":
             sp.run(cmd, check=True)
             return
+        if mode == "bad_scratch":
+            test_scratch_refusal(cmd)
+            return
         if console:
             replay_monitor(cmd)
             if mode == "--replay":
@@ -616,6 +648,7 @@ def test(policy, mode):
         for _ in range(2):
             trace = run(*cmd, timeout=12)
             print(trace, end="")
+            check_probe(trace)
             check("checksum=4320" in trace and trace.endswith("PASS\n"), "guest failed")
             base_cost, hot = map(int, re.search(r"base=(\d+) hot=(\d+)", trace).groups())
             check(0 < hot < base_cost, "no net guest instruction gain")

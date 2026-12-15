@@ -47,6 +47,27 @@ static void init(Job *j) {
 static int eligible(unsigned hint, unsigned live, unsigned fuel) {
     return hint==1 && !live && fuel>=2;
 }
+typedef struct { long value, scratch; } Registers;
+extern Registers probe_original(int), probe_compact(int);
+typedef struct { U pair, single; } Alerts;
+
+/* Diagnostic calls observe a1. Production calls still require dead a1. */
+__attribute__((noinline)) static Alerts probe(long expected_scratch) {
+    static const int samples[]={-2147483647-1,-1,0,6,7,8,2147483647};
+    Alerts totals={0};
+    for(unsigned i=0;i<sizeof(samples)/sizeof(samples[0]);i++) {
+        int x=samples[i];
+        Registers pair=probe_original(x), single=probe_compact(x);
+        long expected=x<=6;
+        if(pair.value!=expected || single.value!=expected ||
+           pair.scratch!=7 || single.scratch!=expected_scratch)
+            return (Alerts){0};
+        totals.pair+=pair.value;
+        totals.single+=single.value;
+    }
+    return totals;
+}
+static int passed(Alerts a) { return a.pair==4 && a.single==4; }
 #ifdef CONSOLE
 /* The only nonzero monitor ID denotes the checked COUNT_LT 7 block.
    Zero is also a valid undo target, so keep a separate validity bit. */
@@ -134,6 +155,14 @@ static const char *change(Extension *slot, unsigned char cmd) {
     if(next==slot->active) return "refused";
     if(next) {
         if(!eligible(next,0,2)) return "refused";
+        if(slot==&monitor) {
+            long expected=-103;
+#ifdef TEST_BAD_SCRATCH
+            /* Test build only. Keep the low 32 bits and both blocks intact. */
+            if(cmd=='+' && slot->can_revert) expected+=1L<<32;
+#endif
+            if(!passed(probe(expected))) return trial_failed;
+        }
         long below=compact(6), edge=compact(7);
         if(slot==&monitor && cmd=='!') edge=1; /* simulate a failed activation probe */
         if(slot==&scheduler && !trial_schedule(cmd=='!')) return trial_failed;
@@ -297,6 +326,12 @@ void kernel(void) {
     require(!eligible(1,1,2) && !eligible(1,0,1) && !eligible(2,0,2));
     require(original(-2147483648L)==1 && compact(2147483647L)==0);
     require(compact(6)==1 && compact(7)==0);
+    U start=counter();
+    Alerts a=probe(-103);
+    require(passed(a));
+    U elapsed=counter()-start;
+    say("\nprobe pair="); num(a.pair); say(" single="); num(a.single);
+    say(" retired="); num(elapsed);
     U base=run(0,0), hot=run(1,0), retry=run(1,1);
     run(2,0);
     U fixed=run(3,0);

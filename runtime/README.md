@@ -52,10 +52,32 @@ at the named address in both the flat image and the executable load
 segment. The link layout starts at `0x80000000` and uses identical
 physical and virtual addresses. The full smoke suite also swaps the
 labels and separately corrupts the compact return in a copy. Neither
-fixture boots. These checks assume the local toolchain and temporary
-files remain trusted. C call targets, argument extension, dead scratch,
-return control flow and the QEMU loader remain assumptions. UART access
-can select linked options only. There is no guest update mechanism.
+fixture boots. UART access can select linked options only. There is no
+guest update mechanism.
+
+### Check the linked calls
+
+Both images run a cold probe before any timed workload. Look for
+`probe pair=4 single=4` and a separate retired instruction count.
+Before enabling the monitor, including undo to on, the guest repeats
+the probe and charges it to that command. Each form gets seven fresh
+calls on success, with inputs −2147483648, −1, 0, 6, 7, 8 and 2147483647.
+[The wrappers](probe.S) check sign extension of each incoming C `int`
+and return both full registers. Each a0 must equal the bit for x ≤ 6.
+The pair must change a1 from 101 to 7. The single must preserve −103.
+Boot halts on failure. A failed monitor trial returns before changing
+the active or undo slot.
+
+The full smoke command also builds a test console with an incorrect
+upper word in the expected scratch value on re-enable. It checks refusal,
+zero events while disabled, a single successful restore and 12 events
+afterward. No proposal or console key can set that expectation.
+
+`probe_registers` proves the two individual block outcomes for the
+specified sentinels and all signed i32 inputs. The diagnostic observes
+a1 and is excluded from replacement. Production still assumes dead a1.
+The local toolchain, unchanged build files, loader, C calls, argument
+extension, assembly control flow and QEMU remain outside the proof.
 
 ## Learn a rolling policy across invocations
 
@@ -285,7 +307,7 @@ printf 'ba v1 COUNT_LT 7\nh+h-h!hrfa v1 COUNT_LT 6\nvq' | python3 -B runtime/smo
 | UART input | Effect |
 | --- | --- |
 | `a v1 COUNT_LT 7` then CR or LF | Stage the only approved monitor. Leave active state and undo history unchanged. |
-| `+` | Enable the staged monitor after checking eligibility and probing 6 and 7. |
+| `+` | Check eligibility, both register traces and the compact 6 and 7 boundary before enabling. |
 | `-` | Disable monitoring. Keep the staged option for reuse. |
 | `r` | Restore the previous on/off setting once. Recheck before restoring on. |
 | `!` | Try enabling with an injected bad probe. Preserve active state and undo history. |

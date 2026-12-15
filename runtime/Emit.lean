@@ -64,6 +64,17 @@ theorem low_credit (x : Int) : spec.value x = if x ≤ 6 then 1 else 0 := by
   have h : x < spec.cut ↔ x ≤ 6 := by change x < 7 ↔ _; omega
   simp only [h]
 
+-- Observe each form separately. The probe itself has live scratch and
+-- must never be a site for the dead-scratch replacement.
+theorem probe_registers (x : Int) (lo : -2147483648 ≤ x) (hi : x < 2147483648) :
+    let bit := word (if x ≤ 6 then 1 else 0)
+    exec reference 2 (word x) (word 101) = some (bit, word 7, 0) ∧
+    exec candidate 1 (word x) (word (-103)) = some (bit, word (-103), 0) := by
+  dsimp only
+  rw [← low_credit x]
+  exact ⟨AxiomProofs.Recompile.RV64.exec_emit spec .pair x lo hi (word 101) 0,
+         AxiomProofs.Recompile.RV64.exec_emit spec .single x lo hi (word (-103)) 0⟩
+
 def main (args : List String) : IO Unit := do
   if args == ["--decisions"] then
     for live in [false,true] do

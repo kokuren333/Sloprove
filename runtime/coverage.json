@@ -3,8 +3,8 @@
   "target": "QEMU virt RV64IM Zicsr",
   "module": "runtime/Emit.lean",
   "checked_by": "python3 -B runtime/smoke.py",
-  "theorems": ["admission", "approved", "approved_monitor", "low_credit"],
-  "uses": ["AxiomProofs.Recompile.RV64.recompile_sound"],
+  "theorems": ["admission", "approved", "approved_monitor", "low_credit", "probe_registers"],
+  "uses": ["AxiomProofs.Recompile.RV64.recompile_sound", "AxiomProofs.Recompile.RV64.exec_emit"],
   "monitor_source": {
     "scope": "Every successful approveText selects the pinned mask. Its six-node Raw expression infers to that mask's typed source. The emitted pair recompiles to the pinned single.",
     "input_context": ["int"],
@@ -28,6 +28,26 @@
       "return_suffix": "67800000",
       "locations": ["unique in flat image", "flat symbol offset", "executable ELF PT_LOAD at symbol"],
       "negative_controls": ["swapped symbols", "ELF compact return changed with flat image held fixed"]
+    },
+    "register_probe": {
+      "block_theorem": "probe_registers",
+      "proof_scope": "All signed i32 inputs at fresh abstract entry with the stated sentinels and exact fuel. Both a0 results encode x <= 6. The a1 results differ. No live-scratch rewrite.",
+      "empirical_callers": ["runtime/probe.S", "runtime/kernel.c"],
+      "when": ["cold boot of both sizes", "monitor trial before enabling or restoring on"],
+      "signed_i32_inputs": [-2147483648, -1, 0, 6, 7, 8, 2147483647],
+      "calls_per_form_max": 7,
+      "register_bits": 64,
+      "expected_a0": [1, 1, 1, 1, 0, 0, 0],
+      "alerts_per_form": 4,
+      "original_a1": {"entry": 101, "exit": 7},
+      "compact_a1": {"entry": -103, "exit": -103},
+      "wrapper_frame_bytes": 16,
+      "test_only": {
+        "build_define": "TEST_BAD_SCRATCH",
+        "wrong_compact_a1_on_reenable": 4294967193,
+        "after_refusal": {"active": 0, "staged": 1, "undo": 1},
+        "fixed_low_events_before_and_after_undo": [0, 12]
+      }
     }
   },
   "scheduling_model": {
@@ -195,7 +215,8 @@
     }
   },
   "unproved": [
-    "host launcher and ELF checks", "C call targets and ABI", "assembly return", "QEMU",
+    "host launcher and ELF checks", "C call targets and ABI", "assembly probe and return",
+    "production scratch liveness", "QEMU",
     "guest", "linker", "monitor implementation", "hardware", "intent extraction",
     "UART parser", "guest lifecycle and recovery", "C scheduler and its refinement",
     "arrival handling", "C cache validity and selection", "performance"

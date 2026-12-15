@@ -1,97 +1,117 @@
-# Bind offline monitor replay to checked RV64 entry points
+# Probe signed RV64 calls and scratch before monitor activation
 
 2026-12-15. Reviewed the preliminary comparison, local recompilation
-research, RV64 and caller contracts, runtime sources and supplied
-sibling evidence. Independently checked the following primary sources.
+research, RV64 and caller contracts, runtime sources and supplied sibling
+evidence. Independently checked the following primary specifications.
 
-- [LLVM llvm-nm command guide](https://llvm.org/docs/CommandGuide/llvm-nm.html)
-  specifies `--defined-only`, BSD output and `--radix=x` for hexadecimal
-  symbol addresses. Require one global text definition each for
-  `_start`, `original` and `compact`. A symbol table locates labels
-  but cannot establish which bytes the loader places there.
-- [QEMU 10.2.1 RISC-V boot](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/hw/riscv/boot.c)
-  lines 222–231 use the low load address for a kernel ELF and pass
-  no translation function. Its [ELF loader](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/include/hw/elf_ops.h.inc)
-  lines 394–408 and 458–466 use `PT_LOAD`, `p_offset`, `p_filesz` and
-  `p_paddr`. Check the executable file bytes in the ELF handed to QEMU
-  as well as the flat offsets. Pin the low address, ELF entry and
-  `_start` to 0x80000000 for this script. Reject split physical and
-  virtual addresses and overlapping loads. These are local layout
-  constraints. QEMU supports other layouts.
+- [RISC-V psABI 1.0 §2.1.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
+  widens signed int arguments to XLEN and returns a two-word aggregate
+  in a0 and a1. [Table 1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-register-convention.html)
+  leaves both caller-saved. Use an explicit two-long return in the
+  diagnostic to observe both registers. A normal scalar return offers
+  no such guarantee for a1.
+- [RV64I 2.1 §§3.2.1 and 3.3](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv64.html)
+  specifies that ADDIW with zero immediate sign extends the low word.
+  LW sign extends and LWU zero extends. The ABI specifies the required
+  input, the ISA supplies an independent test. Compare a0 to SEXT.W
+  before dispatch and refuse a mismatch without repairing it. Neither
+  specification establishes the behavior of a particular linked caller.
 
-## One offline replay
+## Probe and refusal
 
-[Run the example](README.md#replay-the-checked-monitor-offline) with
-`python3 -B runtime/smoke.py --replay`. Keep the existing development
-body, capped at 32 ASCII bytes, separate from operator-owned v1 UART
-commands. The launcher removes the proposal variable from the child
-environment. It passes the body to `lake env lean` as one argument. The guest
-receives eight predetermined commands and quit, with a 12 second QEMU
-timeout. Interactive UART remains a trusted local operator interface.
-There is no guest installation, code upload or change to permissions.
+[Offline replay](README.md#replay-the-checked-monitor-offline) runs with
+`python3 -B runtime/smoke.py --replay`. Development data remains a
+maximum of 32 ASCII bytes with only `COUNT_LT 7` accepted. Eight fixed
+operator commands and quit use a 12 second QEMU timeout. No guest model,
+code upload, new command or update authority.
 
-[approved_monitor](Emit.lean) proves every successful `approveText`
-selects the fixed mask, infers its six-node `Raw` expansion in a
-one-integer context to exactly `spec.source` and yields the reference
-pair and the fuel-two rewrite. The prior `low_credit` theorem pins
-the intent to x ≤ 6. The restricted RV64 result assumes a fresh call
-with sign-extended i32 in a0 and dead a1. The host separately checks
-little-endian bytes plus `ret` at four-byte aligned entry addresses.
+[probe_registers](Emit.lean) specializes `exec_emit` and `low_credit`
+for every signed i32 input at fresh abstract entry. With fuel two and
+one respectively, the pair and single leave zero spare and give the
+bit for x ≤ 6. The pair changes a1 from 101 to 7. The single preserves
+−103. The [diagnostic](probe.S) deliberately observes live scratch.
+Only production calls with dead scratch can use the shortening.
+Reject checksum-only acceptance because even reversing these calls
+would give identical predicate bits.
 
-Reject relying on whole-image uniqueness alone. In both builds
-`llvm-objcopy` exchanged the ELF symbol names while the flat bytes
-remained identical. The old occurrence condition still held. The new
-check refused the pair at the wrong address. With symbols and flat
-image held fixed, a separate in-memory copy with the compact return
-zeroed failed the ELF check. Neither negative fixture was booted.
+Both cold images and each trial to turn monitoring on check both
+forms on −2147483648, −1, 0, 6, 7, 8 and 2147483647. Each returned
+four alerts. The guest checks full register values per input before
+accepting totals. In a separate local inspection the flat tables
+matched all seven values. Reconstructing each wrapper's AUIPC and
+[JALR](https://docs.riscv.org/reference/isa/v20240411/unpriv/rv32.html)
+target from executable ELF words, including signed low offset and
+clearing bit zero, gave the addresses below. This was a one-time
+inspection. The smoke suite exercises the calls and checks the named
+blocks and returns in both mappings on each build.
 
-## Observations
+The extra test console expects 4294967193 instead of −103 only for
+`+` with an undo point. The low 32 bits agree. Both Lean blocks remain
+unchanged. The trial failed after 157 instructions with active, staged
+and undo still (0,1,1). Fixed work counted zero events. Restore cost
+506 and reached (1,1,0). Another restore failed and fixed work counted
+12 events. Both runs committed 32 batches with checksum 4320. The
+ordinary `!` boundary fault remains independent.
 
-`python3 -B runtime/smoke.py` passed with warnings as errors in Lean
-and C. Two small and 73 console boots passed on QEMU virt 10.2.1,
-one hart, 32 MiB, TCG icount, no BIOS or NIC. All 1730 rolling
-replies matched. All 38 theorem names in the coverage file matched
-local declarations. Live scratch, low fuel, malformed bytes, wrong
-threshold and private retry controls remained in place.
+## Measurements
 
-| Build | original | compact | Image bytes | Padding | BSS | Reserved with 4096 stack | Free of 16384 |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Small | 0x8000087c | 0x80000888 | 2355 | 13 | 64 | 6528 | 9856 |
-| Console | 0x800023b4 | 0x800023c0 | 11058 | 14 | 256 | 15424 | 960 |
-
-Standalone default replay and explicit `COUNT_LT 7` with a stray
-`q` on stdin gave identical stdout. The manual `--console` example
-matched the guest replies. Wrong staging and the failed probe each
-preserved active, staged and undo at (0,1,1). Restore yielded (1,1,0)
-once. A second restore was refused. Fixed compact published 32 batches,
-checksum 4320, 12 low-credit events and no vetoes. Six host proposals
-exited 1 with empty stdout before boot, covering threshold 6, a newline
-with command keys, leading zero, 33 bytes, a version prefix and a
+`python3 -B runtime/smoke.py` passed on QEMU virt 10.2.1, one hart,
+32 MiB, TCG icount, no BIOS or NIC. Two small, 73 standard console and
+one fault console boots passed. All 1730 rolling replies matched.
+Lean and C warnings were errors. The live-scratch, low-fuel, malformed,
+wrong-threshold, swapped-label, damaged-return and rollback controls
+passed. A separate [coverage](coverage.json) check found all 39 local
+theorem declarations. Default replay, explicit `COUNT_LT 7` with stray
+stdin and the manual console example agreed on guest replies. Six
+host bodies exited 1 before boot with empty stdout, covering threshold
+6, a newline with keys, leading zero, 33 bytes, a version prefix and a
 non-ASCII digit.
 
-The eight commands retired 60038 instructions including 1094 for
-controls and 58944 for fixed work. In the matched longer monitor
-lifecycle, adaptive lost 541908 to 532317 fixed compact. Both included
-1035 for controls and a veto. Small boot reference, adaptive, rollback
-and fixed cost 66504, 59380, 64283 and 58314. Serial counts include
-parsing, dispatch, checks, retries and final assertions. They exclude
-boot, UART waits, formatting, quit, development checks and build costs.
-Guest images and memory reservations stayed the same size. No
-wall-time or energy conclusion.
+| Image | Pair | Single | Bytes | BSS | Reserved | Free of 16384 | Cold probe instructions |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Small | 0x80000b08 | 0x80000b14 | 3072 | 64 | 7232 | 9152 | 382 |
+| Console | 0x800025c0 | 0x800025cc | 11632 | 256 | 15984 | 400 | 380 |
+| Fault console | 0x800025f4 | 0x80002600 | 11680 | 256 | 16032 | 352 | 381 |
 
-[Coverage](coverage.json) distinguishes the proof from the Python
-checks. The assumed local build, unchanged ELF until use, C dispatch,
-ABI, scratch liveness, assembly return, loader, UART authority and
-emulation remain outside Lean. Peak stack and MCU fit are unknown.
-No general compact source parser or model task benchmark was supplied.
-No model run, token or monetary cost, full gate, commit or deployment.
+Against the pre-edit run the regular images grew by 717 and 574 bytes.
+Reservations rose by 704 and 560 after alignment. BSS stayed constant.
+Clang 21 reported an 80-byte static probe frame in both builds. One
+16-byte assembly frame is nested at a time. The 4096-byte stack
+reservation is unchanged. Peak use and physical MCU fit remain unknown.
 
-**Handoff to the development harness lane.** Supply one versioned
-compact source fixture and its independently checked integer expression
-for comparison with `monitorRaw 7`. Include a stale version and a
-well-typed cutoff 6 as refusals before replay. Keep model text out of
-UART and account for prompt and repair tokens separately. No sibling
-implementation is assumed present here.
+The cold counter covers the probe and its check outside the workloads.
+Serial costs include dispatch, parsing, rechecks, recovery and reuse.
+The eight commands rose from 60038 to 61187, including 2243 for
+controls and 58944 fixed work. With the cold probe this totals 61567.
+The longer lifecycle charged both plans 2184 for controls and included
+one veto. Adaptive lost 543057 to 533466 fixed compact, a gap of 9591.
+Small reference, adaptive, veto and fixed stayed at 66504, 59380, 64283
+and 58314. These counters exclude other boot work, UART waits, formatting,
+quit, development checks and builds. No elapsed-time or energy claim.
+
+The proof stops at the block boundary. C, argument passing, production
+scratch liveness, assembly calls and returns, linker, loader, unchanged
+files, UART authority, QEMU, isolation and performance remain assumptions
+or empirical checks. No model trial, token or monetary measurement,
+full verification gate, commit or deployment here.
+
+**Next for the independent evaluation lane.** Replay the seven signed
+inputs with a1 initialized to 101 and −103 respectively. Compare each
+full register pair to the abstract result and include the upper-word
+mismatch as a control. Report the diagnostic cost apart from the
+production dead-scratch comparison. No sibling code is assumed present.
+
+## Prior offline binding
+
+2026-12-15. [llvm-nm](https://llvm.org/docs/CommandGuide/llvm-nm.html)
+locates the unique text symbols. [QEMU 10.2.1 ELF loading](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/include/hw/elf_ops.h.inc)
+motivated checking the executable load bytes as well as flat offsets.
+An exchanged symbol pair escaped occurrence counts. A damaged ELF
+return escaped the flat check. Both now fail before boot. The original
+images used 2355 and 11058 bytes, reserving 6528 and 15424.
+`approved_monitor` pins the six-node AxiomLang expansion and fuel-two
+rewrite. A general compact parser and development-side token comparison
+remain open. The previous lifecycle cost 541908 versus 532317.
 
 ## Prior per job learning
 
@@ -108,26 +128,27 @@ late and cannot distinguish jumps from doubles at equal span.
 The requested proof connecting interleavings to completed projections
 with a final private retry remains open.
 
-The d → j → g → d series below reproduced in this run. Charge 438
-for fixed setup, 1060 for learning setup and 93 + 327 + 389 for
+Rerunning d → j → g → d with the probe charged 821
+for fixed setup, 1444 for learning setup and 93 + 329 + 390 for
 learning reset before g. Inject a P error on the last g for all.
 Each run has 32 records, 12 events and a maximum gap of two.
 
 | Policy | 4,4,4,4 | 16,16,64,16 |
 | --- | ---: | ---: |
-| Full f | 114959 | 805679 |
-| Adjacent A a or B b | 114039 | 812703 |
-| Adjacent both i | 113087 | 819503 |
-| Both strides A o | 113207 | 802271 |
-| Both strides B v | 113205 | 802269 |
-| Both strides both e | 111455 | 798671 |
-| Ordered bytes k | 121215 | 859023 |
-| Learned y | 113514 | 795834 |
+| Full f | 115342 | 806062 |
+| Adjacent A a or B b | 114422 | 813086 |
+| Adjacent both i | 113470 | 819886 |
+| Both strides A o | 113590 | 802654 |
+| Both strides B v | 113588 | 802652 |
+| Both strides both e | 111838 | 799054 |
+| Ordered bytes k | 121598 | 859406 |
+| Learned y | 113901 | 796221 |
 
-Short phases lost 2059 with no winning prefix. Long doubles saved
-2837 against the best whole fixed policy. Learning trailed by 60 at
-53 invocations and led by 35 at 54, staying ahead through 112.
-Warm doubles cost 7287 versus 7382 for e and 7236 for full. Returning
+Short phases lost 2063 with no winning prefix. Long doubles saved
+2833 against the best whole fixed policy. Learning trailed by 64 at
+53 invocations and led by 31 at 54, staying ahead through 112.
+Previously the loss was 2059 and savings 2837. Warm doubles cost
+7287 versus 7382 for e and 7236 for full. Returning
 to dense cost 6991 then 6445 versus 6404 for e. Earlier static stack
 frames measured 160 bytes for kernel, 432 for run_queues and 224 for
 change. These results apply only to the pinned workload.
@@ -141,7 +162,7 @@ informed ordered byte updates. `packed_spec`, `push_exact`,
 and `stale_retry` cover encoding, update and recovery. The equal-count
 swap 127→223 still led to 111 instead of 63 and one retry at C.
 Earlier lifecycle n and r lost 27675 and 26025 to 22506 for e.
-This run measured 27640 and 26059 versus 22536. The packed signed
+The prior run measured 27640 and 26059 versus 22536. The packed signed
 comparison proof request remains open.
 
 2026-12-15. [Linux 6.12 livepatch](https://docs.kernel.org/6.12/livepatch/livepatch.html)
