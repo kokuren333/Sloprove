@@ -1,74 +1,86 @@
-# Check RV64 alert count flash and SRAM budgets under changing monitor loads
+# Check interleaved RV64 rolling alert recovery and MCU memory budgets
 
-2026-12-15 · Reviewed the preliminary MCU comparison, [research notes](../spec/RecompileResearch.md)
-and [RV64 contract](../spec/RecompileRV64.md). Independently checked these
-sources before editing the [MCU audit](rv64/README.md#audit-flash-and-sram-separately).
+2026-12-15 · Reviewed the preliminary comparison, [research notes](../spec/RecompileResearch.md)
+and [RV64 contract](../spec/RecompileRV64.md). Checked both primary
+sources before editing the [ROLL 8 audit](rv64/README.md#audit-two-interleaved-roll-8-jobs).
 
-- [GNU ld §3.6.8.2](https://sourceware.org/binutils/docs/ld/Output-Section-LMA.html)
-  uses `AT` for an exact load address and `AT>` for aligned placement
-  in a region. Its ROM example copies initialized data to its runtime
-  address and clears BSS. Charge the copy in both regions and include
-  holes in each region's span.
-- [riscv-rt 0.18.0 link.x.in](https://docs.rs/crate/riscv-rt/latest/source/link.x.in)
-  takes `__sidata` from `LOADADDR(.data)`, aligns the copy source and
-  data and BSS boundaries to architecture width, and checks stack size
-  across harts. GNU ld explains placement while this startup contract
-  depends on aligned boundaries. Require eight-byte copy and zero ranges
-  on RV64 and account for physical stacks independently. Neither reference
-  establishes guest startup costs, stack depth or correct initialization.
-- [ELF gABI 4.2 §7.1](https://gabi.xinuos.com/v42/elf/07-pheader.html)
-  leaves `p_paddr` unspecified for System V applications. Only the new
-  profile interprets it as flash storage for file bytes. Match each RW
-  source, destination and length and each zero-fill tail against a
-  separately supplied startup map. Keep the identity profiles unchanged.
+- [SQLite §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  gives the departing row to `xInverse`. Its `sumint` example removes
+  4 before adding 8, changing 12 to 16. `xValue` preserves the context.
+  Here each job must retain the order itself. Check the oldest bit
+  first and preserve a separate position and history for each job.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  requires exact state reconstruction. A null inverse result makes the
+  executor recompute the frame. Its floating point example loses a
+  unit after subtracting a large value. Our bits are exact integers,
+  but stale state can still invalidate the operation. Require a private
+  recount from the pinned window on veto, then a single publication.
+  Neither source supplies an MCU allocation bound or a recovery proof.
 
-Reject both ELF file length and the span between unrelated banks as
-footprint estimates. Partition writable zero-fill once across labeled
-state and stacks. Report monitor off and on separately, including any
-shortfall. A reported peak can rule out an otherwise fitting reservation.
-An absent peak stays unknown.
+Rejected validation by count alone. A and B both seed at one, with
+history bytes 1 and 2. Swapping them and appending 7 gave wrong staged
+counts 1 and 0. The two private recounts published 0 and 1. With two
+sevens both stages already gave the correct byte and count of zero.
+Even checking the successor byte missed that swap. Checking the prior
+byte caught both stale inputs in both cases.
 
-## Checks and observations
+## Local checks and limits
 
-- `python3 -B cybersprite/smoke.py MCUEvidenceChecks` passed 7 tests.
-  `python3 -B cybersprite/smoke.py` passed all 44. The documented MCU
-  sample pipeline exited 0. The local Lean probe supplied
-  `930570003325b500` and `13257500`. Tests rejected stale bytes in
-  either block, bad alignment, incorrect copy and zero maps, overlapping
-  ranges, mismatched arrivals, inconsistent costs and double publication.
-- The 320-byte fixture ELF charged 128 RX plus 16 initialized bytes
-  in flash. SRAM charged 16 initialized, 32 zeroed (16 reuse, 16 other)
-  and a 256-byte physical stack. The monitor added 32 bytes.
-  **At 320 SRAM bytes, off fit with 16 spare and on failed by 16.**
-  The CLI returned both decisions and exit 1. At 336 both fit. At 143
-  flash bytes both failed. Separate placement holes raised flash to 152
-  and monitored SRAM to 352. A 337-byte peak vetoed a 336-byte budget.
-- Local Clang lacked an RV64 target. Used LLD 23.1.1 directly with
-  `-m elf64lriscv`, the three Lean words as linker literals, two
-  PT_LOADs and `.data` in SRAM with `AT>FLASH`. A 32-byte property
-  note after BSS made the RW file and memory sizes both 80. The startup
-  map expecting 16 copied and 32 cleared failed. Moving the note to RX
-  kept 128 bytes of text and required 176 flash bytes. Reducing the
-  synthetic text padding by 32 brought flash to 144. Both latter ELF
-  files were 9160 bytes. The smoke test replays these segment layouts
-  without a linker or saved binary.
-- All eight synthetic runs drained the same changing queue peaking at
-  four and committed three alerts each. Including 12 assigned startup
-  instructions, off totals were 68 reference, 60 fixed compact, 66
-  adaptive and 72 veto. Monitoring added eight per run. **Adaptive lost
-  six to fixed and veto lost twelve** in both modes. These charges and
-  stack observations are fixtures. No peak RAM measurement, boot, timing,
-  model trial or net gain. Lean covers only the restricted block contract.
-  The full repository gate is external.
+- `python3 -B cybersprite/smoke.py RollingMCUChecks` passed 9 tests.
+  `python3 -B cybersprite/smoke.py` passed all 53. The sample pipeline
+  in the linked instructions exited 0. The Lean probe produced
+  `930570003325b500` and `13257500`. The audit checked both linked
+  blocks and replayed signed single calls at fresh boundaries. It
+  refused live scratch, low fuel, malformed and stale words, reordered
+  bits, altered retry inputs, duplicate effects and omitted costs.
+  The 512-call full run passed. A 516-call recovery path failed.
+- The fixture charged 144 flash bytes. SRAM included 16 initialized,
+  8 for both slots, 8 for staging, 16 other, 256 physical stack and
+  64 for both signed input buffers. Monitoring added 32. Off failed
+  at 367 and fit at 368. On failed at 399 and fit at 400. A supplied
+  peak of 401 vetoed admission at 400. Eight bytes of extra window
+  allocation and an eight-byte gap raised monitored SRAM to 416.
+- All ten mixed-stride runs published A `[1,0,1,2]` and B `[1,1,0,1]`.
+  The trial bypassed one slide on A. Totals include assigned startup,
+  dispatch, checking, recovery, reuse, monitoring and remaining work.
 
-**Runtime handoff.** Export the offline COUNT_LT 7 ELF and independent
-linker copy and zero ranges, including any property note placement.
-Capture startup, monitor and recovery charges through shutdown and
-per-run SRAM peaks on the same bursts. Compare with a dedicated fixed
-compact image as well as the shared binary. The supplied runtime report
-at `e3be89e` still lists 541952 adaptive versus 532362 fixed compact for
-the monitor lifecycle. That revision was unavailable here. No new
-proven transform is needed for this audit.
+| Synthetic policy | Predicate instructions | Total off | Total on |
+| --- | ---: | ---: | ---: |
+| Fixed full | 64 | 124 | 132 |
+| Fixed rolling | 24 | 100 | 108 |
+| Trial | 30 | 114 | 122 |
+| Fixed rolling with swap | 40 | 124 | 132 |
+| Trial with swap | 46 | 138 | 146 |
+
+**The trial lost 14 instructions to the best fixed option in both
+conditions.** Recovery erased the fixed rolling lead over full. These
+are accounting fixtures in a shared padded image. No guest boot,
+measured instruction totals, peak RAM, timing, model trial or net
+advantage. Lean covers the restricted block contract. The replay,
+allocation map and trace provenance remain outside that proof. Full
+repository verification and commits are external.
+
+**Runtime handoff.** The supplied runtime evidence at `42a3279` describes
+bit zero as oldest. Its checkout was unavailable here. Export the
+[run records](rv64/README.md#run-records) from the two alternating jobs,
+including the prior byte before either shift, both private completions,
+publication producer, physical buffers and cold through shutdown
+counters. Compare both strides with matching fixed rolling faults
+and a cache-free full run. Repeat on dedicated images to price the
+storage saved by dropping recovery. No new transform required.
+
+## Earlier RV64 MCU audit
+
+2026-12-15 · [GNU ld placement](https://sourceware.org/binutils/docs/ld/Output-Section-LMA.html),
+[riscv-rt startup](https://docs.rs/crate/riscv-rt/latest/source/link.x.in)
+and [ELF gABI 4.2](https://gabi.xinuos.com/v42/elf/07-pheader.html)
+guided separate copy and zero maps, flash and SRAM reservations.
+All 44 tests passed. The COUNT_LT 7 fixture used 144 flash and 304
+or 336 SRAM bytes. LLD 23.1.1 placed a property note after BSS and
+made the RW load fully file-backed. Moving it to RX preserved zero-fill
+but cost 32 more flash bytes until text padding shrank. Assigned off
+totals were 68 reference, 60 fixed, 66 adaptive and 72 veto. Monitoring
+added eight. Real maps, peaks and dedicated compact costs remain open.
 
 ## Earlier RV64 stack audit
 

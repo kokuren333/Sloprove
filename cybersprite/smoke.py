@@ -15,6 +15,7 @@ import export
 from rv64 import compare as rv
 from rv64 import footprint
 from rv64 import mcu
+from rv64 import rolling
 
 
 # Transparent white, red, green and blue. Preserve the RGB under alpha zero.
@@ -968,6 +969,207 @@ class MCUEvidenceChecks(unittest.TestCase):
         result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"copy map", result.stderr)
+
+
+class RollingMCUChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blocks = rv.lean_blocks()
+
+    def setUp(self):
+        self.doc = rolling.sample(self.blocks)
+        self.on = self.doc["loads"]["on"]["runs"]
+        self.run = self.on["trial_swap"]
+
+    def audit(self):
+        return rolling.audit(self.doc, self.blocks)
+
+    def test_swapped_equal_counts_and_admission_edges(self):
+        for stride in (1, 2):
+            self.doc = rolling.sample(self.blocks, [[[7] * stride, [7] * stride]])
+            for budget in (367, 368, 399, 400):
+                self.doc["sram"]["budget"] = budget
+                report = self.audit()
+                self.assertEqual(report["layout"]["flash_reserved"], 144)
+                for mode, reserved in (("off", 368), ("on", 400)):
+                    load = report["loads"][mode]
+                    self.assertEqual((load["reserved"], load["remaining"], load["fits"]),
+                                     (reserved, budget - reserved, budget >= reserved))
+                    self.assertEqual((load["reuse"], load["stage"], load["windows"]), (8, 8, 64))
+                    for policy, run in load["runs"].items():
+                        self.assertEqual(run["counts"], dict(A=[1, 0], B=[1, 2 - stride]))
+                        self.assertEqual(run["publications"], 4)
+                        if policy.endswith("_swap"):
+                            self.assertEqual((run["retries"], run["body"]), (2, 32 + 2 * stride))
+                            rows = self.doc["loads"][mode]["runs"][policy]["rows"]
+                            self.assertEqual([r["before"] for r in rows[2:]], [[8, 2, 1], [8, 1, 1]])
+                            self.assertEqual([r["attempts"][0][3] for r in rows[2:]], [2 - stride, 0])
+                            self.assertEqual([r["commit"] for r in rows[2:]],
+                                             [[["A", 8 + stride, "full", 0, 0]],
+                                              [["B", 8 + stride, "full", 2 - stride, 2 - stride]]])
+
+    def test_same_successor_still_requires_private_retry(self):
+        self.doc = rolling.sample(self.blocks, [[[7, 7], [7, 7]]])
+        row = self.doc["loads"]["off"]["runs"]["rolling_swap"]["rows"][2]
+        self.assertEqual([a[2:] for a in row["attempts"]], [[0, 0], [0, 0]])
+        for field, value, error in (
+            ("before", [8, 1, 1], "prior job state"),
+            ("veto", False, "stale veto"),
+            ("attempts", row["attempts"][:1], "private attempts"),
+            ("attempts", row["attempts"][::-1], "required slide"),
+            ("commit", [], "publication"),
+            ("commit", row["commit"] * 2, "publication"),
+            ("commit", [["A", 10, "slide", 0, 0]], "publication"),
+        ):
+            original = row[field]
+            row[field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, error):
+                self.audit()
+            row[field] = original
+
+    def test_job_identity_order_and_retry_inputs(self):
+        rows = self.run["rows"]
+        self.assertEqual(rows[4]["before"], [9, 0, 0])
+        self.assertEqual(rows[5]["before"], [9, 1, 1])
+        for row, field, value, error in (
+            (2, "job", "B", "job order"),
+            (3, "before", [8, 2, 1], "prior job state"),
+            (4, "before", [8, 0, 0], "prior job state"),
+            (5, "before", [9, 0, 0], "prior job state"),
+            (4, "veto", True, "stale veto"),
+            (7, "commit", [["B", 12, "slide", 128, True]], "publication"),
+        ):
+            original = rows[row][field]
+            rows[row][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, error):
+                self.audit()
+            rows[row][field] = original
+        # The substituted sample has the same predicate. A count or byte
+        # comparison alone would miss the wrong retry input.
+        rows[2]["attempts"][1][1][-1][0] = 8
+        with self.assertRaisesRegex(ValueError, "private attempts"):
+            self.audit()
+
+    def test_equal_count_cannot_hide_reordered_bits(self):
+        row = self.on["rolling"]["rows"][-1]
+        self.assertEqual(row["attempts"], [["slide", [[7, 0], [-1, 1]], 128, 1]])
+        # Both the staged and the published byte agree with one another,
+        # but put the newest alert one position too early.
+        row["attempts"][0][2] = row["commit"][0][3] = 64
+        with self.assertRaisesRegex(ValueError, "private attempts"):
+            self.audit()
+        row["attempts"][0][2] = row["commit"][0][3] = 128
+        row["attempts"][0][1][1][1] = 0
+        with self.assertRaisesRegex(ValueError, "private attempts"):
+            self.audit()
+
+    def test_pinned_work_and_decoded_block(self):
+        for work, error in (([], "round count"), ([[[7], [7]]] * 32, "round count"),
+                            ([[[7]]], "job pair"), ([[[7], []]], "stride"),
+                            ([[[7], [7, 7, 7]]], "stride"), ([[[8], [7]]], "first append"),
+                            ([[[True], [7]]], "signed input"), ([[[7], [2**31]]], "signed input")):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                rolling.audit(dict(self.doc, work=work), self.blocks)
+        for call in ([self.doc["pair"], False, 2], [self.doc["single"], True, 2],
+                     [self.doc["single"], False, 1]):
+            self.run["call"] = call
+            with self.assertRaisesRegex(ValueError, "fresh single"):
+                self.audit()
+        self.run["call"] = [self.doc["single"], False, 2]
+        for offset, value, error in ((178, 128, "stale threshold"), (186, 133, "stale threshold"),
+                                     (184, 0, "SLTI")):
+            elf = bytearray.fromhex(self.doc["elf"])
+            elf[offset] = value
+            with self.assertRaisesRegex(ValueError, error):
+                rolling.audit(dict(self.doc, elf=elf.hex()), self.blocks)
+        self.doc["work"][1][0].reverse()
+        with self.assertRaisesRegex(ValueError, "private attempts"):
+            self.audit()
+
+    def test_full_costs_and_unknowns(self):
+        loads = self.audit()["loads"]
+        for policy, body, total, delta in (
+            ("full", 64, 124, 24), ("rolling", 24, 100, 0), ("trial", 30, 114, 14),
+            ("rolling_swap", 40, 124, 0), ("trial_swap", 46, 138, 14),
+        ):
+            off, on = (loads[k]["runs"][policy] for k in ("off", "on"))
+            self.assertEqual(off["counts"], dict(A=[1, 0, 1, 2], B=[1, 1, 0, 1]))
+            self.assertEqual((off["body"], off["total"], on["minus_off"]), (body, total, 8))
+            self.assertEqual((on["minus_full"], on["minus_best"]), (total - 124, delta))
+            self.assertIsNone(on["peak_ram"])
+        cost = self.run["instructions"]
+        for key, error in (("recovery", "recovery charge"), ("monitor", "monitor charge"),
+                           ("reuse", "reuse charge"), ("check", "missing charge")):
+            self.run["instructions"] = dict(cost, **{key: 0}, other=cost["other"] + cost[key])
+            with self.assertRaisesRegex(ValueError, error):
+                self.audit()
+        self.run["instructions"] = dict(cost, total=cost["total"] - 16)
+        with self.assertRaisesRegex(ValueError, "instruction total"):
+            self.audit()
+        self.run["instructions"] = cost
+        self.on["rolling_swap"]["instructions"] = None
+        self.run["peak_ram"] = 401
+        load = self.audit()["loads"]["on"]
+        self.assertFalse(load["fits"])
+        trial = load["runs"]["trial_swap"]
+        self.assertEqual((trial["remaining_at_peak"], trial["minus_full"]), (-1, 14))
+        self.assertIsNone(trial["minus_rolling"])
+        self.assertIsNone(trial["minus_best"])
+
+    def test_padded_state_and_stack(self):
+        base = self.doc["sram"]["base"]
+        for key, start, end, error in (
+            ("stage", 24, 27, "stage allocation"), ("reuse", 16, 23, "reuse allocation"),
+            ("windows", 304, 367, "windows allocation"), ("windows", 305, 369, "windows allocation"),
+            ("windows", 300, 364, "overlapping"), ("windows", 308, 372, "overlapping"),
+        ):
+            bad = dict(self.doc, **{key: [base + start, base + end]})
+            if key in ("stage", "reuse"):
+                bad["other"] = [[base + end, base + (32 if key == "stage" else 24)], *bad["other"]]
+            if start == 305:
+                self.doc["loads"]["on"]["monitor"] = [base + 384, base + 416]
+            with self.subTest(key=key, start=start), self.assertRaisesRegex(ValueError, error):
+                rolling.audit(bad, self.blocks)
+            self.doc["loads"]["on"]["monitor"] = [base + 368, base + 400]
+        self.doc["windows"] = [base + 312, base + 384]
+        self.doc["loads"]["on"]["monitor"] = [base + 384, base + 416]
+        on = self.audit()["loads"]["on"]
+        self.assertEqual((on["gaps"], on["windows"], on["remaining"]), (8, 72, -16))
+        self.run["snapshots"][0]["min_sp"] += 1
+        with self.assertRaisesRegex(ValueError, "stack pointer"):
+            self.audit()
+
+    def test_limits_and_monitor_path(self):
+        self.doc = rolling.sample(self.blocks, [[[7, 7], [7, 7]]] * 31)
+        self.assertEqual(self.audit()["loads"]["on"]["runs"]["full"]["body"], 512)
+        # Two seed recounts, two failed slides and their retries, then
+        # sixty full recounts would need 516 instructions.
+        off = self.doc["loads"]["off"]["runs"]
+        trial = off["trial_swap"]
+        for row, full in zip(trial["rows"][4:], off["full"]["rows"][4:]):
+            row.update(attempts=full["attempts"], commit=full["commit"])
+        trial["instructions"] = None
+        with self.assertRaisesRegex(ValueError, "block count"):
+            self.audit()
+        self.doc = rolling.sample(self.blocks)
+        runs = self.doc["loads"]["on"]["runs"]
+        runs["trial"] = runs["rolling"]
+        with self.assertRaisesRegex(ValueError, "changed with monitor"):
+            self.audit()
+
+    def test_rolling_cli(self):
+        cmd = [sys.executable, "-B", rolling.__file__]
+        sample = subprocess.run([*cmd, "--sample"], capture_output=True, timeout=35, check=True)
+        result = subprocess.run(cmd, input=sample.stdout, capture_output=True, timeout=35, check=True)
+        self.assertEqual(json.loads(result.stdout), self.audit())
+        self.doc["sram"]["budget"] = 399
+        result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), self.audit())
+        self.run["rows"][2]["commit"] *= 2
+        result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"publication", result.stderr)
 
 
 if __name__ == "__main__":

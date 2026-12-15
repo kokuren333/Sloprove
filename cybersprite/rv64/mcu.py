@@ -73,13 +73,13 @@ def image(doc, blocks):
     return layout, writable
 
 
-def audit(doc, blocks):
-    rv.fields(doc, "format unit elf pair single flash sram copies zeros stacks reuse other loads")
-    rv.require(doc["format"] == FORMAT and doc["unit"] == "bytes", "MCU format or unit")
+def memory(doc, blocks, labels=("reuse",)):
+    """Charge each named allocation once, including its internal padding."""
     layout, writable = image(doc, blocks)
     rv.fields(doc["loads"], "off on")
-    rv.require(type(doc["other"]) is list and len(doc["other"]) <= 62, "other reservations")
-    common = [doc["reuse"], *doc["other"]]
+    rv.require(type(doc["other"]) is list and len(doc["other"]) <= 63 - len(labels),
+               "other reservations")
+    common = [doc[k] for k in labels] + doc["other"]
     capacity, budget = doc["sram"]["size"], doc["sram"]["budget"]
     reservations = {}
     for mode in ("off", "on"):
@@ -91,15 +91,16 @@ def audit(doc, blocks):
         stack, reserved = fp.stack_layout(doc["stacks"], ranges, writable, capacity)
         # stack_layout partitions the entire zero-fill tail among these labels.
         # Never add zero-fill a second time or subtract unused stack headroom.
-        reuse = doc["reuse"][1] - doc["reuse"][0]
+        allocated = {k: doc[k][1] - doc[k][0] for k in labels}
         extra = 0 if monitor is None else monitor[1] - monitor[0]
         other = sum(b - a for a, b in doc["other"])
-        gaps = reserved - layout["initialized"] - stack - reuse - extra - other
-        reservations[mode] = dict(stack_reserved=stack, reuse=reuse, monitor=extra, other=other,
+        gaps = reserved - layout["initialized"] - stack - sum(allocated.values()) - extra - other
+        reservations[mode] = dict(stack_reserved=stack, **allocated, monitor=extra, other=other,
                                   gaps=gaps, reserved=reserved, remaining=budget - reserved)
+    return layout, reservations
 
-    loads = fp.compare_runs(doc["loads"], reservations, blocks, capacity, doc["stacks"],
-                            mcu_profile=True)
+
+def admission(layout, loads, budget):
     for load in loads.values():
         fits = layout["flash_remaining"] >= 0 and load["remaining"] >= 0
         for run in load["runs"].values():
@@ -108,6 +109,15 @@ def audit(doc, blocks):
                 fits = fits and run["remaining_at_peak"] >= 0
         load["fits"] = fits
     return dict(layout=layout, loads=loads)
+
+
+def audit(doc, blocks):
+    rv.fields(doc, "format unit elf pair single flash sram copies zeros stacks reuse other loads")
+    rv.require(doc["format"] == FORMAT and doc["unit"] == "bytes", "MCU format or unit")
+    layout, reservations = memory(doc, blocks)
+    loads = fp.compare_runs(doc["loads"], reservations, blocks, doc["sram"]["size"],
+                            doc["stacks"], mcu_profile=True)
+    return admission(layout, loads, doc["sram"]["budget"])
 
 
 def sample(blocks):

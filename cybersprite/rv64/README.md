@@ -2,8 +2,9 @@
 
 For a linked COUNT_LT 7 image and monitor comparisons see the
 [ELF audit](#audit-a-shared-count_lt-7-elf),
-[stack evidence](#compare-stack-evidence-under-changing-load) and
-[MCU budgets](#audit-flash-and-sram-separately).
+[stack evidence](#compare-stack-evidence-under-changing-load),
+[MCU budgets](#audit-flash-and-sram-separately) and
+[two interleaved ROLL 8 jobs](#audit-two-interleaved-roll-8-jobs).
 
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
 the matching prebuilt `AxiomLang.RecompileRV64` modules in the normal
@@ -321,3 +322,100 @@ Use `python3 -B cybersprite/smoke.py MCUEvidenceChecks` for the focused
 tests. No guest code is executed. The sample's instruction charges and
 stack observations are synthetic. The budget excludes unreported hardware
 reservations, flash erase granularity and any separate boot image.
+
+## Audit two interleaved ROLL 8 jobs
+
+From the repository root, use the same local Python and Lean build.
+
+```sh
+python3 -B cybersprite/rv64/rolling.py --sample | python3 -B cybersprite/rv64/rolling.py
+```
+
+The sample emits synthetic traces for a shared image. All ten runs publish
+eight counts, four per job. A gives `[1,0,1,2]` and B gives `[1,1,0,1]`.
+The trial spends 14 more assigned instructions than the cheaper fixed
+policy in each comparison. The fixture reserves 144 flash bytes and
+368 or 400 SRAM bytes with monitoring off or on. The zeros padding the
+two real Lean blocks stand in for the rest of the image. No guest runs.
+
+### Work and reservations
+
+Use the sample's exact keys once each in one UTF-8 JSON document up to
+2 MiB. Format `rv64-roll8-mcu-v1` reuses the [MCU](#mcu-input-for-runtime)
+byte units, physical regions, copy and zero maps, 256 KiB ELF limit,
+stack and monitor rules, 30 second Lean timeout and exit codes. Exit 0
+means both modes fit, 1 reports a budget shortfall and 2 rejects input.
+
+Start cold with A seeded by `[6,7,7,7,7,7,7,7]` and B by
+`[7,6,7,7,7,7,7,7]`. The independent `work` record lists 1–31 more
+rounds in order. Each round gives two arrays of signed i32 appends,
+first A then B. Each job takes one or two values independently. Only
+sevens are allowed in the first append round. Pin this record before
+collecting traces. Publish after each job's turn, including both seeds.
+Use the last eight samples of that job only. The oldest predicate
+occupies bit zero. A slide removes that bit, shifts right and inserts
+the next signed `x < 7` bit at bit seven, once per incoming sample.
+
+Map three shared half-open SRAM intervals and up to 60 `other`
+intervals. The reservation includes all padding and placement gaps.
+
+| Interval | Minimum bytes | Start alignment | Contents |
+| --- | ---: | ---: | --- |
+| `reuse` | 8 | 2 | A then B, each with u16 end position (zero means unseeded), u8 history and u8 count |
+| `stage` | 4 | 2 | One private successor in the same format, shared across serial turns |
+| `windows` | 64 | 4 | Two independent eight-element i32 buffers for the pinned current windows |
+
+The sample reserves 8 bytes for staging. The 256-byte stack remains
+fully charged. Include all additional input queues, control state,
+logging and recovery storage in the map. This profile assumes serial
+turns and independent collection of the observation records.
+
+### Run records
+
+Each monitor mode supplies five runs. `full` recounts all eight values
+without consulting a slot. `rolling` seeds by recount and always slides
+thereafter. `trial` must slide on each first append and may then choose
+either path per turn. A full trial recount also refreshes its slot.
+The sample chooses one extra recount on A. The audit checks the recorded
+choices and results, without prescribing a selection algorithm.
+
+`rolling_swap` and `trial_swap` follow the corresponding policies with
+one fault after both seeds. Exchange just the two history bytes before
+the next A turn. For each job, stage the slide, veto the stale source
+and recount that same current window privately. Only the recount may
+publish. With two appended sevens both slides already give the right
+successor byte and count. The prior byte still exposes the swap.
+
+- Each run supplies `call` equal to `[single,false,2]` with the linked
+  single address, dead a1 and original fuel 2 for every fresh entry.
+  Each recorded predicate completes one compact instruction at adjusted
+  fuel 1. The audit checks both ELF blocks against the local Lean probe.
+- Give one record in `rows` per turn with `job` set to `A` or `B`,
+  `before` equal to `[end,history,count]` or null for seeds and the
+  fixed full policy, and boolean `veto`. End counts samples consumed
+  by this job, starting at eight for the first completed window.
+- `attempts` lists one private result or, on veto, both in order.
+  Use `[kind,calls,history,count]` with kind `slide` or `full`.
+  Record each completed call as `[x,a0]` in order. Include the incoming
+  samples for a slide and the whole current window for a recount.
+  Limit each run to 512 calls including discarded work and retries.
+- `commit` lists every publication as `[job,end,kind,history,count]`.
+  Exactly one must match the final attempt and an independent signed
+  recount. Keep all rows identical between monitor modes for each policy.
+- Supply the MCU `snapshots`, `peak_ram` and `instructions`. Charge
+  positive startup, dispatch, check and other overhead including
+  publication and shutdown. Charge reuse for every policy except
+  `full`, recovery only with retries and monitor only when enabled.
+  Charge all completed predicate instructions separately in `body`.
+  The independent total must include all of these once. Use null for
+  unavailable instruction records or peaks.
+
+Differences subtract the named baseline from the run total.
+`minus_rolling` uses the matching fault condition. `minus_best` uses
+the cheaper of that fixed rolling run and the cache-free full run.
+Missing totals propagate to dependent differences. These comparisons
+assume complete, truthful observations and a common measurement interval.
+They cannot establish execution, fault containment, scheduling fairness,
+peak usage, savings on dedicated images or timing. Lean covers the
+threshold block only. Run `python3 -B cybersprite/smoke.py RollingMCUChecks`
+for the focused tests.
