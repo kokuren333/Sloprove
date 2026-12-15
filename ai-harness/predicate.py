@@ -77,6 +77,9 @@ def propose(command, style, short=False):
         text, grammar = request(style, k, short)
         raw, inputs, outputs, error = complete(command, text, LIMIT, grammar)
         rows.append(payload(raw))
+        if k == 7:
+            stats["seven_input_tokens"] = inputs
+            stats["seven_output_tokens"] = outputs
         stats["errors"] += error
         for key, n in (("input_tokens", inputs), ("output_tokens", outputs)):
             if n is None:
@@ -145,6 +148,46 @@ def policy_controls(lean, row, timed=False):
     stats = {"cases": len(lines), "offer_refusals": 3, "reference_attempts": 2,
              "reference_refusals": 1, "recovered": 1, "publications": 2,
              "alerts_per_publication": sum(bits), "terminal_publications": 0}
+    if timed:
+        stats["check_and_replay_us"] = (perf_counter_ns() - start) // 1000
+    return stats
+
+
+def rolling_controls(lean, row, timed=False):
+    """Check the complete trace, including all charges and the exact terminal prefix."""
+    start = perf_counter_ns()
+    check(row == source("compact", 7), "rolling controls require the original correct row")
+    lines = lean("--run", LANE / "Rolling.lean", data=row)
+    pair, single, _ = expected_replay(7)
+    permuted = tuple(STREAM[i] for i in (0, 4, 1, 5, 2, 6, 3))
+
+    def rescan(xs):
+        return [sum(x < 7 for x in xs[i:i+3]) for i in range(len(xs) - 2)]
+
+    ordered, alternate = rescan(STREAM), rescan(permuted)
+    check(ordered == [3, 3, 2, 1, 0] and alternate == [2, 1, 2, 1, 2],
+          "unexpected rolling intent")
+    check(lines == [
+        f"bound 2 {pair} {single}",
+        f"inputs {list(STREAM)} {list(permuted)}",
+        "stale refused policy",
+        "changed refused artifact",
+        f"static direct 15 0 {ordered}",
+        f"ordered direct 7 0 {ordered}",
+        f"staticPermuted direct 15 0 {alternate}",
+        f"permuted direct 7 0 {alternate}",
+        f"retry recovered 7 3 {ordered}",
+        f"terminal stopped 5 3 {ordered[:2]}",
+        f"stalePrior policy 5 0 {ordered[:2]}",
+        f"restart direct 7 0 {ordered}",
+    ], "rolling result, charge, refusal or recovery mismatch")
+    stats = {"cases": len(lines) - 2, "static_direct": 2, "rolling_direct": 2,
+             "restart_direct": 1, "offer_refusals": 2, "reference_refusals": 1,
+             "reference_executions": 2, "recovered": 1, "stopped": 2,
+             "committed_before_stop": ordered[:2], "extra_model_tokens": 0,
+             "ordered": ordered, "permuted": alternate,
+             "block_steps": {"static": 15, "rolling": 7, "retry": 13,
+                             "terminal": 11, "stale_prior": 5}}
     if timed:
         stats["check_and_replay_us"] = (perf_counter_ns() - start) // 1000
     return stats

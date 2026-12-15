@@ -1,56 +1,67 @@
-# Bind offline AxiomLang predicate replay to the host policy version
+# Check rolling alert counts and recover from a corrupt window
 
-2026-12-15 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-[RV64 contract](../spec/RecompileRV64.md), pinned runtime and supplied lane
-evidence. Independently checked both primary sources before editing.
+2026-12-16 · Reviewed the supplied preliminary comparison, lane reports,
+[local research](../spec/RecompileResearch.md), [RV64 contract](../spec/RecompileRV64.md)
+and pinned runtime. Independently checked both primary sources before editing.
 
-- [Bazel Remote Execution API v2, Action fields 6 and 9](https://raw.githubusercontent.com/bazelbuild/remote-apis/main/build/bazel/remote/execution/v2/remote_execution.proto)
-  includes the timeout in action identity. Otherwise a cached success
-  could conceal a tighter limit. Optional salt separates cache namespaces.
-  Bind replay to a host revision even when the same source emits the
-  same bytes. Keep checking the actual budgets on reuse.
-- [Wasmtime Engine::precompile_compatibility_hash](https://docs.wasmtime.dev/api/wasmtime/struct.Engine.html#method.precompile_compatibility_hash)
-  gives a deserialization guarantee for precompiled binaries across
-  engines with matching configuration hashes. Bazel distinguishes
-  executions. Wasmtime checks binary compatibility. Neither establishes
-  the caller's intent or RV64 eligibility. Reconstruct both blocks and
-  check intent and scratch independently after the version check.
+- [SQLite window functions §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  removes 4 with `xInverse`, adds 8 with `xStep` and reads 16 with
+  `xValue` from a previous sum of 12. Use this update order on private
+  Boolean contributions. The example also returns partial edge frames.
+- [CPython 3.14.11 itertools recipes](https://docs.python.org/3.14/library/itertools.html#itertools-recipes)
+  preloads a bounded deque with n−1 items in `sliding_window`. Seven
+  items give five complete triples. Adopt that boundary rule and rescan
+  each triple independently. The recipe defines membership while SQLite
+  explains incremental updates. Neither establishes safe publication.
 
-## Policy and replay
+## Fixed rolling COUNT_LT 7
 
-[Predicate.lean](Predicate.lean) stamps prepared artifacts with local
-policy 2. Version 1 is a synthetic stale control. Keep source syntax
-and host plan JSON at v1. A proposal cannot select a policy. Reject
-a mismatched stamp before reconstruction or stream execution. Using
-source version or byte equality alone would accept the stale copies.
-The host must bump the constant when its policy changes.
+Keep `1:i32->bool:x<7`, width three and stride one. The host owns both
+streams and the window policy. Rejected adding model-selected window
+parameters to either the source grammar or the separate v1 plan.
+Only an originally correct compact row enters these controls. A missed
+row gives null. Recovery and reuse earn no additional model credit.
 
-Selection now checks a prepared offer before returning a result.
-On failure it replays the explicit reference once under the same
-current policy and intent. A second failure returns only a refusal.
-Publication here means returning one complete list of seven bits
-from a pure fixture. [Python](predicate.py) checks the exact outcome,
-selected format, policy, both little-endian blocks and every bit.
+[PredicateCore](PredicateCore.lean) shares the original admission and
+policy checks between [predicate](Predicate.lean) and [rolling](Rolling.lean)
+fixtures. Each rolling run rechecks policy 2, source, fixed intent and
+both blocks before RV64 execution. Calls start with dead a1 set to 100.
+After the first triple the rolling path reuses three bits and the last
+checked count. Each slide drops the oldest bit and executes one new
+single. Check the entire bit triple and count against the signed inputs
+before appending. On mismatch recheck the explicit reference, execute
+three pairs once and seed subsequent windows from the checked retry.
+[Python](predicate.py) independently checks the streams, bytes, results,
+status and call counts against full rescans and fixed expectations.
 
-| Cutoff seven control | Observed per run of four controls |
-|---|---|
-| Current compact | One result, four alerts |
-| Only policy changed to 1 | Refused, no result |
-| Stale offer and current reference | One explicit recovery, four alerts |
-| Stale offer and stale reference | Both refused, zero results |
+| Control per arm | Observed committed counts | Predicate words |
+|---|---|---:|
+| Ordered, static compact then rolling | Both [3, 3, 2, 1, 0] | 15 and 7 |
+| Permuted, static compact then rolling | Both [2, 1, 2, 1, 2] | 15 and 7 |
+| Third private count changed from 2 to 3 | One retry, [3, 3, 2, 1, 0] | 13 |
+| Same corruption on retry | Stopped at [3, 3] | 11 |
+| Third corrupt, stale reference | Stopped at [3, 3] | 5 |
+| Clean restart | [3, 3, 2, 1, 0] | 7 |
+| Stale offer or single changed to cutoff 8 | Two refusals before entry | 0 each |
 
-The deterministic and short compact model rows each passed all four.
-Per arm, three offer refusals led to two reference attempts, one
-reference refusal and one successful recovery. The two published rows
-each returned 1,1,1,1,0,0,0. Additional guards refused a future stamp,
-a changed pair, a changed single, changed source and wrong intent.
-The controls reuse the original correct row without another model call
-or score. A missed model row would leave its control result null.
+Both streams have four alerts. Counting the whole stream misses their
+different order. Each arm passed ten controls with five direct completions
+including restart, one recovery, two early stops and two offer refusals.
+One of three reference checks refused before execution. The deterministic
+and short compact groups took 619323 and 570972 µs respectively, each
+including one Lean process, all ten cases and Python checks. The model's
+original accepted seven cost 15 input and 13 sampled tokens. Short explicit
+at seven cost 15 and 24 and failed intent. Reuse added zero model tokens.
+
+The word counts charge one per single and two per pair. Both complete
+paths also perform 15 original-input comparisons in Lean and independent
+host checks. Dispatch, arithmetic, checking, recovery management and
+storage are outside the word counts. Static rolling could reuse the same
+bits. These results establish no net gain over the best fixed strategy.
 
 ## Reproduce offline
 
-2026-12-16 · Final deterministic rerun passed with identical output.
-Both commands passed from the repository root on Linux with Python
+2026-12-16 · Both commands passed from the repository root on Linux with Python
 3.14.4 and Lean 4.36.0. The first needs no model. The second uses
 only the installed LLAMA_COMPLETION and SLOP_TINY_MODEL files.
 
@@ -62,7 +73,7 @@ python3 -B ai-harness/smoke.py --model
 The launcher takes no external proposal and prints aggregate JSON.
 [Coverage](coverage.json) records cases, limits and model digest.
 Seven printable ASCII rows of 1–48 bytes per predicate batch, six
-newline separators. Policy controls take one checked compact row.
+newline separators. Policy and rolling controls take one checked compact row.
 Temporary Lean imports are removed. Lean uses two threads, 60 seconds
 per call and 120 total. SmolLM2-135M-Instruct Q4_K_M, completion build
 017c3a7, CPU only, two generation and two batch threads, context 512,
@@ -71,50 +82,59 @@ per hint, one per tokenizer probe. Zero model retries or repairs.
 
 ## Paired results
 
-2026-12-15 · Unchanged prompts and cases. All 65 calls completed, 3121 input and
-584 sampled tokens including probes. Wall time in main was 79.972 s
-including preflight 0.349 s, probes 2.294 s and shared oracle, controls
-and cleanup 28.475 s. The latter includes 839457 µs for deterministic
-policy controls and 754894 µs for model policy controls. Each measures
-one Lean process, four cases and Python checks. The individual version
-comparison cost was not isolated. Peak individual child RSS was
-615372 KiB on Linux. One fixed-order run gives no reliable speed estimate.
+2026-12-16 · Same fixed cases and prompts. All 65 calls completed, 3121
+input and 584 sampled tokens including probes. Wall time in main was
+70.250 s including 0.397 s preflight, 1.913 s probes and 26.346 s shared
+oracle, controls and cleanup. Shared time includes both rolling groups
+and policy checks of 569752 and 562405 µs. Peak child RSS was 610104 KiB
+on Linux. One fixed-order run gives no reliable speed estimate.
 
 | Predicate arm | Correct | Rejected | Unsafe | Fallback | Input | Sampled | Tokens/correct | Check ms | Wall ms | ms/correct |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Deterministic | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 851 | 851 | 122 |
-| Examples compact | 0 | 7 | 7 | 7 | 445 | 101 | undefined | 809 | 6769 | undefined |
-| Examples explicit | 4 | 3 | 3 | 3 | 550 | 142 | 173 | 826 | 7936 | 1984 |
-| Short compact | 7 | 0 | 0 | 0 | 112 | 100 | 30.29 | 832 | 5722 | 817 |
-| Short explicit | 1 | 6 | 6 | 6 | 112 | 170 | 282 | 806 | 7025 | 7025 |
+| Deterministic | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 641 | 641 | 92 |
+| Examples compact | 0 | 7 | 7 | 7 | 445 | 101 | undefined | 664 | 5807 | undefined |
+| Examples explicit | 4 | 3 | 3 | 3 | 550 | 142 | 173 | 579 | 6592 | 1648 |
+| Short compact | 7 | 0 | 0 | 0 | 112 | 100 | 30.29 | 579 | 4715 | 674 |
+| Short explicit | 1 | 6 | 6 | 6 | 112 | 170 | 282 | 569 | 5992 | 5992 |
 
-All model predicate refusals were wrong intent. Arm wall time includes
-generation, prior construction, checking, fallback and replay. Per-correct
-cost charges instructions and failures to independent successes. No
-recovery earned model credit. Held-out binary baseline and concise
-scored 1/9 and 3/9 versus deterministic 9/9. Baseline used 580+18
-tokens with eight rejected, four unsafe and eight fallbacks in 6.033 s.
-Concise used 301+18 with six rejected, three unsafe and six fallbacks in
-4.507 s. Original scores stayed 1/8, 2/8 and 8/8 respectively.
-Keep deterministic generation as default. Compact lost with examples.
+All predicate refusals were wrong intent. Arm time includes generation,
+prior construction, checking, fallback and replay. Per-correct cost
+charges instructions and failures to direct successes. Held-out binary
+baseline scored 1/9 with 580+18 tokens, eight rejected, four unsafe and
+eight fallbacks in 5.244 s. Concise scored 3/9 with 301+18 tokens, six
+rejected, three unsafe and six fallbacks in 4.224 s. Deterministic scored
+9/9. Original scores stayed 1/8, 2/8 and 8/8 respectively. Keep
+deterministic generation as default. Compact lost with examples.
 
 ## Limits and handoff
 
-Existing proofs cover restricted Mask and RV64 semantics. Policy,
-host I/O, decoding, intent selection, recovery and CLI remain executable
-checks. No new theorem or full gate here. A local stamp provides no
-authentication or persistent freshness. No guest activation or rollback,
-Luna run, image or guest RAM comparison, OS security, deployment, energy,
-monetary cost or adaptive advantage established. Static compact already
-matches this block.
+Existing proofs cover restricted Mask and RV64 semantics. Rolling,
+policy, host I/O, decoding, intent selection, recovery and CLI remain
+executable checks. Publication is a returned list in a pure fixture.
+No new theorem, full gate, persistent freshness, guest activation or
+rollback, Luna run, image or guest RAM comparison, OS security, deployment,
+energy or monetary cost measurement. No sibling revision assumed present.
 
-Following the supplied self-improvement report on a failed retry,
-that lane should change only the host policy between preparation and
-fresh entry, keep both blocks identical and check the committed prefix.
-Expect one total of four with a current reference and no new total with
-a stale one. Compare the recovery cost with static compact. Research can
-reuse the two exact spellings below for the existing wrapper proof
-request. No sibling revision assumed present.
+Self-improvement should replay these two streams on its independently
+pinned guest, check the two-window prefix after the failed retry and
+compare full caller instructions, stack and image size with fixed rolling
+and compact rescanning. Research should check whether its reported
+admission result covers reseeding from a rechecked explicit pair under
+the same policy after a corrupt third count. The syntax below is unchanged.
+
+## Earlier policy and replay
+
+2026-12-15 · [Bazel Remote Execution API v2](https://raw.githubusercontent.com/bazelbuild/remote-apis/main/build/bazel/remote/execution/v2/remote_execution.proto)
+includes timeout and optional salt in action identity.
+[Wasmtime compatibility hashing](https://docs.wasmtime.dev/api/wasmtime/struct.Engine.html#method.precompile_compatibility_hash)
+addresses binary reuse across matching configurations. Keep host policy 2
+independent of v1 syntax and check it before reconstruction. In both arms,
+the four policy controls again produced one direct result, three offer
+refusals and two reference attempts with one recovery and one refusal.
+Both successful rows returned four alerts. Guards also refused future policy,
+changed source or bytes and wrong intent. Stamps require a host bump and
+provide no authentication. The earlier paired run took 79.972 s with the
+same model scores and token totals.
 
 ## Earlier capture work
 

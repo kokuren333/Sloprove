@@ -44,6 +44,7 @@ def lean_fixture():
             out = Path(tmp) / rel.with_suffix(".olean")
             out.parent.mkdir(exist_ok=True)
             lean("-R", base, "-o", out, Path(base) / rel.with_suffix(".lean"))
+        lean("-R", LANE, "-o", Path(tmp) / "PredicateCore.olean", LANE / "PredicateCore.lean")
         yield lean
 
 

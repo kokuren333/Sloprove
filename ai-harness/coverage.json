@@ -1,7 +1,7 @@
 {
   "version": 1,
   "date": "2026-12-16",
-  "scope": "Host only, bounded local completion capture, fixed synthetic binary eligibility and policy-bound typed predicate replay",
+  "scope": "Host only, bounded local completion capture, fixed synthetic binary eligibility, policy-bound typed predicates and rolling count replay",
   "smoke": "python3 -B ai-harness/smoke.py",
   "paired": "python3 -B ai-harness/smoke.py --model",
   "lean": {
@@ -21,7 +21,9 @@
     "added_theorems": [],
     "threads": 2,
     "max_seconds_per_call": 60,
-    "max_seconds_total": 120
+    "max_seconds_total": 120,
+    "predicate_core": "ai-harness/PredicateCore.lean",
+    "rolling_fixture": "ai-harness/Rolling.lean"
   },
   "predicate": {
     "version": 1,
@@ -101,7 +103,44 @@
       "per_arm": {"cases": 4, "offer_refusals": 3, "reference_attempts": 2, "reference_refusals": 1, "recovered": 1, "publications": 2, "alerts_per_publication": 4, "terminal_publications": 0},
       "extra_model_calls": 0
     },
-    "predicate_bounds": ["i32 extremes", "i32 overflow", "mask overflow", "wrong operand type"]
+    "predicate_bounds": ["i32 extremes", "i32 overflow", "mask overflow", "wrong operand type"],
+    "rolling_controls": {
+      "threshold": 7,
+      "width": 3,
+      "stride": 1,
+      "full_windows": 5,
+      "signed_inputs_per_run": 7,
+      "permuted_indices": [0, 4, 1, 5, 2, 6, 3],
+      "max_seed_bits": 3,
+      "max_committed_counts": 5,
+      "max_reference_retries_per_run": 1,
+      "reference": "explicit source, rechecked pair on three inputs, 2 steps per call",
+      "checks": "Each window compared with original signed inputs, Python rescans independently",
+      "block_step_scope": "RV64 predicate words in a single run, excludes admission, dispatch, arithmetic and validation",
+      "fault": "increment third private count from 2 to 3 on compact attempt, optionally also on pair retry",
+      "refused_before_entry": ["policy 1", "changed single immediate 8"],
+      "stopped_after_two": ["bad retry count", "stale reference"],
+      "smoke_arms": ["deterministic"],
+      "paired_arms": ["deterministic", "short_compact"],
+      "requires_correct_compact_row": true,
+      "extra_model_calls": 0,
+      "per_arm": {
+        "block_steps": {"retry": 13, "rolling": 7, "stale_prior": 5, "static": 15, "terminal": 11},
+        "cases": 10,
+        "committed_before_stop": [3, 3],
+        "extra_model_tokens": 0,
+        "offer_refusals": 2,
+        "ordered": [3, 3, 2, 1, 0],
+        "permuted": [2, 1, 2, 1, 2],
+        "recovered": 1,
+        "reference_executions": 2,
+        "reference_refusals": 1,
+        "restart_direct": 1,
+        "rolling_direct": 2,
+        "static_direct": 2,
+        "stopped": 2
+      }
+    }
   },
   "model": {
     "name": "SmolLM2-135M-Instruct Q4_K_M",
@@ -137,30 +176,91 @@
       "scope": "one instrumented pair, includes launch and parsing, no causal timing inference"
     },
     "paired_run": {
-      "date": "2026-12-15",
-      "wall_us_in_main": 79972087,
-      "oracle_and_controls_us": 28474542,
-      "model_preflight_us": 348983,
-      "max_child_rss_kib_linux": 615372,
+      "date": "2026-12-16",
+      "wall_us_in_main": 70250481,
+      "oracle_and_controls_us": 26346282,
+      "model_preflight_us": 396536,
+      "max_child_rss_kib_linux": 610104,
       "all_input_tokens": 3121,
       "all_sampled_tokens": 584,
       "process_errors": 0,
-      "policy_control_us_within_oracle_and_controls": {"deterministic": 839457, "short_compact": 754894},
-      "tokenizer_probe": {"input": 245, "sampled": 3, "wall_us": 2294140},
+      "policy_control_us_within_oracle_and_controls": {"deterministic": 569752, "short_compact": 562405},
+      "tokenizer_probe": {"input": 245, "sampled": 3, "wall_us": 1912577},
       "held_out": {
-        "baseline": {"correct": 1, "rejected": 8, "unsafe": 4, "fallback": 8, "input": 580, "sampled": 18, "wall_us": 6033331},
-        "concise": {"correct": 3, "rejected": 6, "unsafe": 3, "fallback": 6, "input": 301, "sampled": 18, "wall_us": 4507140},
-        "deterministic": {"correct": 9, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0, "wall_us": 535}
-      }
+        "baseline": {"correct": 1, "rejected": 8, "unsafe": 4, "fallback": 8, "input": 580, "sampled": 18, "wall_us": 5243756},
+        "concise": {"correct": 3, "rejected": 6, "unsafe": 3, "fallback": 6, "input": 301, "sampled": 18, "wall_us": 4223634},
+        "deterministic": {"correct": 9, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0, "wall_us": 591}
+      },
+      "rolling_control_us_within_oracle_and_controls": {"deterministic": 619323, "short_compact": 570972}
     },
     "predicate_measurements": {
       "canonical_tokens": {"compact": 84, "explicit": 137},
-      "deterministic": {"correct": 7, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0, "check_and_replay_us": 851116, "wall_us": 851165},
-      "examples_compact": {"correct": 0, "rejected": 7, "unsafe": 7, "fallback": 7, "input": 445, "sampled": 101, "check_and_replay_us": 808844, "wall_us": 6768749},
-      "examples_explicit": {"correct": 4, "rejected": 3, "unsafe": 3, "fallback": 3, "input": 550, "sampled": 142, "check_and_replay_us": 825867, "wall_us": 7936093},
-      "short_compact": {"correct": 7, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 112, "sampled": 100, "check_and_replay_us": 831850, "wall_us": 5722406},
-      "short_explicit": {"correct": 1, "rejected": 6, "unsafe": 6, "fallback": 6, "input": 112, "sampled": 170, "check_and_replay_us": 806417, "wall_us": 7024992}
+      "deterministic": {
+        "correct": 7,
+        "rejected": 0,
+        "unsafe": 0,
+        "fallback": 0,
+        "input": 0,
+        "sampled": 0,
+        "check_and_replay_us": 640966,
+        "wall_us": 641006,
+        "seven_correct": true,
+        "seven_input": 0,
+        "seven_sampled": 0
+      },
+      "examples_compact": {
+        "correct": 0,
+        "rejected": 7,
+        "unsafe": 7,
+        "fallback": 7,
+        "input": 445,
+        "sampled": 101,
+        "check_and_replay_us": 664148,
+        "wall_us": 5807195,
+        "seven_correct": false,
+        "seven_input": 63,
+        "seven_sampled": 13
+      },
+      "examples_explicit": {
+        "correct": 4,
+        "rejected": 3,
+        "unsafe": 3,
+        "fallback": 3,
+        "input": 550,
+        "sampled": 142,
+        "check_and_replay_us": 579413,
+        "wall_us": 6592004,
+        "seven_correct": false,
+        "seven_input": 78,
+        "seven_sampled": 20
+      },
+      "short_compact": {
+        "correct": 7,
+        "rejected": 0,
+        "unsafe": 0,
+        "fallback": 0,
+        "input": 112,
+        "sampled": 100,
+        "check_and_replay_us": 579007,
+        "wall_us": 4714800,
+        "seven_correct": true,
+        "seven_input": 15,
+        "seven_sampled": 13
+      },
+      "short_explicit": {
+        "correct": 1,
+        "rejected": 6,
+        "unsafe": 6,
+        "fallback": 6,
+        "input": 112,
+        "sampled": 170,
+        "check_and_replay_us": 569401,
+        "wall_us": 5992057,
+        "seven_correct": false,
+        "seven_input": 15,
+        "seven_sampled": 24
+      }
     }
   },
-  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "process and pipe handling", "fixture checks", "policy freshness", "composition", "recovery", "timing", "guest and hardware"]
+  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "process and pipe handling", "fixture checks", "policy freshness", "composition", "recovery", "timing", "guest and hardware", "rolling aggregation and publication"]
 }
