@@ -1,10 +1,19 @@
 {
-  "milestone": "Unique bit minimum and checked entry-time selection for closed integer sums",
-  "commit_title": "Prove minimum AxiomVM sum encodings and verify peak-aware admission",
+  "milestone": "Checked lifting and minimum-byte recompilation of closed Wasm sums",
+  "commit_title": "Verify Wasm sum lifting, peak-aware recompilation and minimum byte costs",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wasm_frame_length": "AxiomProofs.Recompile.Wasm.frame_length",
+    "wasm_lift_emit": "AxiomProofs.Recompile.Wasm.lift_emit",
+    "wasm_emit_lift": "AxiomProofs.Recompile.Wasm.emit_lift",
+    "wasm_run_emit": "AxiomProofs.Recompile.Wasm.run_emit",
+    "wasm_literal_feasible": "AxiomProofs.Recompile.Wasm.literal_feasible",
+    "wasm_literal_size": "AxiomProofs.Recompile.Wasm.literal_size",
+    "wasm_literal_minimum": "AxiomProofs.Recompile.Wasm.literal_minimum",
+    "wasm_recompile_emitted": "AxiomProofs.Recompile.Wasm.recompile_emitted",
+    "wasm_recompile_sound": "AxiomProofs.Recompile.Wasm.recompile_sound",
     "successful_stream_lift": "AxiomProofs.Recompile.lift_success",
     "literal_size": "AxiomProofs.Recompile.literal_bits",
     "nonminimum_gap": "AxiomProofs.Recompile.sum_bits_gap",
@@ -52,9 +61,29 @@
     "evidence": ["literal_size", "nonminimum_gap", "closed_sum_optimum", "automatic_minimum"],
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
-    "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "Wasm byte bounds"]
+    "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "wasm_bounds": {
+    "scope": "All bytes accepted by Recompile.Wasm.run returning fixed signed v in [-8192,8191]. One nullary export f and fixed envelope.",
+    "metric": "complete module bytes",
+    "U": "34 if -64 <= v <= 63 else 35", "L": "34 if -64 <= v <= 63 else 35", "gap": 0,
+    "status": "proved unique optimum in the restricted model",
+    "witness": "Recompile.Wasm.emit (.lit v)",
+    "search_budget": "One lift, one VM replay, one literal proposal. Structural lower bound.",
+    "evidence": ["wasm_literal_feasible", "wasm_run_emit", "wasm_literal_size", "wasm_literal_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileWasm.md",
+    "unknown": ["other envelopes", "wider results", "engine correctness", "latency", "memory", "energy", "area"]
   },
   "limits": {
+    "wasm": {
+      "entry": "Recompile.Wasm.recompile",
+      "format": "Wasm v1, canonical signed 1-2 byte i32.const and i32.add only. No imports, memory, locals or effects.",
+      "max_module_bytes": 155, "max_instruction_bytes": 123, "literal_and_output_range": [-8192,8191],
+      "intermediate_range": [-2147483648,2147483647],
+      "observation": "Signed result in local byte semantics and VM outcome on success. Permission required and step timing unobserved.",
+      "resources": "Check original VM stack and magnitude at every boundary. Output VM fuel = source fuel - 2 per add. Wasm engine costs unmetered.",
+      "refusal": "Return none on unsupported input, failed policy, VM failure or result outside literal range."
+    },
     "admission": {
       "entry": "Recompile.chooseSum",
       "monitor": "Recompile.checkedSum",
@@ -84,6 +113,8 @@
     }
   },
   "measurements": [
+    {"fixture": "Wasm (5 + -8) + 1", "before_bytes": 40, "after_bytes": 34, "result": -2},
+    {"fixture": "RecompileWasm.md, Node v26.13.1", "sources": 244, "eligible": 208, "eligible_input_bytes": 8643, "eligible_output_bytes": 7205, "wide_results_refused": 36, "valid_outside_subset": 3, "invalid": 8},
     {"fixture": "(5 + -8) + 1", "max_stack": 2, "before_bits": 40, "after_bits": 8, "before_fuel": 8, "after_fuel": 4, "spare": 3, "result": -2},
     {"fixture": "(a + d) + (-d), d = +/-b, both signs including zero", "a_b_inclusive": [0, 127], "max_stack": 2, "max_abs": 127, "fuel": 5, "bounded_cases": 32768, "passed": 32768, "replaced": 24640, "peak_refusals": 8128},
     {"negative_control": "6 * 6 outside alphabet", "mul_bits": 28, "literal_bits": 42, "result": 36},
@@ -94,6 +125,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasm",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasm.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasm.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasm.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasm.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasm.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileAdmission AxiomProofs.Recompile",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileAdmission.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileAdmission.lean",
@@ -109,7 +145,8 @@
     ]
   },
   "next": [
-    "Emit and lift actual Wasm i32 sum modules with signed range checks, independent engine replay and a byte-cost incumbent.",
+    "Extend signed Wasm immediates to three bytes against the 36 wide-result refusals. Recheck size bounds and independent replay.",
+    "Schedule an isolated synthetic event replay comparison with late edits, ambiguity and no changes. Preserve full context and measure byte proxies.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]
 }

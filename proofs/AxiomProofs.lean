@@ -50,6 +50,7 @@ import AxiomProofs.Recompile
 import AxiomProofs.RecompileAdmission
 import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompileSweep
+import AxiomProofs.RecompileWasm
 import AxiomProofs.RestoreCheck
 import AxiomProofs.RestoreLimits
 import AxiomProofs.RestorePolicy

@@ -11,6 +11,7 @@ import AxiomLang.Parser
 import AxiomLang.RecompileAdmission
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompileSweep
+import AxiomLang.RecompileWasm
 import AxiomLang.Steps
 import AxiomLang.Surface
 import AxiomLang.Typing
