@@ -20,6 +20,32 @@
     "uart_source": "fixed operator script",
     "commands_before_quit": 8,
     "qemu_timeout_seconds": 12,
+    "empirical_retry_refusal": {
+      "suite_only_define": "TEST_BAD_RETRY",
+      "uart_commands_before_quit": ["a v1 COUNT_LT 7\n", "+", "c v1 ROLL 8\n", "C", "g4"],
+      "cold_boot_order": ["ordinary", "double fault", "ordinary"],
+      "ordinary": {"retries": 1, "commits": 32, "low": 12},
+      "double_fault": {
+        "window": "P",
+        "candidate_before_after": [6, 7],
+        "reference_before_after": [6, 4],
+        "expected": 6,
+        "retries": 1,
+        "commits": 27,
+        "low": 7,
+        "cursors": [15, 12],
+        "remaining_credit": [1, 4],
+        "cache_fields": ["adjacent", "count", "resume", "gap", "bits"],
+        "cache_by_job": [[29, 6, 0, 0, 0], [23, 6, 0, 0, 0]],
+        "slides": [0, 0],
+        "doubles": [32766, 4094],
+        "trace_prefix_bytes": 81,
+        "untouched_zero_bytes_including_terminator": 16,
+        "terminal": "FAIL before quit",
+        "qemu_exit": 1
+      },
+      "scope": "One volatile snapshot before the terminal check. Schedule.rejected covers one abstract attempt only. No proof of the C trace, fault injection or restart."
+    },
     "empirical_channel_test": {
       "observer": "runtime/replay_test.py",
       "launcher_timeout_seconds_per_case": 180,

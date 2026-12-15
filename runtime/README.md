@@ -263,6 +263,36 @@ masks zero. In `jr`, A reseeds at ordinal 8 and rolls at 9–15. See
 [measured costs](EVIDENCE.md). Fixed `e` won the six-profile mix.
 Full recomputation still won on uniform stride two.
 
+### Check refusal when the retry also fails
+
+Run the ordinary fixed two-stride control from the repository root.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCg4q' | python3 -B runtime/smoke.py --console
+```
+
+The two exact v1 stage lines take 15 and 11 ASCII bytes before LF.
+After enabling both options, `g4` runs 16 windows of width eight per job
+at stride two and fixed quantum four. A's last window P changes from six
+to seven in private. The eight original calls recover six. Expect
+`retries=1 retried=P low=12 commits=32` and then `bye`.
+
+`python3 -B runtime/smoke.py` runs that script on three cold boots.
+Only the middle image has `TEST_BAD_RETRY`. It omits the help menu to
+fit the same 16384-byte reservation and flips bit one of the retry sum.
+No command or proposal enables this fixture. The suite expects the
+ordinary final count check to halt this image with `FAIL` before quit.
+Each scripted boot has a 12 second timeout.
+
+Read `retry P 1 6 7 6 4 6` as one retry, the tentative count before
+and after corruption, the same pair for the retry, then the independent
+count. `commits 27 7` gives publications and low-credit events. Each
+`job` lists cursor, previous start plus one, count, resume, gap, bits,
+slides and doubles. The suite checks the full trace through O and the
+16 untouched bytes after it, displayed as dots. A retains one credit
+and B retains four. The third boot repeats the ordinary control from
+empty state. There is no persistent recovery or in-place resume.
+
 ## Replay changing queue depths
 
 This local example enables monitoring and scheduling, runs normal and vetoed work,

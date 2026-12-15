@@ -127,8 +127,13 @@ def console_trace(cmd, cases, *, transitions=None):
     check_probe(lines[0])
     check("PASS\n" in lines[0] and lines[-1] == "bye\n", "console did not exit")
     check(len(lines) == len(cases) + 2, "missing or extra command response")
+    return check_replies(lines[1:-1], cases, transitions)
+
+
+def check_replies(lines, cases, transitions=None):
+    check(len(lines) == len(cases), "unexpected reply count")
     costs = []
-    for line, (keys, result, state) in zip(lines[1:-1], cases):
+    for line, (keys, result, state) in zip(lines, cases):
         active, staged, undo = state
         if result is None:
             vetoes = int(keys in ("v", "V"))
@@ -263,11 +268,19 @@ def test_console(cmd):
 
 
 def queue_result(key, counts, active, monitored, *, fault="-", lifecycle=False):
-    """Predict each publication from release times and per-job FIFO order."""
     fixed = {"1": 1, "2": 2, "4": 4, "J": 1, "K": 2, "L": 4}.get(key)
     if fixed is None and not active:
         fixed = 1
     retry = "P" if key in "WJKL" else fault
+    trace, dispatches, switches, peak, at_limit, low = queue_schedule(
+        counts, fixed, monitored, lifecycle)
+    return (f"{key} trace={''.join(trace)} dispatches={dispatches} switches={switches}"
+            f" gap={peak} at_limit={at_limit} retries={int(retry != '-')} retried={retry}"
+            f" low={low} commits=32")
+
+
+def queue_schedule(counts, fixed, monitored, lifecycle):
+    """Predict each publication from release times and per-job FIFO order."""
     releases = [[0]*8 + [12]*8, [5]*4 + [12]*8 + [28]*4]
     done = [0, 0]
     waits = [0, 0]
@@ -300,9 +313,7 @@ def queue_result(key, counts, active, monitored, *, fault="-", lifecycle=False):
         done[job] += 1
         remaining -= 1
     check(done == [16, 16] and peak <= 2, "invalid scheduling oracle")
-    return (f"{key} trace={''.join(trace)} dispatches={dispatches} switches={switches}"
-            f" gap={peak} at_limit={at_limit} retries={int(retry != '-')} retried={retry}"
-            f" low={low} commits=32")
+    return trace, dispatches, switches, peak, at_limit, low
 
 
 def test_queues(cmd, counts):
@@ -420,6 +431,48 @@ def rolling_result(keys, counts, state, monitored=True, *, prior=None):
     observed = " excess=%d,%d" % excess_steps(keys[0]) if mode == "y" else ""
     return (keys, f"{keys} slides={slides[0]},{slides[1]}"
             f" doubles={doubles[0]},{doubles[1]}{observed}{trace[1:]}", state)
+
+
+def retry_cases(counts):
+    ready, on = (0, 1, 0), (1, 1, 1)
+    return [("a v1 COUNT_LT 7\n", "staged", ready), ("+", "monitor on", on),
+            ("c v1 ROLL 8\n", "staged", ready), ("C", "rolling on", on),
+            rolling_result("g4", counts, on)]
+
+
+def test_bad_retry(cmd, counts):
+    cases = retry_cases(counts)
+    keys = "".join(case[0] for case in cases) + "q"
+    result = sp.run(cmd, input=keys.encode("ascii"), stdout=sp.PIPE, timeout=12)
+    output = result.stdout.decode("ascii")
+    print(output.replace("\0", "."), end="")
+    lines = output.split("> ")
+    check(result.returncode == 1 and len(lines) == len(cases)+1 and "PASS\n" in lines[0],
+          "expected guest failure during g4, before quit")
+    check_probe(lines[0])
+    setup = check_replies(lines[1:-1], cases[:-1])
+
+    # Independent release schedule and Lean full sums, up to but excluding P.
+    windows = [row[::2] for row in counts]
+    trace = queue_schedule(windows, 4, True, False)[0]
+    prefix = trace[:next(i for i, triple in enumerate(trace) if triple[1] == "P")]
+    done = [sum(t[1].isupper() for t in prefix), sum(t[1].islower() for t in prefix)]
+    check(done == [15, 12], "unexpected scheduling prefix at P")
+    low = sum(max(0, n-10) for n in done)
+    value = windows[0][-1]
+    expected = (f"retry P 1 {value} {value^1} {value} {value^2} {value}"
+                f" commits {len(prefix)} {low}")
+    for row, n in zip(windows, done):
+        # Cursor, previous start + 1, count, resume, gap, bits, slides, doubles.
+        expected += f" job {n} {2*n-1} {row[n-1]} 0 0 0 0 {(1<<n)-2}"
+    state, _, tail = lines[-1].partition(" retired ")
+    retired, _, log = tail.partition(" log ")
+    check(state == expected and retired.isdecimal() and int(retired) > 0,
+          f"unexpected retry or committed state: {state!r}")
+    check(log == "".join(prefix).ljust(97, "\0") + "\nFAIL\n",
+          "expected exact committed prefix, untouched log tail and terminal failure")
+    print("double failure setup", sum(setup), "through mismatch", retired,
+          "commits", len(prefix), "credit", [16-n for n in done], "low", low)
 
 
 def test_rolling(cmd, counts):
@@ -655,6 +708,7 @@ def build_and_boot(blocks, counts, mode):
                 "-march=rv64im_zicsr", "-mabi=lp64", "-mcmodel=medany", "-mno-relax",
                 *(["-DCONSOLE"] if console else []),
                 *(["-DTEST_BAD_SCRATCH"] if mode == "bad_scratch" else []),
+                *(["-DTEST_BAD_RETRY"] if mode == "bad_retry" else []),
                 "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
                 "-Wall", "-Wextra", "-Werror", "-c", src, "-o", obj)
             objs.append(obj)
@@ -679,6 +733,9 @@ def build_and_boot(blocks, counts, mode):
         if mode == "bad_scratch":
             test_scratch_refusal(cmd)
             return
+        if mode == "bad_retry":
+            test_bad_retry(cmd, counts)
+            return
         if console:
             replay_monitor(cmd)
             if mode == "--replay":
@@ -686,6 +743,11 @@ def build_and_boot(blocks, counts, mode):
             test_console(cmd)
             test_queues(cmd, [row[:16] for row in counts])
             test_rolling(cmd, counts)
+            cases = retry_cases(counts)
+            before = console_trace(cmd, cases)
+            build_and_boot(blocks, counts, "bad_retry")
+            check(console_trace(cmd, cases) == before, "cold recovery costs changed")
+            print("g4 cold controls", sum(before[:-1]), "work", before[-1], "total", sum(before))
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)

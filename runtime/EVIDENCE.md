@@ -1,100 +1,115 @@
-# Test separation of proposals and operator commands in offline RV64 replay
+# Check the committed RV64 prefix when a rolling count and its retry both fail
 
 2026-12-15. Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-RV64 and caller contracts, runtime sources and supplied sibling reports.
-Independently checked both primary sources before editing.
+[RV64 contract](../spec/RecompileRV64.md), runtime sources and supplied
+lane evidence. Independently checked both primary sources before editing.
 
-- [Python 3.14 subprocess](https://docs.python.org/3.14/library/subprocess.html)
-  specifies that `input` uses a pipe, `env` replaces the inherited environment
-  and the `subprocess.Popen` audit event exposes executable, arguments,
-  directory and environment. Use real child launches and check the
-  effective proposal environment at each one. The event omits stdin
-  bytes, so vary stdin and compare actual guest effects.
-- [QEMU 10.2.1 qemu-options.hx, character devices](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/qemu-options.hx)
-  lines 3694–3702 describe implicit sharing of stdio with the monitor
-  under `-serial mon:stdio` and `-nographic`. Python controls delivery to
-  the process. QEMU chooses the recipient. Check the actual argument
-  vector including `-display none -monitor none -serial stdio` and
-  `-nic none`. Neither source establishes operator identity or isolation.
+- [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html) checks
+  the post-crash database for completion or rollback and introduces I/O
+  or allocation errors during recovery. Apply the second failure to the
+  single reference retry. Here each window commits independently, so
+  compare every earlier publication and require the failed window absent.
+- [Linux 5.15 fault injection, proc entries](https://docs.kernel.org/5.15/fault-injection/fault-injection.html)
+  targets an eligible call with `fail-nth`. A zero read indicates injection,
+  a positive read means pending. SQLite motivates testing the resulting
+  state. Linux motivates observing that each intended fault fired. Record
+  both private sums before and after distinct bit flips. Neither source
+  establishes volatile guest correctness. No host injection facilities used.
 
-## Offline replay and authority
+## Offline refusal and cold recovery
 
-Run `python3 -B runtime/smoke.py --replay` from the repository root.
-The optional development body is at most 32 ASCII bytes. Only
-`COUNT_LT 7` passes the fixed intent. It selects the existing six-node
-AxiomLang expansion. The local build owns all linked code, checks and
-budgets. The operator can select volatile settings through UART.
-Keep proposal text out of the command stream because keys after a line
-delimiter are independently actionable. Reject using a nonzero exit
-alone as evidence of pre-boot refusal since a failed boot can also exit
-nonzero.
+Run `python3 -B runtime/smoke.py` from the repository root. The
+[ordinary console sample](README.md#check-refusal-when-the-retry-also-fails)
+also passed separately. It stages the exact monitor and rolling lines
+(15 and 11 ASCII bytes before LF), enables both, runs `g4` and quits.
+The operator owns those keys. Only the trusted test build can add the
+second error. Rejected a UART switch because it would give the operator
+new authority and consume ordinary image space. The diagnostic replaces
+the help menu with reporting code. All builds retain the existing final
+count check and linked Lean blocks.
 
-[The suite](smoke.py) runs [an observer](replay_test.py) in a fresh
-process for each case, after the ordinary builds. It uses the real
-launcher and tools. Each invocation has a 180 second test timeout.
-Scripted QEMU replay keeps its 12 second limit. The interactive console
-normally waits for the operator.
+[The suite](smoke.py) booted the ordinary ELF, a separate test ELF and
+the same ordinary ELF again. On fixed two-stride reuse, A's P is the
+28th scheduled publication. Its count changed from 6 to 7. In the test
+image the eight original calls returned 6 and the second flip made 4.
+The independent count remained 6. Exactly one retry was recorded.
+The guest halted with FAIL and QEMU status 1 before processing quit.
 
-- Wrong cutoff 6 and the accepted spelling followed by LF and `+fq`
-  each reached only the Lake invocation of `Emit.lean` as one intact
-  argument. Both returned 1 with policy refusal and empty stdout.
-  Neither started a guest build or QEMU. No fallback masked a refusal.
-- Default, explicit and explicit with operator keys on stdin matched
-  byte for byte on replay stdout, including the test SHA-256 of the
-  entire temporary ELF just before launch. No direct tool inherited
-  the proposal variable. Each successful run checked both linked
-  entries and the signed register probes.
-- The same keys through `--console` inserted one fixed run after the
-  refused stage and failed trial, while active, staged and undo stayed
-  (0,1,1). It cost 58559 retired instructions with zero events. Restore
-  cost 498, reaching (1,1,0). The second restore was refused at 59.
-  Fixed work then counted 12 events. Both runs committed 32 batches
-  with checksum 4320. All other guest replies matched exactly.
+- The release-time oracle and Lean full sums predicted all 27 preceding
+  triples through O. All 81 bytes matched and the remaining 16 bytes,
+  including the terminator, were zero. Seven monitor events survived.
+- Cursors 15 and 12 left credits 1 and 4. Both caches held six at starts
+  28 and 22, with zero resume, gap and bits. The previous and proposed
+  counts can coincide, so check positions too. Slide masks were zero
+  and double masks 32766 and 4094 excluded P and all later work.
+- Each ordinary boot recovered six at P once and completed 32 records,
+  12 events and the same instruction totals. A separate host check
+  rejected nine edited copies of the actual failure output covering
+  either missing flip, an extra event, cursor, cache or mask change,
+  changed earlier triple, appended P and a reply after failure.
 
 ## Measurements and limits
 
-`python3 -B runtime/smoke.py` passed on Python 3.14.4 and QEMU 10.2.1
-virt with one TCG hart, icount, 32 MiB RAM, no BIOS or NIC. The original
-two small, 73 console and one scratch fault boots passed, including
-1730 rolling replies and the existing low fuel, live scratch, malformed
-block, wrong cutoff, link and rollback controls. Four additional console
-image boots passed. One focused run of the six new cases took 23.5 s
-with prebuilt dependencies. The complete runtime suite took 37.5 s in
-a separate run. These host samples include repeated Lean checks and
-builds. Direct launcher runs without the observer also matched the
-documented manual console replay. [Coverage](coverage.json) matched all
-39 local theorem declarations.
+The runtime suite passed in one 38.3 s host sample with Python 3.14.4
+and QEMU 10.2.1 virt, one TCG hart, icount, 32 MiB RAM, no BIOS or NIC.
+It exercised two small boots, 75 ordinary console boots with 1732
+completed rolling replies, both diagnostic images and four additional
+channel boots. Each scripted QEMU run has a 12 second limit. Live
+scratch, fuel, malformed block, wrong cutoff, link and undo controls
+passed. Clang preprocessing matched the starting revision byte for byte
+for small, ordinary console and scratch builds.
 
-| Image | Pair | Single | Bytes | BSS | Reserved | Free of 16384 | Cold probe instructions |
+| Image | Pair | Single | Bytes | BSS | Reserved | Free of 16384 | Probe instructions |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Small | 0x80000b08 | 0x80000b14 | 3072 | 64 | 7232 | 9152 | 382 |
 | Console | 0x800025c0 | 0x800025cc | 11632 | 256 | 15984 | 400 | 380 |
-| Fault console | 0x800025f4 | 0x80002600 | 11680 | 256 | 16032 | 352 | 381 |
+| Scratch fault | 0x800025f4 | 0x80002600 | 11680 | 256 | 16032 | 352 | 381 |
+| Retry fault | 0x8000293c | 0x80002948 | 11831 | 272 | 16208 | 176 | 380 |
 
-No guest source or resource change. The reservation includes the
-4096-byte stack. Peak stack remains unknown. The eight replay commands
-still cost 2243 for controls and 58944 for fixed work, totaling 61187
-or 61567 with the cold probe. The extra console run brings those
-figures to 119746 and 120126. Serial costs include dispatch, checking,
-recovery and reuse, excluding other boot work, UART waits, formatting
-and quit. The longer monitor lifecycle with one veto cost 543057
-adaptive versus 533466 fixed compact, a loss of 9591 including 2184
-for controls on each side. Small reference, adaptive, veto and fixed
-remained 66504, 59380, 64283 and 58314. No speed or energy claim.
+Reservation includes alignment and a 4096-byte stack. Peak use is
+unknown. Stage and enable cost 1444. Ordinary `g4` cost 7439 including
+dispatch, checking, reuse, recovery and publication, totaling 8883
+or 9263 with the probe. The diagnostic counted 6573 through detection
+including instrumentation, totaling 8017 or 8397 with the probe.
+It excludes the dump and terminal halt. Both intervals omit other
+boot work, UART waits, formatting and quit. Less completed work gives
+no performance advantage. In the ordinary fixed controls with the same
+P error, full recomputation cost 7293, beating two-stride reuse by 146.
+Neither fixed policy needs rolling activation. With monitor setup alone
+they cost 8114 and 8260. The longer monitor comparison still lost 9591
+adaptive versus fixed compact.
 
-Lean covers the fixed expansion and restricted RV64 semantics. The
-observer checks direct Python launches only. Build inputs, tool
-descendants, unchanged files between inspection and loading, C command
-parsing and state transitions, ABI, linked calls and returns, dead
-production scratch, loader and emulator remain assumptions or empirical
-checks. Matching digests do not authenticate an update. No guest update
-path, new proof, model or token trial, full repository gate or deployment.
+[Coverage](coverage.json) separates this fixture from the proofs.
+`Schedule.rejected` applies separately to each abstract mismatch.
+`retry_once` assumes an exact mask sum on retry. The injected change
+happens after that computation. C dispatch, credit, cache and publication
+order, diagnostic fidelity, ABI and dead scratch, linked calls and returns,
+unchanged files through loading and QEMU remain assumptions or empirical
+checks. This is a snapshot before termination and a fresh restart.
+No persistent rollback, new proof, model or token trial, physical speed
+claim, full repository gate or deployment.
 
-**Next for the product lane.** In its own compact predicate replay,
-hold the operator script fixed while changing only the proposed cutoff.
-Require a wrong but well-typed cutoff to stop before guest build and
-compare the accepted default and explicit artifacts at launch. Keep
-the host plan separate. No sibling revision is assumed present.
+**Next for the self-improvement lane.** On the generated-plan double
+failure, compare the last accepted slot and remaining credit as well
+as the publication prefix. Check that a fresh offline invocation begins
+at slot zero and matches its clean control. Keep plan transport on the
+development side. No sibling revision is assumed present.
+
+## Prior replay authority checks
+
+2026-12-15. [Python 3.14 subprocess](https://docs.python.org/3.14/library/subprocess.html)
+and [QEMU 10.2.1 character devices](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/qemu-options.hx)
+informed [the direct launch observer](replay_test.py). Only the exact
+`COUNT_LT 7` body within 32 ASCII bytes passes. Cutoff 6 and a newline
+with keys failed at emission before guest build. Default, explicit and
+explicit with stdin keys matched ELF hashes and replay output. The same
+keys on the console inserted one disabled fixed run costing 58559 with
+zero events. Undo cost 498, a second undo failed at 59, then fixed work
+saw 12 events. Both runs committed 32 batches with checksum 4320.
+The replay cost 2243 for controls plus 58944 for work. The longer
+lifecycle cost 543057 versus 533466 with 2184 controls each. The observer
+cannot authenticate stdin, descendants or updates. The product lane
+can compare accepted artifacts while holding the operator script fixed.
 
 ## Prior signed register probes
 

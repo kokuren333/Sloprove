@@ -61,6 +61,35 @@ static struct {
     char retried, log[3*WORK+1];
 } replay;
 
+#ifdef TEST_BAD_RETRY
+/* One cold replay only. Borrow the live cursors until run_queues returns.
+   Dump the entire log, including its unused tail, without terminating it
+   at the presumed commit point. The host checks all bytes. */
+static const unsigned *test_next;
+static U test_start;
+
+static void field(U n) { put(' '); num(n); }
+
+static void report_retry(unsigned candidate, unsigned rejected, unsigned pair,
+                         unsigned retry, unsigned expected, const Cache *both) {
+    U elapsed=counter()-test_start;
+    say("retry "); put(replay.retried);
+    field(replay.retries);
+    field(candidate); field(rejected); field(pair); field(retry); field(expected);
+    say(" commits"); field(replay.commits); field(replay.low);
+    for(unsigned j=0;j<2;j++) {
+        say(" job"); field(test_next[j]);
+        field(both[j].adjacent); field(both[j].count);
+        field(both[j].resume); field(both[j].gap); field(both[j].bits);
+        field(replay.slides[j]); field(replay.doubles[j]);
+    }
+    say(" retired"); field(elapsed);
+    say(" log ");
+    for(unsigned i=0;i<sizeof(replay.log);i++) put(replay.log[i]);
+    put('\n');
+}
+#endif
+
 static unsigned count_window(const signed char *xs, Op op) {
     unsigned total=0;
 #pragma clang loop unroll(full)
@@ -158,6 +187,9 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
     }
     /* Rolling replays corrupt the candidate at H or P. Scheduler-only
        runs keep the explicit P veto. */
+#ifdef TEST_BAD_RETRY
+    unsigned candidate=count, rejected=0, pair=0;
+#endif
     if(profile && veto) {
         count^=1;
         veto=0;
@@ -165,8 +197,19 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
     if(veto || count!=expected || stale) {
         ++replay.retries;
         replay.retried=id;
+#ifdef TEST_BAD_RETRY
+        rejected=count;
+#endif
         count=count_window(xs,original);
+#ifdef TEST_BAD_RETRY
+        pair=count;
+        if(profile=='g' && plan==(BOTH|TWO) && id=='P')
+            count^=2; /* Distinguish the retry from the first low-bit error. */
+#endif
     }
+#ifdef TEST_BAD_RETRY
+    if(count!=expected) report_retry(candidate,rejected,pair,count,expected,cache-job);
+#endif
     require(count==expected);
     if(track) {
         unsigned next=pos+1;
@@ -218,6 +261,9 @@ static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigne
     int lifecycle=profile=='l';
     if(lifecycle) profile='p';
     unsigned next[2]={0,0}, released[2]={8,0};
+#ifdef TEST_BAD_RETRY
+    test_next=next;
+#endif
     Cache cache[2]={0};
     if(!(plan&ROLL_A)) cache[0].resume=WINDOWS;
     if(!(plan&ROLL_B)) cache[1].resume=WINDOWS;

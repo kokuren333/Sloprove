@@ -251,6 +251,8 @@ static const char *compare_windows(unsigned char profile, unsigned char mode) {
     return 0;
 }
 static void console(void) {
+#ifndef TEST_BAD_RETRY
+    /* The diagnostic image spends the menu space on the refusal record. */
     say("b base / h hot / f fixed / v,V veto hot,fixed / q quit\n"
         "a v1 COUNT_LT 7 + Enter / + enable / - disable / r revert / ! fail trial\n"
         "s v1 FAIR 2 + Enter / E enable / D disable / R revert / T fail trial\n"
@@ -262,6 +264,7 @@ static void console(void) {
         "k fixed bits,n adaptive bits / fixed quantum 4\n"
         "o,v both strides A,B / y learn next plan (active, except l) / x,h,z veto P\n"
         "uppercase corrupts H / 012345689 for fabiewrkn corrupt P\n");
+#endif
     for (;;) {
         say("> ");
         unsigned char cmd=receive();
@@ -293,6 +296,9 @@ static void console(void) {
         } else if(cmd=='d' || cmd=='g' || cmd=='m' || cmd=='p' || cmd=='t' || cmd=='u' || cmd=='j' || cmd=='l') {
             slot=&rolling;
             mode=argument(&start);
+#ifdef TEST_BAD_RETRY
+            test_start=start;
+#endif
             result=compare_windows(cmd,mode);
         } else if(cmd=='b' || cmd=='h' || cmd=='v' || cmd=='f' || cmd=='V') {
             unsigned plan=cmd=='b' ? 0 : (cmd=='f' || cmd=='V' ? 3 : 1);
