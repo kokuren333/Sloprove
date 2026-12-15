@@ -552,6 +552,28 @@ theorem learned_last (s : Committed) (last : s.cursor = 15) (score : Fin 16)
   rw [learned_retry s score steps.sum xs fast correct, final, last]
   exact ⟨rfl, rfl, rfl, stride_excess steps forward length fits⟩
 
+-- Publication of a window and replacement of the two replay scores
+-- have different completion conditions. Pending scores are arbitrary
+-- here. learned_last justifies their arithmetic on a recovered window.
+def finishScores (old pending : Scores) (a b : Committed) : Scores :=
+  if a.cursor = 16 ∧ b.cursor = 16 then pending else old
+
+-- A's final offer missed. Allow the value presented after the pair
+-- calculation to be corrupted too, unlike learnedStep's exact retry.
+theorem final_retry_scores (a b : Committed) (last : a.cursor = 15)
+    (old pending : Scores) (pos : Nat) (xs : Batch) (offer retry : Int)
+    (miss : offer ≠ alerts xs) :
+    let next := attempt (attempt a pos xs offer false) pos xs retry false
+    next = (if retry = alerts xs then ⟨16, pos, alerts xs⟩ else a) ∧
+      finishScores old pending next b =
+        (if retry = alerts xs ∧ b.cursor = 16 then pending else old) := by
+  dsimp only
+  rw [rejected _ _ _ _ _ (Or.inr miss)]
+  by_cases ok : retry = alerts xs
+  · simp [attempt, ok, last, finishScores]
+  · rw [rejected _ _ _ _ _ (Or.inr ok)]
+    simp [ok, last, finishScores]
+
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []
   | [], _ :: _ | _ :: _, [] => none

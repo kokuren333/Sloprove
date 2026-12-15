@@ -22,6 +22,8 @@
     "qemu_timeout_seconds": 12,
     "empirical_retry_refusal": {
       "suite_only_define": "TEST_BAD_RETRY",
+      "diagnostic_image_bytes": 11943,
+      "diagnostic_reserved_bytes": 16320,
       "uart_commands_before_quit": ["a v1 COUNT_LT 7\n", "+", "c v1 ROLL 8\n", "C", "g4"],
       "cold_boot_order": ["ordinary", "double fault", "ordinary"],
       "ordinary": {"retries": 1, "commits": 32, "low": 12},
@@ -39,12 +41,48 @@
         "cache_by_job": [[29, 6, 0, 0, 0], [23, 6, 0, 0, 0]],
         "slides": [0, 0],
         "doubles": [32766, 4094],
+        "excess": [0, 0],
         "trace_prefix_bytes": 81,
         "untouched_zero_bytes_including_terminator": 16,
         "terminal": "FAIL before quit",
         "qemu_exit": 1
       },
-      "scope": "One volatile snapshot before the terminal check. Schedule.rejected covers one abstract attempt only. No proof of the C trace, fault injection or restart."
+      "trained_replay": {
+        "uart_commands_before_quit": ["a v1 COUNT_LT 7\n", "+", "c v1 ROLL 8\n", "C", "my", "pz"],
+        "cold_boot_order": ["ordinary", "double fault", "ordinary"],
+        "after_my": {"commits": 32, "low": 12, "excess": [0, 15]},
+        "ordinary_pz": {"retries": 1, "commits": 32, "low": 12, "excess": [7, 8]},
+        "double_fault_pz": {
+          "window": "P",
+          "candidate_before_after": [3, 2],
+          "reference_before_after": [3, 1],
+          "expected": 3,
+          "retries": 1,
+          "commits": 27,
+          "low": 7,
+          "cursors": [15, 12],
+          "remaining_credit": [1, 4],
+          "cache_by_job": [[21, 2, 0, 0, 0], [0, 0, 16, 0, 0]],
+          "slides": [510, 0],
+          "doubles": [32256, 0],
+          "excess": [0, 15],
+          "trace_prefix_bytes": 81,
+          "untouched_tail": "five final triples from my and one NUL",
+          "terminal": "FAIL before quit",
+          "qemu_exit": 1
+        },
+        "refused_score_edits": [[7, 15], [0, 8], [7, 8]],
+        "refused_log_edit": "replace the first untouched triple with the correct pz P",
+        "comparison": {
+          "profiles": ["m", "p"],
+          "fault": "P of second replay",
+          "fixed_modes": ["f", "a", "b", "i", "e", "k", "o", "v"],
+          "best_fixed": "e",
+          "retired_including_setup_excluding_boot": {"me_p4": 15176, "my_pz": 15970},
+          "clean_controls": {"me_pe": 15119, "my_py": 15927}
+        }
+      },
+      "scope": "Volatile snapshots before the terminal check. No proof of the C trace, fault injection, score writes or restart."
     },
     "empirical_channel_test": {
       "observer": "runtime/replay_test.py",
@@ -123,6 +161,7 @@
       "Schedule.learned_checked",
       "Schedule.learned_retry",
       "Schedule.learned_last",
+      "Schedule.final_retry_scores",
       "Schedule.ordered_once",
       "Schedule.bounded_wait",
       "Schedule.guarded_step"
@@ -132,6 +171,7 @@
     "lifecycle_scope": "Assume a staged option, supplied trial outcomes and immutable windows indexed by job and position. An abstract setting change or checked publication with credit preserves cacheOK. A valid seed denotes an active job with cursor in 1..16 and exact last committed count. Disable clears both seeds, off publications cannot seed, failed activation preserves undo and restoration consumes it. After restore the first unsuspended publication per job ignores stale data. Full sums of fresh single or pair blocks on signed bytes equal intent. Dispatch timing and C representation are outside the proof.",
     "byte_scope": "In the abstract model, a width eight encoding is in [0,255] with population equal to alerts. Given an exact encoding and seven or six shared samples, one or two fresh single blocks on signed incoming bytes produce the next encoding. byteOK extends cacheOK with the ordered byte at the last committed position or zero for invalid entries. Changes and checked publications preserve this invariant. Unequal ordered bits veto even a correct count and retry once. No proof of C shifts, dispatch or costs.",
     "learning_scope": "For any score and available credit the abstract checked step commits the intended count once. With an exact optional rolling candidate the retry flag equals the injected fault. For 15 positive strides from zero spanning at most 30, the recovered last position determines the bounded sum of stride excesses. Disable and undo reset both scores. Failed activation while off preserves them. No proof of measured profitability, C profile generation or controller refinement.",
+    "terminal_scope": "With A at cursor 15 and a rejected offer, a mismatching retry preserves A and both scores. An exact retry advances A to 16. The abstract completion rule then selects the supplied pending scores only if B is at 16. Does not model C stores, dispatch or the log.",
     "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {

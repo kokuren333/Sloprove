@@ -277,10 +277,20 @@ at stride two and fixed quantum four. A's last window P changes from six
 to seven in private. The eight original calls recover six. Expect
 `retries=1 retried=P low=12 commits=32` and then `bye`.
 
-`python3 -B runtime/smoke.py` runs that script on three cold boots.
+To train first and then change strides, use the same two stage lines.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCmypzq' | python3 -B runtime/smoke.py --console
+```
+
+`my` finishes with scores `0,15`. On `pz` only A reuses counts.
+P changes from three to two, the retry recovers three, and both jobs
+finish. Expect `excess=7,8`, one retry at P, 12 events and 32 commits.
+
+`python3 -B runtime/smoke.py` checks each script on three cold boots.
 Only the middle image has `TEST_BAD_RETRY`. It omits the help menu to
 fit the same 16384-byte reservation and flips bit one of the retry sum.
-No command or proposal enables this fixture. The suite expects the
+Only the trusted build can include this fixture. The suite expects the
 ordinary final count check to halt this image with `FAIL` before quit.
 Each scripted boot has a 12 second timeout.
 
@@ -288,10 +298,16 @@ Read `retry P 1 6 7 6 4 6` as one retry, the tentative count before
 and after corruption, the same pair for the retry, then the independent
 count. `commits 27 7` gives publications and low-credit events. Each
 `job` lists cursor, previous start plus one, count, resume, gap, bits,
-slides and doubles. The suite checks the full trace through O and the
-16 untouched bytes after it, displayed as dots. A retains one credit
-and B retains four. The third boot repeats the ordinary control from
-empty state. There is no persistent recovery or in-place resume.
+slides and doubles. A retains one credit and B retains four.
+
+The suite checks all 27 records through O and the 16 untouched bytes
+after them. For `g4` the tail is cold zeros displayed as dots. For
+`pz` expect `retry P 1 3 2 3 1 3` and `excess 0 15`. The last five
+triples still belong to `my`, followed by a zero. Only the prefix
+counts toward this replay. A third boot repeats the ordinary control
+from empty state. There is no persistent recovery or in-place resume.
+The [fixed comparison](EVIDENCE.md) charges setup and the same P fault
+to each two-replay sequence. Fixed `me` then `p4` won this comparison.
 
 ## Replay changing queue depths
 
@@ -431,6 +447,10 @@ to the bounded per-job score for 15 positive strides spanning at most
 restore. `learned_checked` proves one intended publication with credit
 for any preference and optional candidate. `learned_retry` equates
 retry to fault injection when that candidate, if present, is exact.
+`final_retry_scores` covers a missed final A offer with an arbitrary
+retry value. In the abstract completion rule a second mismatch preserves
+A and both previous scores. A correct retry commits A, but the pending
+scores take effect only if B has also finished.
 Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.

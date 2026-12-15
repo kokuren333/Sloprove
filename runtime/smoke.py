@@ -433,46 +433,123 @@ def rolling_result(keys, counts, state, monitored=True, *, prior=None):
             f" doubles={doubles[0]},{doubles[1]}{observed}{trace[1:]}", state)
 
 
-def retry_cases(counts):
+def retry_setup(enable_roll):
     ready, on = (0, 1, 0), (1, 1, 1)
-    return [("a v1 COUNT_LT 7\n", "staged", ready), ("+", "monitor on", on),
-            ("c v1 ROLL 8\n", "staged", ready), ("C", "rolling on", on),
-            rolling_result("g4", counts, on)]
+    cases = [("a v1 COUNT_LT 7\n", "staged", ready), ("+", "monitor on", on)]
+    if enable_roll:
+        cases += [("c v1 ROLL 8\n", "staged", ready), ("C", "rolling on", on)]
+    return cases
 
 
-def test_bad_retry(cmd, counts):
-    cases = retry_cases(counts)
+def retry_cases(counts, fault):
+    on = (1, 1, 1)
+    cases = retry_setup(True)
+    prior = (0, 0)
+    if fault == "pz":
+        cases.append(rolling_result("my", counts, on, prior=prior))
+        prior = excess_steps("m")
+    return cases + [rolling_result(fault, counts, on, prior=prior)]
+
+
+def check_retry_record(record, expected, buffer):
+    state, _, tail = record.partition(" retired ")
+    retired, _, log = tail.partition(" log ")
+    check(state == expected and retired.isdecimal() and int(retired) > 0,
+          f"unexpected retry or committed state: {state!r}")
+    check(log == buffer + "\nFAIL\n",
+          "expected exact committed prefix, untouched log tail and terminal failure")
+    return int(retired)
+
+
+def test_bad_retry(cmd, counts, fault):
+    cases = retry_cases(counts, fault)
     keys = "".join(case[0] for case in cases) + "q"
     result = sp.run(cmd, input=keys.encode("ascii"), stdout=sp.PIPE, timeout=12)
     output = result.stdout.decode("ascii")
     print(output.replace("\0", "."), end="")
     lines = output.split("> ")
     check(result.returncode == 1 and len(lines) == len(cases)+1 and "PASS\n" in lines[0],
-          "expected guest failure during g4, before quit")
+          f"expected guest failure during {fault}, before quit")
     check_probe(lines[0])
     setup = check_replies(lines[1:-1], cases[:-1])
 
     # Independent release schedule and Lean full sums, up to but excluding P.
-    windows = [row[::2] for row in counts]
+    def select(starts):
+        return [[row[i] for i in offsets] for row, offsets in zip(counts, starts)]
+
+    starts = window_starts(fault[0])
+    windows = select(starts)
     trace = queue_schedule(windows, 4, True, False)[0]
     prefix = trace[:next(i for i, triple in enumerate(trace) if triple[1] == "P")]
     done = [sum(t[1].isupper() for t in prefix), sum(t[1].islower() for t in prefix)]
     check(done == [15, 12], "unexpected scheduling prefix at P")
     low = sum(max(0, n-10) for n in done)
     value = windows[0][-1]
+    prior = (0, 0)
+    old_log = "\0" * 97
+    if fault == "pz":
+        prior = excess_steps("m")
+        training = queue_schedule(select(window_starts("m")), 4, True, False)[0]
+        old_log = "".join(training) + "\0"
     expected = (f"retry P 1 {value} {value^1} {value} {value^2} {value}"
-                f" commits {len(prefix)} {low}")
-    for row, n in zip(windows, done):
+                f" commits {len(prefix)} {low} excess {prior[0]} {prior[1]}")
+    for offsets, row, n, score in zip(starts, windows, done, prior):
         # Cursor, previous start + 1, count, resume, gap, bits, slides, doubles.
-        expected += f" job {n} {2*n-1} {row[n-1]} 0 0 0 0 {(1<<n)-2}"
-    state, _, tail = lines[-1].partition(" retired ")
-    retired, _, log = tail.partition(" log ")
-    check(state == expected and retired.isdecimal() and int(retired) > 0,
-          f"unexpected retry or committed state: {state!r}")
-    check(log == "".join(prefix).ljust(97, "\0") + "\nFAIL\n",
-          "expected exact committed prefix, untouched log tail and terminal failure")
-    print("double failure setup", sum(setup), "through mismatch", retired,
-          "commits", len(prefix), "credit", [16-n for n in done], "low", low)
+        if score > 11:
+            expected += f" job {n} 0 0 16 0 0 0 0"
+            continue
+        masks = [sum(1 << i for i in range(1, n) if offsets[i]-offsets[i-1] == stride)
+                 for stride in (1, 2)]
+        expected += f" job {n} {offsets[n-1]+1} {row[n-1]} 0 0 0 {masks[0]} {masks[1]}"
+    committed = "".join(prefix)
+    buffer = committed + old_log[len(committed):]
+    record = lines[-1]
+    retired = check_retry_record(record, expected, buffer)
+    print(fault, "double failure prior costs", setup, "through mismatch", retired,
+          "commits", len(prefix), "credit", [16-n for n in done], "low", low, "scores", prior)
+
+    if fault == "pz":
+        # A partial score update and even a correct P written too early
+        # must be distinguishable from the state at terminal refusal.
+        a, b = excess_steps("p")
+        edits = [(f" excess {prior[0]} {prior[1]} ", f" excess {x} {y} ")
+                 for x, y in ((a, prior[1]), (prior[0], b), (a, b))]
+        edits.append((buffer, committed + trace[len(prefix)] + buffer[len(committed)+3:]))
+        for old, new in edits:
+            check(old != new and record.count(old) == 1, "invalid refusal fixture")
+            try:
+                check_retry_record(record.replace(old, new), expected, buffer)
+            except RuntimeError:
+                continue
+            raise RuntimeError("accepted changed learning or early publication")
+        print("refused", len(edits), "edited pz records")
+
+
+def compare_retry_costs(cmd, counts, learned):
+    # Same two workloads, monitor and P error. A fixed plan skips ROLL setup.
+    monitor = retry_setup(False)
+    fixed = {}
+    for mode in FIXED + "ov":
+        keys = ["m" + mode, "p" + FINAL_KEY[mode]]
+        cases = [rolling_result(key, counts, (0, 0, 0)) for key in keys]
+        costs = console_trace(cmd, monitor + cases)
+        fixed[mode] = costs
+        print("mixed then phases", keys, costs[2:], "setup", sum(costs[:2]),
+              "total", sum(costs))
+    best = min(fixed, key=lambda m: sum(fixed[m]))
+    print("my pz minus best fixed", best, sum(learned) - sum(fixed[best]))
+
+    # Isolate the recovery charge with clean cold controls for both.
+    for mode, faulted in (("e", fixed["e"]), ("y", learned)):
+        learning = mode == "y"
+        state = (1, 1, 1) if learning else (0, 0, 0)
+        clean = console_trace(cmd, retry_setup(learning) + [
+            rolling_result("m" + mode, counts, state, prior=(0, 0)),
+            rolling_result("p" + mode, counts, state, prior=excess_steps("m")),
+        ])
+        check(clean[:-1] == faulted[:-1], "changed setup or first replay")
+        print("clean p" + mode, clean[-1], "total", sum(clean),
+              "P error extra", faulted[-1] - clean[-1])
 
 
 def test_rolling(cmd, counts):
@@ -734,7 +811,8 @@ def build_and_boot(blocks, counts, mode):
             test_scratch_refusal(cmd)
             return
         if mode == "bad_retry":
-            test_bad_retry(cmd, counts)
+            for fault in ("g4", "pz"):
+                test_bad_retry(cmd, counts, fault)
             return
         if console:
             replay_monitor(cmd)
@@ -743,11 +821,14 @@ def build_and_boot(blocks, counts, mode):
             test_console(cmd)
             test_queues(cmd, [row[:16] for row in counts])
             test_rolling(cmd, counts)
-            cases = retry_cases(counts)
-            before = console_trace(cmd, cases)
+            controls = {fault: retry_cases(counts, fault) for fault in ("g4", "pz")}
+            before = {key: console_trace(cmd, cases) for key, cases in controls.items()}
             build_and_boot(blocks, counts, "bad_retry")
-            check(console_trace(cmd, cases) == before, "cold recovery costs changed")
-            print("g4 cold controls", sum(before[:-1]), "work", before[-1], "total", sum(before))
+            for key, cases in controls.items():
+                costs = console_trace(cmd, cases)
+                check(costs == before[key], "cold recovery costs changed")
+                print(key, "cold controls", sum(costs[:4]), "work", costs[4:], "total", sum(costs))
+            compare_retry_costs(cmd, counts, before["pz"])
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)

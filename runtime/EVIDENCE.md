@@ -1,99 +1,116 @@
-# Check the committed RV64 prefix when a rolling count and its retry both fail
+# Check learned RV64 rolling scores after a terminal retry failure
 
-2026-12-15. Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-[RV64 contract](../spec/RecompileRV64.md), runtime sources and supplied
-lane evidence. Independently checked both primary sources before editing.
+2026-12-16. Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+[RV64 contract](../spec/RecompileRV64.md), runtime implementation and
+supplied lane evidence. Independently checked these primary sources.
 
-- [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html) checks
-  the post-crash database for completion or rollback and introduces I/O
-  or allocation errors during recovery. Apply the second failure to the
-  single reference retry. Here each window commits independently, so
-  compare every earlier publication and require the failed window absent.
-- [Linux 5.15 fault injection, proc entries](https://docs.kernel.org/5.15/fault-injection/fault-injection.html)
-  targets an eligible call with `fail-nth`. A zero read indicates injection,
-  a positive read means pending. SQLite motivates testing the resulting
-  state. Linux motivates observing that each intended fault fired. Record
-  both private sums before and after distinct bit flips. Neither source
-  establishes volatile guest correctness. No host injection facilities used.
+- [Zephyr Settings, loading data](https://docs.zephyrproject.org/latest/services/storage/settings/index.html)
+  describes `settings_load()` calling `h_set` for individual settings
+  and issuing `h_commit` after all data loads. Test the analogous
+  completion condition here by training both jobs and inspecting both
+  scores when the next replay stops early. Callback order alone gives
+  no atomicity guarantee.
+- [SQLite savepoints §2](https://www.sqlite.org/lang_savepoint.html)
+  describes `ROLLBACK TO` rewinding to a mark within the transaction.
+  An inner `RELEASE` can still be undone by an outer rollback. Zephyr
+  separates loading from activation. SQLite distinguishes nested
+  rollback scopes. Our guest keeps accepted windows visible when a
+  replay fails, so check the prefix and the last completed scores
+  separately. There is no enclosing database transaction or durability.
 
-## Offline refusal and cold recovery
+## One failed replay after training
 
-Run `python3 -B runtime/smoke.py` from the repository root. The
-[ordinary console sample](README.md#check-refusal-when-the-retry-also-fails)
-also passed separately. It stages the exact monitor and rolling lines
-(15 and 11 ASCII bytes before LF), enables both, runs `g4` and quits.
-The operator owns those keys. Only the trusted test build can add the
-second error. Rejected a UART switch because it would give the operator
-new authority and consume ordinary image space. The diagnostic replaces
-the help menu with reporting code. All builds retain the existing final
-count check and linked Lean blocks.
+The [ordinary console sample](README.md#check-refusal-when-the-retry-also-fails)
+passed before editing. Stage the two exact v1 lines (15 and 11 ASCII
+bytes before LF), enable each, run `my` then `pz` and quit. Only the
+trusted `TEST_BAD_RETRY` build adds a second error. Rejected a new
+UART fault key to keep operator authority and normal images unchanged.
+No proposal controls the script, injection or policy limits.
 
-[The suite](smoke.py) booted the ordinary ELF, a separate test ELF and
-the same ordinary ELF again. On fixed two-stride reuse, A's P is the
-28th scheduled publication. Its count changed from 6 to 7. In the test
-image the eight original calls returned 6 and the second flip made 4.
-The independent count remained 6. Exactly one retry was recorded.
-The guest halted with FAIL and QEMU status 1 before processing quit.
+- Both ordinary cold boots learned (0,15) on `my`. On `pz` A reused
+  counts and B recomputed. P changed from 3 to 2, the eight original
+  calls returned 3, and one retry sufficed. Each completed replay
+  had 32 publications and 12 low-credit events. Scores ended at (7,8).
+- In the diagnostic, the retry changed from 3 to 1 against expected 3.
+  Exactly one retry, 27 publications through O, seven events and
+  scores (0,15) preceded FAIL and QEMU exit 1 before quit. A retained
+  count 2 at start 20, masks 510 and 32256, and one credit. B had
+  four credits and no seed. The next ordinary boot matched the first.
+- The release-time schedule and Lean full sums predicted all 81 prefix
+  bytes. The shared log still held the last five triples from `my`
+  plus a NUL. Checking for zero padding here would reject correct
+  behavior. The host rejected edits to (7,15), (0,8), (7,8) and an
+  early write of the correct P triple over the old one.
 
-- The release-time oracle and Lean full sums predicted all 27 preceding
-  triples through O. All 81 bytes matched and the remaining 16 bytes,
-  including the terminator, were zero. Seven monitor events survived.
-- Cursors 15 and 12 left credits 1 and 4. Both caches held six at starts
-  28 and 22, with zero resume, gap and bits. The previous and proposed
-  counts can coincide, so check positions too. Slide masks were zero
-  and double masks 32766 and 4094 excluded P and all later work.
-- Each ordinary boot recovered six at P once and completed 32 records,
-  12 events and the same instruction totals. A separate host check
-  rejected nine edited copies of the actual failure output covering
-  either missing flip, an extra event, cursor, cache or mask change,
-  changed earlier triple, appended P and a reply after failure.
+## Tests and limits
 
-## Measurements and limits
-
-The runtime suite passed in one 38.3 s host sample with Python 3.14.4
-and QEMU 10.2.1 virt, one TCG hart, icount, 32 MiB RAM, no BIOS or NIC.
-It exercised two small boots, 75 ordinary console boots with 1732
-completed rolling replies, both diagnostic images and four additional
-channel boots. Each scripted QEMU run has a 12 second limit. Live
-scratch, fuel, malformed block, wrong cutoff, link and undo controls
-passed. Clang preprocessing matched the starting revision byte for byte
-for small, ordinary console and scratch builds.
+`lake env lean -DwarningAsError=true --run runtime/Schedule.lean` and
+`python3 -B runtime/smoke.py` passed. The suite took 38.6 s in one
+host run with Python 3.14.4 and QEMU 10.2.1. It ran two small boots,
+87 ordinary console boots, two retry diagnostics, one scratch diagnostic
+and four additional channel boots. Wrong threshold, live scratch,
+malformed block, low fuel, link binding, undo and channel checks passed.
+Each scripted guest uses one TCG hart, icount, 32 MiB RAM, no BIOS or
+NIC and a 12 s timeout. No new dependencies.
 
 | Image | Pair | Single | Bytes | BSS | Reserved | Free of 16384 | Probe instructions |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Small | 0x80000b08 | 0x80000b14 | 3072 | 64 | 7232 | 9152 | 382 |
 | Console | 0x800025c0 | 0x800025cc | 11632 | 256 | 15984 | 400 | 380 |
 | Scratch fault | 0x800025f4 | 0x80002600 | 11680 | 256 | 16032 | 352 | 381 |
-| Retry fault | 0x8000293c | 0x80002948 | 11831 | 272 | 16208 | 176 | 380 |
+| Retry fault | 0x800029a0 | 0x800029ac | 11943 | 272 | 16320 | 64 | 380 |
 
-Reservation includes alignment and a 4096-byte stack. Peak use is
-unknown. Stage and enable cost 1444. Ordinary `g4` cost 7439 including
-dispatch, checking, reuse, recovery and publication, totaling 8883
-or 9263 with the probe. The diagnostic counted 6573 through detection
-including instrumentation, totaling 8017 or 8397 with the probe.
-It excludes the dump and terminal halt. Both intervals omit other
-boot work, UART waits, formatting and quit. Less completed work gives
-no performance advantage. In the ordinary fixed controls with the same
-P error, full recomputation cost 7293, beating two-stride reuse by 146.
-Neither fixed policy needs rolling activation. With monitor setup alone
-they cost 8114 and 8260. The longer monitor comparison still lost 9591
-adaptive versus fixed compact.
+Reservation includes alignment and 4096 stack bytes. Peak use is unknown.
+The diagnostic omits help and costs 112 more reserved bytes than before.
 
-[Coverage](coverage.json) separates this fixture from the proofs.
-`Schedule.rejected` applies separately to each abstract mismatch.
-`retry_once` assumes an exact mask sum on retry. The injected change
-happens after that computation. C dispatch, credit, cache and publication
-order, diagnostic fidelity, ABI and dead scratch, linked calls and returns,
-unchanged files through loading and QEMU remain assumptions or empirical
-checks. This is a snapshot before termination and a fresh restart.
-No persistent rollback, new proof, model or token trial, physical speed
-claim, full repository gate or deployment.
+| Ordinary keys | Setup | Mixed | Changed | Total | With cold probe |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| me pe | 821 | 7037 | 7261 | 15119 | 15499 |
+| my py | 1444 | 7086 | 7397 | 15927 | 16307 |
+| me p4 | 821 | 7037 | 7318 | 15176 | 15556 |
+| my pz | 1444 | 7086 | 7440 | 15970 | 16350 |
 
-**Next for the self-improvement lane.** On the generated-plan double
-failure, compare the last accepted slot and remaining credit as well
-as the publication prefix. Check that a fresh offline invocation begins
-at slot zero and matches its clean control. Keep plan transport on the
-development side. No sibling revision is assumed present.
+Fixed e won the P fault comparison by one instruction over o and
+794 over learning. Other fixed totals were f 15574, a 15261, b 15789,
+i 15472, k 16364 and v 15543. All used the same monitor. Only learning
+needs ROLL setup. Relative to clean keys, selecting the fault and
+recovering cost 57 for e and 43 for y. Counts include command handling,
+checks, dispatch, reuse, retry and publication. Diagnostic `my pz`
+used 1444 + 7236 + 6564 = 15244 through detection, plus 380 for the
+probe. It includes instrumentation and omits the dump, halt and five
+uncompleted windows. All intervals exclude other boot work, UART waits,
+reply formatting and quit. No physical speed inference.
+
+[Schedule.final_retry_scores](Schedule.lean) proves the abstract result
+for A at cursor 15 after a missed offer. A second mismatch preserves A
+and both scores. A successful retry commits A. The completion rule
+selects supplied pending scores only when B has also reached 16.
+[Coverage](coverage.json) distinguishes this rule from observations.
+C score writes, diagnostic fidelity, cache, release and publication
+order, ABI and dead scratch, linked calls and returns, file stability
+through loading and QEMU remain assumptions or empirical checks.
+The snapshot precedes termination. No persistent recovery, in-place
+resume, model or token trial, deployment or full repository gate here.
+
+**Next for research.** Relate a two-job schedule prefix to the two
+committed cursors through a rejected final retry, including the case
+where A recovers while B still has work. Show that completed projections
+supply the two stride sums used by the completion rule. No sibling
+revision is assumed present.
+
+## Prior fixed retry check
+
+2026-12-15. [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html)
+and [Linux fail-nth](https://docs.kernel.org/5.15/fault-injection/fault-injection.html)
+informed injecting and observing both faults. The fixed `g4` control
+still recovered 6 after a private 7. A second flip gave 4 and halted
+with 27 commits, seven events, cursors (15,12), starts (28,22), counts
+(6,6), double masks (32766,4094) and 16 untouched zero bytes. Nine
+edited records were previously refused. Ordinary setup plus work
+remained 8883. The diagnostic used 6572 through mismatch after setup,
+previously 6573 with 16208 bytes reserved. Full recomputation still
+beat fixed e on g with the P fault, 7293 versus 7439. The earlier
+self-improvement request covered slot and credit checks on refusal.
 
 ## Prior replay authority checks
 

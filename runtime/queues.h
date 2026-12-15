@@ -62,9 +62,9 @@ static struct {
 } replay;
 
 #ifdef TEST_BAD_RETRY
-/* One cold replay only. Borrow the live cursors until run_queues returns.
-   Dump the entire log, including its unused tail, without terminating it
-   at the presumed commit point. The host checks all bytes. */
+/* Borrow the live cursors until run_queues returns. A failed replay
+   leaves either cold zeros or the previous replay in the log tail.
+   Dump all bytes without inserting a terminator at the commit point. */
 static const unsigned *test_next;
 static U test_start;
 
@@ -77,6 +77,7 @@ static void report_retry(unsigned candidate, unsigned rejected, unsigned pair,
     field(replay.retries);
     field(candidate); field(rejected); field(pair); field(retry); field(expected);
     say(" commits"); field(replay.commits); field(replay.low);
+    say(" excess"); field(excess[0]); field(excess[1]);
     for(unsigned j=0;j<2;j++) {
         say(" job"); field(test_next[j]);
         field(both[j].adjacent); field(both[j].count);
@@ -203,7 +204,8 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
         count=count_window(xs,original);
 #ifdef TEST_BAD_RETRY
         pair=count;
-        if(profile=='g' && plan==(BOTH|TWO) && id=='P')
+        if(id=='P' && ((profile=='g' && plan==(BOTH|TWO)) ||
+                       (profile=='p' && plan==(LEARN|TWO|ROLL_A))))
             count^=2; /* Distinguish the retry from the first low-bit error. */
 #endif
     }
