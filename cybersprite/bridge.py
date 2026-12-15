@@ -1,0 +1,158 @@
+"""Strict indexed PNG input and lossless OBJ tile conversion."""
+
+import struct
+import zlib
+from typing import NamedTuple
+
+
+PNG = b"\x89PNG\r\n\x1a\n"
+MAX_INPUT = 32768
+BITS = {"gba": 4, "gbc": 2}
+
+
+class Image(NamedTuple):
+    width: int
+    height: int
+    rgb: bytes  # PLTE triples. Only entry zero is transparent.
+    indices: bytes
+
+
+class Tiles(NamedTuple):
+    target: str
+    width: int
+    height: int
+    palette: bytes
+    data: bytes
+
+
+def read_png(data: bytes, target: str) -> Image:
+    if len(data) > MAX_INPUT:
+        raise ValueError("PNG exceeds 32768 bytes")
+    if not data.startswith(PNG):
+        raise ValueError("expected PNG signature")
+
+    pos = len(PNG)
+
+    def take(kind):
+        nonlocal pos
+        if data[pos + 4:pos + 8] != kind:
+            raise ValueError(f"expected {kind.decode()} chunk")
+        size = int.from_bytes(data[pos:pos + 4], "big")
+        end = pos + 8 + size
+        if end + 4 > len(data):
+            raise ValueError("truncated PNG chunk")
+        crc = int.from_bytes(data[end:end + 4], "big")
+        if zlib.crc32(data[pos + 4:end]) != crc:
+            raise ValueError(f"bad {kind.decode()} CRC")
+        payload = data[pos + 8:end]
+        pos = end + 4
+        return payload
+
+    header = take(b"IHDR")
+    if header[8:] != bytes((8, 3, 0, 0, 0)):
+        raise ValueError("expected noninterlaced 8-bit indexed PNG")
+    width, height = struct.unpack(">II", header[:8])
+    if any(n not in range(8, 129, 8) for n in (width, height)):
+        raise ValueError("dimensions must be multiples of 8 from 8 to 128")
+    rgb = take(b"PLTE")
+    limit = 1 << BITS[target]
+    if len(rgb) % 3 or not 1 <= len(rgb) // 3 <= limit:
+        raise ValueError(f"expected 1..{limit} RGB entries for {target}")
+    if take(b"tRNS") != b"\0":
+        raise ValueError("tRNS must specify only transparent index zero")
+    compressed = take(b"IDAT")
+    if take(b"IEND") or pos != len(data):
+        raise ValueError("expected empty final IEND")
+
+    stride = width + 1
+    size = stride * height
+    stream = zlib.decompressobj()
+    try:
+        raw = stream.decompress(compressed, size + 1)
+    except zlib.error as error:
+        raise ValueError("invalid zlib stream") from error
+    if len(raw) != size or not stream.eof or stream.unused_data:
+        raise ValueError("expected one complete IDAT stream of declared size")
+    if any(raw[::stride]):
+        raise ValueError("only filter 0 is supported")
+    indices = b"".join(raw[i + 1:i + stride] for i in range(0, size, stride))
+    if max(indices) >= len(rgb) // 3:
+        raise ValueError("pixel index outside PLTE")
+    return Image(width, height, rgb, indices)
+
+
+def expand(value):
+    return (value << 3) | (value >> 2)
+
+
+def pack_palette(rgb):
+    packed = bytearray()
+    for i, (r, g, b) in enumerate(struct.iter_unpack("BBB", rgb)):
+        channels = r >> 3, g >> 3, b >> 3
+        if tuple(map(expand, channels)) != (r, g, b):
+            raise ValueError(f"palette entry {i} cannot roundtrip through RGB555")
+        red, green, blue = channels
+        packed.extend(struct.pack("<H", red | green << 5 | blue << 10))
+    return bytes(packed)
+
+
+def pack_rows(image, target):
+    for top in range(0, image.height, 8):
+        for left in range(0, image.width, 8):
+            for y in range(top, top + 8):
+                start = y * image.width + left
+                row = image.indices[start:start + 8]
+                if target == "gba":
+                    for x in range(0, 8, 2):
+                        yield row[x] | row[x + 1] << 4
+                else:
+                    for plane in (0, 1):
+                        yield sum(((p >> plane) & 1) << (7 - x)
+                                  for x, p in enumerate(row))
+
+
+def decode(tiles: Tiles) -> Image:
+    """Read by pixel address, independently of the encoder's traversal."""
+    rgb = bytes(expand((word >> shift) & 31)
+                for word, in struct.iter_unpack("<H", tiles.palette)
+                for shift in (0, 5, 10))
+    indices = bytearray()
+    for y in range(tiles.height):
+        for x in range(tiles.width):
+            tile = (y // 8) * (tiles.width // 8) + x // 8
+            row = 8 * tile + y % 8
+            if tiles.target == "gba":
+                pair = tiles.data[row * 4 + (x % 8) // 2]
+                indices.append((pair >> (4 * (x % 2))) & 15)
+            else:
+                mask = 128 >> (x % 8)
+                low = bool(tiles.data[row * 2] & mask)
+                high = bool(tiles.data[row * 2 + 1] & mask)
+                indices.append(low + 2 * high)
+    return Image(tiles.width, tiles.height, rgb, bytes(indices))
+
+
+def convert(data: bytes, target="gba") -> Tiles:
+    image = read_png(data, target)
+    tiles = Tiles(target, image.width, image.height, pack_palette(image.rgb),
+                  bytes(pack_rows(image, target)))
+    if decode(tiles) != image:
+        raise ValueError("tile roundtrip mismatch")
+    return tiles
+
+
+def indexed_png(image: Image) -> bytes:
+    """Serialize the demo and decoded preview with one stored DEFLATE block."""
+    def chunk(name, data):
+        return (struct.pack(">I", len(data)) + name + data
+                + struct.pack(">I", zlib.crc32(name + data)))
+
+    w = image.width
+    header = struct.pack(">IIBBBBB", w, image.height, 8, 3, 0, 0, 0)
+    rows = b"".join(b"\0" + image.indices[i:i + w]
+                    for i in range(0, len(image.indices), w))
+    size = len(rows)  # At most 16512, below the single-block limit.
+    stream = (b"\x78\x01\x01" + struct.pack("<HH", size, 65535 - size)
+              + rows + struct.pack(">I", zlib.adler32(rows)))
+    return (PNG + chunk(b"IHDR", header) + chunk(b"PLTE", image.rgb)
+            + chunk(b"tRNS", b"\0") + chunk(b"IDAT", stream) + chunk(b"IEND", b""))

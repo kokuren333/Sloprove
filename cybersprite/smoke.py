@@ -1,0 +1,179 @@
+"""Run from the repository root with python3 -B cybersprite/smoke.py."""
+
+from base64 import b64decode
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import unittest
+import zlib
+
+import bridge
+import export
+
+
+# Transparent white, red, green and blue. Preserve the RGB under alpha zero.
+RGB = bytes.fromhex("ffffff ff0000 00ff00 0000ff")
+WORDS = bytes.fromhex("ff7f 1f00 e003 007c")
+STRIPES = bytes(range(4)) * 16
+
+
+def chunk(tag, body):
+    return (len(body).to_bytes(4, "big") + tag + body
+            + zlib.crc32(tag + body).to_bytes(4, "big"))
+
+
+def fixture(pixels=STRIPES, rgb=RGB, width=8, height=8, alpha=b"\0",
+            mode=3, level=9, stream=None, filter_byte=0):
+    header = struct.pack(">IIBBBBB", width, height, 8, mode, 0, 0, 0)
+    if stream is None:
+        rows = [pixels[i:i + width] for i in range(0, len(pixels), width)]
+        stream = zlib.compress(b"".join(bytes([filter_byte]) + row for row in rows), level)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"PLTE", rgb)
+            + (chunk(b"tRNS", alpha) if alpha is not None else b"")
+            + chunk(b"IDAT", stream) + chunk(b"IEND", b""))
+
+
+class Assets(HTMLParser):
+    def __init__(self, page):
+        super().__init__()
+        self.files = {}
+        self.feed(page)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag in ("img", "a"):
+            key = fields.get("download", "image")
+            url = fields["src" if tag == "img" else "href"]
+            self.files[key] = b64decode(url.split(";base64,")[1], validate=True)
+
+
+def launch(*args, data=b""):
+    script = Path(__file__).with_name("export.py")
+    return subprocess.run([sys.executable, "-B", str(script), *args], input=data,
+                          capture_output=True, timeout=10)
+
+
+class Checks(unittest.TestCase):
+    def test_gba_tile_order_and_nibbles(self):
+        # Six different tiles. Concatenate their rows horizontally in the PNG.
+        rows = [bytes(range(8)), bytes(range(8, 16)), bytes(reversed(range(8))),
+                bytes([5, 10]) * 4, bytes([15]) * 8, bytes(8)]
+        pixels = b"".join(rows[:3]) * 8 + b"".join(rows[3:]) * 8
+        expected = b"".join(bytes.fromhex(row) * 8 for row in (
+            "10325476", "98badcfe", "67452301", "a5a5a5a5", "ffffffff", "00000000"))
+        for level in (0, 9):
+            packed = bridge.convert(fixture(pixels, RGB * 4, 24, 16, level=level))
+            self.assertEqual(packed, bridge.Tiles("gba", 24, 16, WORDS * 4, expected))
+            self.assertEqual(bridge.decode(packed), bridge.Image(24, 16, RGB * 4, pixels))
+
+    def test_all_gba_pairs(self):
+        pixels = bytes(n for pair in range(256) for n in (pair % 16, pair // 16))
+        packed = bridge.convert(fixture(pixels, RGB * 4, 8, 64))
+        self.assertEqual(packed.data, bytes(range(256)))
+
+    def test_all_gb_rows(self):
+        # Every possible eight-pixel row, grouped into 32 maximum-sized sheets.
+        # Start with independent low/high bytes and scatter into scanlines.
+        for start in range(0, 65536, 2048):
+            expected = bytearray()
+            pixels = bytearray(128 * 128)
+            for offset in range(2048):
+                high, low = divmod(start + offset, 256)
+                expected.extend((low, high))
+                tile, y = divmod(offset, 8)
+                first = (tile // 16 * 8 + y) * 128 + tile % 16 * 8
+                for x in range(8):
+                    pixels[first + x] = (low >> (7 - x) & 1) + 2 * (high >> (7 - x) & 1)
+            packed = bridge.convert(fixture(pixels, RGB, 128, 128), "gbc")
+            self.assertEqual(packed.data, expected)
+            self.assertEqual(bridge.decode(packed).indices, pixels)
+
+    def test_palette_and_size_boundaries(self):
+        solid = bridge.convert(fixture(bytes(64), RGB[:3]))
+        self.assertEqual(solid.palette, WORDS[:2])
+        self.assertEqual(solid.data, bytes(32))
+        maximum = bridge.convert(fixture(bytes(128**2), RGB * 4, 128, 128, level=0))
+        self.assertEqual(len(maximum.data), 8192)
+        self.assertEqual(maximum.palette, WORDS * 4)
+        # All 256 possible channel values, including in unused entries.
+        exact = {(n * 8 + n // 4): n for n in range(32)}
+        for c in range(256):
+            png = fixture(rgb=RGB + bytes((c, c, c)))
+            if c in exact:
+                expected = (1057 * exact[c]).to_bytes(2, "little")
+                self.assertEqual(bridge.convert(png).palette, WORDS + expected)
+            else:
+                with self.assertRaisesRegex(ValueError, "entry 4"):
+                    bridge.convert(png)
+
+    def test_refusals(self):
+        valid = fixture()
+        raw = (b"\0" + STRIPES[:8]) * 8
+        stream = zlib.compress(raw)
+        cases = [
+            (fixture(rgb=RGB * 4 + RGB[:3]), "1..16"),
+            (fixture(width=9), "dimensions"), (fixture(height=136), "dimensions"),
+            (fixture(height=0), "dimensions"), (fixture(mode=6), "indexed"),
+            (fixture(alpha=b"\0\x80"), "transparent"), (fixture(alpha=None), "tRNS"),
+            (fixture(alpha=b"\xff\0"), "transparent"), (fixture(filter_byte=1), "filter"),
+            (fixture(rgb=RGB[:-1]), "RGB entries"), (fixture(rgb=RGB[:9]), "index"),
+            (fixture(rgb=b"\x01" + RGB[1:]), "RGB555"),
+            (valid[:-1], "truncated"), (valid + b"!", "IEND"),
+            (valid[:-1] + b"\0", "CRC"), (valid[1:], "signature"),
+            (fixture(stream=b"bad"), "zlib"), (fixture(stream=stream[:-1]), "declared"),
+            (fixture(stream=stream * 2), "declared"), (fixture(pixels=bytes(56)), "declared"),
+            (fixture(stream=zlib.compress(bytes(100000))), "declared"),
+            (valid[:-12] + chunk(b"IDAT", stream) + valid[-12:], "IEND"),
+        ]
+        for png, reason in cases:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                bridge.convert(png)
+        with self.assertRaisesRegex(ValueError, "1..4"):
+            bridge.convert(fixture(rgb=RGB + RGB[:3]), "gbc")
+
+    def test_cli_and_offline_assets(self):
+        for target, bits, row in (("gba", 4, "10321032"), ("gbc", 2, "5533")):
+            args = ("--png", "-", "--target", target)
+            tiles = bytes.fromhex(row) * 8
+            result = launch(*args, data=fixture())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {
+                "target": target, "bpp": bits, "width": 8, "height": 8,
+                "transparent_index": 0, "palette_rgb555le": WORDS.hex(), "tiles": tiles.hex(),
+            })
+            page = launch(*args, "--html", data=fixture())
+            self.assertEqual(page.returncode, 0, page.stderr)
+            self.assertEqual(page.stdout, launch(*args, "--html", data=fixture(level=0)).stdout)
+            files = Assets(page.stdout.decode()).files
+            self.assertEqual(files[f"tiles.{bits}bpp"], tiles)
+            self.assertEqual(files[f"{target}.pal"], WORDS)
+            # Check all chunks and scanlines without assuming zlib's block layout.
+            image = files["image"]
+            offset = image.index(b"IDAT")
+            size = int.from_bytes(image[offset - 4:offset], "big")
+            stream = image[offset + 4:offset + 4 + size]
+            self.assertEqual(image, fixture(stream=stream))
+            self.assertEqual(zlib.decompress(stream), (b"\0" + STRIPES[:8]) * 8)
+
+    def test_demo(self):
+        for target, size in (("gba", 288), ("gbc", 144)):
+            result = launch("--demo", "--html", "--target", target)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            files = Assets(result.stdout.decode()).files
+            self.assertEqual(files["image"], export.demo())
+            self.assertEqual(len(files[f"tiles.{bridge.BITS[target]}bpp"]), size)
+
+    def test_cli_refusals_are_silent_on_stdout(self):
+        for data, reason in ((bytes(32769), b"32768"), (fixture(alpha=b"\x80"), b"tRNS")):
+            result = launch("--png", "-", "--html", data=data)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
