@@ -1,4 +1,4 @@
-"""Emit portable JSON or a self-contained tile preview on stdout."""
+"""Emit portable JSON, an offline tile preview or a restored GBA PNG on stdout."""
 
 import argparse
 from base64 import b64encode
@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from bridge import BITS, GBA_OBJ_SIZES, MAX_INPUT, Image, convert, decode, indexed_png
+from bridge import BITS, GBA_OBJ_SIZES, MAX_INPUT, Image, convert, decode, indexed_png, restore_gba
 
 
 def demo():
@@ -98,25 +98,42 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--demo", action="store_true", help="use the built-in star")
     source.add_argument("--png", type=Path, help="indexed PNG or - for stdin, up to 32768 bytes")
+    source.add_argument("--json", type=Path,
+                        help="GBA bridge JSON or - for stdin, up to 32768 bytes")
     parser.add_argument("--target", choices=BITS, default="gba")
     parser.add_argument("--gba-obj", action="store_true",
                         help="require dimensions for one GBA 4bpp sprite with 1D tile mapping")
-    parser.add_argument("--html", action="store_true", help="print offline preview")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--html", action="store_true", help="print offline preview")
+    output.add_argument("--emit-png", action="store_true",
+                        help="write binary indexed PNG from --json to stdout")
     args = parser.parse_args()
+    if args.emit_png and not args.json:
+        parser.error("--emit-png requires --json")
+    if args.json and args.target != "gba":
+        parser.error("--json requires --target gba")
+    path = args.json or args.png
     try:
         if args.demo:
             data = demo()
-        elif args.png == Path("-"):
+        elif path == Path("-"):
             data = sys.stdin.buffer.read(MAX_INPUT + 1)
         else:
-            with args.png.open("rb") as f:
+            with path.open("rb") as f:
                 data = f.read(MAX_INPUT + 1)
-        tiles = convert(data, args.target, gba_obj=args.gba_obj)
+        if args.json:
+            tiles, png = restore_gba(data, gba_obj=args.gba_obj)
+        else:
+            tiles = convert(data, args.target, gba_obj=args.gba_obj)
     except ValueError as error:
         parser.error(str(error))
     except OSError as error:
-        parser.error(f"cannot read PNG ({error.strerror})")
-    print(preview(tiles) if args.html else portable(tiles))
+        kind = "JSON" if args.json else "PNG"
+        parser.error(f"cannot read {kind} ({error.strerror})")
+    if args.emit_png:
+        sys.stdout.buffer.write(png)
+    else:
+        print(preview(tiles) if args.html else portable(tiles))
 
 
 if __name__ == "__main__":

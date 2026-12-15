@@ -1,5 +1,7 @@
-"""Strict indexed PNG input and lossless OBJ tile conversion."""
+"""Strict indexed PNG and GBA tile JSON input with lossless conversion."""
 
+import json
+import re
 import struct
 import zlib
 from typing import NamedTuple
@@ -31,6 +33,11 @@ class Tiles(NamedTuple):
     data: bytes
 
 
+def check_dimensions(width, height):
+    if any(type(n) is not int or n not in range(8, 129, 8) for n in (width, height)):
+        raise ValueError("dimensions must be multiples of 8 from 8 to 128")
+
+
 def read_png(data: bytes, target: str) -> Image:
     if len(data) > MAX_INPUT:
         raise ValueError("PNG exceeds 32768 bytes")
@@ -58,8 +65,7 @@ def read_png(data: bytes, target: str) -> Image:
     if header[8:] != bytes((8, 3, 0, 0, 0)):
         raise ValueError("expected noninterlaced 8-bit indexed PNG")
     width, height = struct.unpack(">II", header[:8])
-    if any(n not in range(8, 129, 8) for n in (width, height)):
-        raise ValueError("dimensions must be multiples of 8 from 8 to 128")
+    check_dimensions(width, height)
     rgb = take(b"PLTE")
     limit = 1 << BITS[target]
     if len(rgb) % 3 or not 1 <= len(rgb) // 3 <= limit:
@@ -118,7 +124,7 @@ def pack_rows(image, target):
 
 
 def decode(tiles: Tiles) -> Image:
-    """Read by pixel address, independently of the encoder's traversal."""
+    """Read validated tiles by pixel address, independently of the encoder."""
     rgb = bytes(expand((word >> shift) & 31)
                 for word, in struct.iter_unpack("<H", tiles.palette)
                 for shift in (0, 5, 10))
@@ -167,3 +173,54 @@ def indexed_png(image: Image) -> bytes:
               + rows + struct.pack(">I", zlib.adler32(rows)))
     return (PNG + chunk(b"IHDR", header) + chunk(b"PLTE", image.rgb)
             + chunk(b"tRNS", b"\0") + chunk(b"IDAT", stream) + chunk(b"IEND", b""))
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return fields
+
+
+def _hex_bytes(fields, key):
+    value = fields[key]
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]+", value) or len(value) % 2:
+        raise ValueError(f"{key} must contain lowercase hex byte pairs")
+    return bytes.fromhex(value)
+
+
+def restore_gba(data: bytes, *, gba_obj=False):
+    """Return validated bridge tiles and their byte-checked indexed PNG."""
+    if len(data) > MAX_INPUT:
+        raise ValueError("JSON exceeds 32768 bytes")
+    try:
+        fields = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_fields)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("invalid UTF-8 JSON document") from error
+    keys = {"target", "bpp", "width", "height", "transparent_index", "palette_rgb555le", "tiles"}
+    if not isinstance(fields, dict) or fields.keys() != keys:
+        raise ValueError("expected exactly the seven bridge JSON fields")
+    if fields["target"] != "gba" or type(fields["bpp"]) is not int or fields["bpp"] != 4:
+        raise ValueError("expected target gba and integer bpp 4")
+    if type(fields["transparent_index"]) is not int or fields["transparent_index"] != 0:
+        raise ValueError("expected transparent_index 0")
+    width, height = fields["width"], fields["height"]
+    check_dimensions(width, height)
+    palette = _hex_bytes(fields, "palette_rgb555le")
+    if len(palette) % 2 or not 2 <= len(palette) <= 32:
+        raise ValueError("expected 1..16 complete RGB555 words")
+    if any(high & 0x80 for high in palette[1::2]):
+        raise ValueError("RGB555 bit 15 must be clear")
+    packed = _hex_bytes(fields, "tiles")
+    size = width * height // 2
+    if len(packed) != size:
+        raise ValueError(f"expected exactly {size} tile bytes")
+    count = len(palette) // 2
+    if any((pair & 15) >= count or (pair >> 4) >= count for pair in packed):
+        raise ValueError("pixel index outside declared palette")
+
+    tiles = Tiles("gba", width, height, palette, packed)
+    png = indexed_png(decode(tiles))
+    if convert(png, gba_obj=gba_obj) != tiles:
+        raise ValueError("GBA JSON roundtrip mismatch")
+    return tiles, png

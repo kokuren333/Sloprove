@@ -18,6 +18,38 @@ Replace `--demo` with `--png FILE` or `--png -` for standard input.
 Use `--target gba` (default) or `--target gbc` for either output format.
 Invalid input exits 2 with a diagnostic on stderr and no stdout.
 
+## Recover indexed PNG from GBA JSON
+
+Run this pipeline to reconstruct the star in memory and print its JSON again.
+
+```sh
+python3 -B cybersprite/export.py --demo |
+  python3 -B cybersprite/export.py --json - --emit-png |
+  python3 -B cybersprite/export.py --png -
+```
+
+Use `--json FILE` or `--json -` for this bridge's GBA output. By default
+it prints compact JSON. Use `--html` for the same offline preview or
+`--emit-png` for binary PNG on stdout. Pipe binary output to a reader or
+redirect it to a new file. The optional `--gba-obj` check still applies.
+
+- One UTF-8 object up to 32,768 bytes with exactly the seven
+  [output fields](#output-contract), each once. Field order and JSON
+  whitespace may vary. Use `"gba"`, integer bpp 4, integer transparent
+  index 0 and integer dimensions from 8 to 128 in steps of 8.
+- Both byte strings require contiguous lowercase hex pairs. Supply
+  exactly width × height / 2 tile bytes (at most 8,192) and 1–16
+  little-endian palette words with bit 15 clear. Both indices in
+  each byte must fit the declared palette.
+- Before output, the bridge rebuilds the indexed PNG and repacks it,
+  checking the dimensions, target, tile bytes and every palette word.
+  This preserves indices, unused and duplicate entries and transparent
+  RGB. The rebuilt PNG uses stored DEFLATE, so original compression
+  and JSON formatting can change.
+
+JSON import covers only this bridge's 4bpp format. CyberSprite projects
+and GB/GBC JSON are outside this adapter.
+
 ## Check a single GBA sprite
 
 Add `--gba-obj` to require the whole image to fit one 4bpp hardware sprite

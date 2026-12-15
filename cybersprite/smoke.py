@@ -119,6 +119,97 @@ class Checks(unittest.TestCase):
                     accepted += 1
         self.assertEqual((accepted, refused), (12, 244))
 
+    def test_gba_json_all_sheet_sizes(self):
+        for w in range(8, 129, 8):
+            for h in range(8, 129, 8):
+                with self.subTest(width=w, height=h):
+                    pixels, data = gba_pattern(w, h)
+                    source = bridge.convert(fixture(pixels, RGB * 4, w, h))
+                    document = export.portable(source).encode()
+                    restored, png = bridge.restore_gba(document)
+                    self.assertEqual(restored, bridge.Tiles("gba", w, h, WORDS * 4, data))
+                    self.assert_preview_png(png, pixels, RGB * 4, w, h)
+                    self.assertEqual(export.portable(bridge.convert(png)).encode(), document)
+                    page = export.preview(restored)
+                    self.assertEqual(page, export.preview(source))
+                    self.assertEqual(Assets(page).files, {
+                        "image": png, "tiles.4bpp": data, "gba.pal": WORDS * 4,
+                    })
+
+    def test_gba_json_palette_lengths(self):
+        for count in range(1, 17):
+            # Only index zero is used. Keep transparent white and every unused duplicate.
+            rgb = (RGB * 4)[:3 * count]
+            expected = (WORDS * 4)[:2 * count]
+            source = bridge.convert(fixture(bytes(64), rgb))
+            document = json.dumps(json.loads(export.portable(source)), sort_keys=True, indent=2)
+            tiles, png = bridge.restore_gba(document.encode(), gba_obj=True)
+            self.assertEqual(tiles.palette, expected)
+            self.assert_preview_png(png, bytes(64), rgb)
+            bad = json.loads(document)
+            bad["palette_rgb555le"] = (expected[:-1] + bytes([expected[-1] | 128])).hex()
+            with self.subTest(word=count - 1), self.assertRaisesRegex(ValueError, "bit 15"):
+                bridge.restore_gba(json.dumps(bad).encode())
+
+    def test_gba_json_refusals(self):
+        document = export.portable(bridge.convert(fixture())).encode()
+        fields = json.loads(document)
+        data = fields["tiles"]
+        palette = fields["palette_rgb555le"]
+        for key, value, reason in [
+            ("target", "gbc", "target"), ("bpp", 2, "bpp"), ("bpp", 4.0, "bpp"),
+            ("transparent_index", False, "transparent_index"),
+            ("transparent_index", 1, "transparent_index"),
+            ("width", 8.0, "dimensions"), ("height", "8", "dimensions"),
+            ("width", 0, "dimensions"), ("width", 136, "dimensions"),
+            ("height", 9, "dimensions"), ("height", 16, "64 tile bytes"),
+            ("tiles", data[:-2], "32 tile bytes"), ("tiles", data + "00", "32 tile bytes"),
+            ("tiles", "04" + data[2:], "index"), ("tiles", data[:-2] + "40", "index"),
+            ("tiles", data[:-1], "hex"), ("tiles", data + "  ", "hex"),
+            ("tiles", "zz" + data[2:], "hex"), ("tiles", [], "hex"),
+            ("palette_rgb555le", "", "hex"), ("palette_rgb555le", palette.upper(), "hex"),
+            ("palette_rgb555le", palette[:-2], "words"),
+            ("palette_rgb555le", palette * 4 + "0000", "words"),
+            ("palette_rgb555le", "0080" + palette[4:], "bit 15"),
+            ("palette_rgb555le", palette[:-4], "index"), ("extra", 0, "fields"),
+        ]:
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, reason):
+                bridge.restore_gba(json.dumps({**fields, key: value}).encode())
+        for key in fields:
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, "fields"):
+                partial = {k: v for k, v in fields.items() if k != key}
+                bridge.restore_gba(json.dumps(partial).encode())
+        for bad in (b'{"bpp":2,' + document[1:], b"[]", document + b"{}", b"\xff",
+                    b"[" * 4000 + b"]" * 4000, document.ljust(32769)):
+            with self.subTest(prefix=bad[:20]), self.assertRaises(ValueError):
+                bridge.restore_gba(bad)
+        self.assertEqual(bridge.restore_gba(document.ljust(32768))[0], bridge.convert(fixture()))
+
+    def test_gba_json_cli(self):
+        document = launch("--demo").stdout
+        args = ("--json", "-")
+        restored = launch(*args, "--emit-png", data=document)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertEqual(restored.stdout, export.demo())
+        self.assertEqual(launch("--png", "-", data=restored.stdout).stdout, document)
+        self.assertEqual(launch(*args, data=document).stdout, document)
+        self.assertEqual(launch(*args, "--html", data=document).stdout,
+                         launch("--demo", "--html").stdout)
+        small = launch("--png", "-", data=fixture()).stdout
+        self.assertEqual(launch(*args, "--gba-obj", data=small).stdout, small)
+        for options, payload, reason in [
+            ((*args, "--emit-png"), document.replace(b"0000", b"0080", 1), b"bit 15"),
+            ((*args, "--html"), document.ljust(32769), b"32768"),
+            ((*args, "--gba-obj"), document, b"24x24"),
+            ((*args, "--target", "gbc"), document, b"requires --target gba"),
+            (args, launch("--demo", "--target", "gbc").stdout, b"target gba"),
+            (("--demo", "--emit-png"), b"", b"requires --json"),
+        ]:
+            result = launch(*options, data=payload)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual(result.stdout, b"")
+
     def test_all_gba_rgb555_words(self):
         # Four rows of mirrored stripes, repeated to fill an 8x8 tile.
         pixels = (bytes(range(16)) + bytes(reversed(range(16)))) * 2
