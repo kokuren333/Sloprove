@@ -443,6 +443,7 @@ def check_roll(env):
     args = f["args"]
     good = b"os1:00000003:COUNT_LT:7:ROLL:8"
     assert f["proposal"] == good.decode()
+    assert limits["max_reuse_stride"] == 2 and limits["max_update_calls"] == 4
 
     def invoke(offer=None, *, pin=args, veto=None, reason=None):
         source = BytesIO(b"ignored" if offer is None else offer)
@@ -459,8 +460,10 @@ def check_roll(env):
         n = len(starts)
         assert report["intent"]["width"] == report["plan"]["width"] == 8
         assert list(report["intent"]["starts"]) == starts
+        assert len(report["fixed"]) == limits["max_fixed_rows"] == 6
         assert [(r["block"], r["policy"]) for r in report["fixed"]] == [
-            (b, p) for b in ("compact", "original") for p in ("direct", "rolling")]
+            (b, p) for b in ("compact", "original") for p in ("direct", "rolling")
+        ] + [("compact", "stride2"), ("original", "stride2")]
         for row in [report["selected"], *report["fixed"]]:
             trace, costs = row["trace"], row["costs"]
             assert [r["start"] for r in trace] == starts and row["counts"] == expected
@@ -472,26 +475,42 @@ def check_roll(env):
             assert costs["commits"] == costs["dispatch"] == costs["yields"] == n
             assert costs["recovery"] == int(veto is not None)
             assert costs["lifecycle"] + costs["recovery"] == len(row["events"])
+            assert costs["admission"] == 1 + int(row is report["selected"] and offer is not None)
             # Each try includes an eight-call original check. Retry adds a full pair recount.
             steps = attempts * 16 + 16 * int(veto is not None)
             loads = attempts * 8 + 8 * int(veto is not None)
-            stores = 0
+            stores = probes = decisions = 0
             for i, r in enumerate(trace):
                 assert r["veto"] == (i == veto)
                 after = veto is not None and i > veto
                 assert r["block"] == ("original" if after else row["block"])
+                gap = starts[i] - starts[i-1] if i else None
                 if after or row["policy"] == "direct":
                     assert r["mode"] == "direct"
-                elif row["policy"] == "rolling":
-                    adjacent = i > 0 and starts[i] == starts[i-1] + 1
-                    assert r["mode"] == ("update" if adjacent else "seed")
+                elif row["policy"] in ("rolling", "stride2"):
+                    probes += 1
+                    allowed = (1,) if row["policy"] == "rolling" else (1, 2)
+                    assert r["mode"] == ("update" if gap in allowed else "seed")
+                elif r["state"] == "active":
+                    probes += 1
+                    reset = any(at == i for at, _ in report["intent"]["controls"])
+                    if gap in (1, 2) and not reset and trace[i-1]["mode"] != "direct":
+                        assert r["mode"] == "update"
+                    else:
+                        decisions += 1
+                        usable = i + 1 < n and starts[i+1] - starts[i] in (1, 2)
+                        assert r["mode"] == ("seed" if usable else "direct")
+                else:
+                    assert r["mode"] == "direct"
                 if r["mode"] == "update":
-                    assert i and starts[i] == starts[i-1] + 1 and trace[i-1]["mode"] != "direct"
-                calls = 2 if r["mode"] == "update" else 8
+                    assert i and gap in (1, 2) and trace[i-1]["mode"] != "direct"
+                calls = 2 * gap if r["mode"] == "update" else 8
+                assert r["calls"] == calls
                 loads += calls
                 steps += calls * (2 if r["block"] == "original" else 1)
                 stores += int(r["mode"] != "direct" and i != veto)
             assert costs["stores"] == stores and costs["block_steps"] == steps
+            assert costs["probes"] == probes and costs["decisions"] == decisions
             assert costs["loads"] == costs["arithmetic"] == loads
             assert row["units"] == sum(costs.values())
         best = min(report["fixed"], key=lambda row: row["units"])
@@ -531,25 +550,92 @@ def check_roll(env):
     assert invoke(good, pin=args[:-1] + ["0add,5revert"])["selected"]["activations"] == 0
     reset = invoke(good, pin=args[:-1] + ["0add,0enable,1disable,1enable,5revert"])
     assert reset["selected"]["trace"][1]["mode"] == "seed"
+    cross = contract["crossover"]
+    # Keep the previous miss and reseed controls with gaps just outside the new limit.
     for starts, n, modes, totals in [
         ("all", 5, ["seed"] + ["update"] * 4, [249, 306, 244]),
-        ("0,2,4", 3, ["direct"] * 3, [194, 184, 190]),
-        ("0,2,3", 3, ["direct", "seed", "update"], [177, 184, 172]),
-        ("0,1,3,4", 4, ["seed", "update"] * 2, [223, 245, 217]),
+        ("0,3,6", 3, ["direct"] * 3, [194, 184, 190]),
+        ("0,3,4", 3, ["direct", "seed", "update"], [177, 184, 172]),
+        ("0,1,4,5", 4, ["seed", "update"] * 2, [223, 245, 217]),
+        ("0,2,4", 3, ["seed", "update", "update"], [171, 184, 190]),
+        ("0,2,3", 3, ["seed", "update", "update"], [165, 184, 172]),
+        ("0,1,3,4", 4, ["seed"] + ["update"] * 3, [210, 245, 217]),
+        ("0,2,5,7,10,13", 6, ["seed", "update"] * 2 + ["direct"] * 2, [361, 367, 379]),
     ]:
-        test = invoke(good, pin=args[:4] + [starts, f"0add,0enable,{n}revert"])
+        samples = args[3] if starts in ("all", "0,2,4", "0,2,3", "0,1,3,4") else cross["samples"]
+        test = invoke(good, pin=args[:3] + [samples, starts, f"0add,0enable,{n}revert"])
         assert [r["mode"] for r in test["selected"]["trace"]] == modes
         assert [r["units"] for r in [test["selected"], *test["fixed"][:2]]] == totals
-    # Same nine publications and input stream, with zero, one and two reusable edges.
-    cross = contract["crossover"]
+
+    stride = contract["stride_two"]
+    pin = stride["args"]
+    offer = b"os1:00000004:COUNT_LT:7:ROLL:8"
+    assert stride["proposal"] == offer.decode() and stride["veto"] == 2
+    default = invoke(pin=pin)
+    assert default["selected"] == default["fixed"][0]
+    for bad, reason in [(good, "stale_generation"), (offer + b":2", "malformed_proposal")]:
+        refused = invoke(bad, pin=pin, reason=reason)
+        assert refused["selected"]["trace"] == default["selected"]["trace"]
+    for veto in (None, 0, 1, 2):
+        test = invoke(offer, pin=pin, veto=veto, reason=None if veto is None else "rollback")
+        row = test["selected"]
+        assert row["counts"] == stride["counts"] == [2, 0, 2]
+        if veto is not None:
+            assert test["plan"] == dict(default["plan"], block=dict(hex="930570003325b500", fuel=2))
+            assert row["attempts"] == 4 and row["costs"]["commits"] == 3
+            assert row["events"] == [["add", 0], ["enable", 0], ["rollback", veto], ["revert", veto]]
+            assert row["costs"]["stores"] == veto
+        else:
+            assert test["plan"] == dict(f["plan"], generation="00000004")
+        if veto in (None, 2):
+            assert [r["mode"] for r in row["trace"]] == ["seed", "update", "update"]
+            assert [r["calls"] for r in row["trace"]] == stride["calls"] == [8, 4, 4]
+            totals = [row["units"]] + [r["units"] for r in test["fixed"]]
+            assert totals == ([171, 184, 190, 208, 214, 166, 182] if veto is None else
+                              [237, 251, 256, 275, 280, 232, 248])
+            assert test["best_fixed"]["policy"] == "stride2" and test["delta_units"] == 5
+    for controls in ("1disable,1enable", "1revert,1add,1enable"):
+        reset = invoke(offer, pin=pin[:-1] + [f"0add,0enable,{controls},3revert"])
+        assert [r["mode"] for r in reset["selected"]["trace"]] == ["seed", "seed", "update"]
+
+    # A bad second arrival must fail the private update or the original retry independently.
+    intent, _, _ = app.requirement(pin)
+    blocks = app.checked_blocks(intent, None, env)
+    for key in ("compact_bits", "pair_bits"):
+        broken = dict(blocks)
+        broken[key] = blocks[key][:-1] + [0]
+        try:
+            app.roll.replay(intent, broken, 2, "adaptive", offered=True)
+        except ValueError as error:
+            assert str(error) == "inconsistent_replay"
+        else:
+            raise AssertionError(key)
+
+    # Same nine publications and input stream, with zero, one and two adjacent edges.
     assert len(cross["starts"]) == 3
     for reuse, starts in enumerate(cross["starts"]):
-        generation = f"{4 + reuse:08x}"
+        generation = f"{5 + reuse:08x}"
         pin = ["roll", generation, "7", cross["samples"], starts, cross["controls"]]
-        test = invoke(f"os1:{generation}:COUNT_LT:7:ROLL:8".encode(), pin=pin)
+        offer = f"os1:{generation}:COUNT_LT:7:ROLL:8".encode()
+        test = invoke(offer, pin=pin)
+        assert [r["units"] for r in test["fixed"][:2]] == [550, 568 - 18 * reuse]
+        assert test["fixed"][4]["units"] == [472, 478, 472][reuse]
+        assert test["selected"]["units"] == [477, 484, 478][reuse]
+        # Widen stride two to three to reproduce the old adjacent-only crossover.
+        wide = ",".join(str(i if i <= reuse else 3 * i) for i in range(9))
+        test = invoke(offer, pin=pin[:3] + [cross["samples"] + ",0,1,2,3,4,5,6,7", wide, pin[5]])
         assert [r["units"] for r in test["fixed"][:2]] == [550, 568 - 18 * reuse]
         assert test["selected"]["units"] == [572, 555, 537][reuse]
         assert test["delta_units"] == [22, 5, 5][reuse]
+    # One stride-two edge pays for exactly six probes and six stores.
+    six = cross["stride_two"]
+    assert len(six["starts"]) == 3
+    for reuse, starts in enumerate(six["starts"]):
+        test = invoke(good, pin=args[:3] + [cross["samples"], starts, six["controls"]])
+        assert [r["units"] for r in test["fixed"][:2]] == [367, 379]
+        assert test["fixed"][4]["units"] == 379 - 12 * reuse
+        assert test["selected"]["units"] == [383, 372, 360][reuse]
+        assert test["delta_units"] == [16, 5, 5][reuse]
     starts = ",".join(map(str, range(57)))
     assert len(starts) == limits["max_start_bytes"]
     full = invoke(good, pin=args[:3] + [",".join(["-2147483648", "2147483647"] * 32),
@@ -587,4 +673,4 @@ if __name__ == "__main__":
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
-    print("PASS Sloprove OS — ROLL 8 creation, gaps, fixed crossover and private retry checked")
+    print("PASS Sloprove OS — ROLL 8 creation, stride two, gaps, fixed crossover and private retry checked")

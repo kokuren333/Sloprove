@@ -1,77 +1,94 @@
-# Check ROLL 8 alert proposals and compare direct and rolling RV64 counts
+# Extend ROLL 8 to stride two and check private retry against fixed RV64 policies
 
-2026-12-15 · [Launcher](os/ROLL.md) · [Fixture and crossover](os/os1.json)
+2026-12-15 · [Offline launcher](os/ROLL.md) · [Fixtures and limits](os/os1.json)
 
-Reviewed the preliminary comparison, local recompilation research and
-RV64 block contract before editing. Independently checked both sources.
+Reviewed the preliminary comparison, local research notes and RV64
+contract. Independently checked the two implementations before editing.
 
-- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
-  requires an exact inverse and restarts aggregation on a null result
-  from `minvfunc`. Its float8 example loses 1 after subtracting 1e20.
-  Keep contributions integral and reseed after lost continuity.
-- [SQLite §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
-  shows `xInverse(4)` followed by `xStep(8)` changing 12 to 16.
-  `xValue()` reads the result while preserving context. Separate the
-  private update from observation and replacement of the saved count.
+- [pandas 2.2.3 `roll_sum`](https://raw.githubusercontent.com/pandas-dev/pandas/v2.2.3/pandas/_libs/window/aggregations.pyx)
+  lines 141–159 rebuild for nonmonotone bounds or disjoint windows.
+  For monotone overlap the removal and addition loops cover both
+  changed ranges. Use those ranges on exact RV64 predicate bits.
+  Its compensated floating point sums and NaN handling do not apply.
+- [PostgreSQL window executor](https://doxygen.postgresql.org/nodeWindowAgg_8c_source.html#l00815)
+  lines 815–852 restart on exclusion or no overlap. A false return
+  from `advance_windowaggregate_base` requires the caller to restart
+  that aggregate. This adds a recovery rule beyond the range update.
+  Discard the cache on veto and recount the same pinned window privately.
+  An inconsistent reference still stops the run. Neither source establishes
+  single publication or MCU cost.
 
-PostgreSQL specifies a recomputation path while SQLite illustrates
-callback order. Neither supplies a veto protocol or an MCU cost model.
-Reject preserving a count through disable. In the sample, reusing 4
-from start 1 at start 3 would subtract 1 and add 1, yielding 4 where
-the direct reference gives 3. Clear state even on same-tick reactivation.
+Keep `os1:GEN:COUNT_LT:7:ROLL:8` unchanged. Only operator-pinned starts
+select the stride. Cap reuse at two and keep one volatile start and count.
+Reject unrestricted overlap. At stride four the update already needs
+eight calls before cache overhead. Stride three remains a full recount.
+Every lifecycle action clears the saved pair, including same-tick changes.
 
-## Results
+## Offline results
 
-`python3 -B product/smoke.py` passed all five groups on Python 3.14.4
-and Lean 4.36.0 with warnings as errors for Lean. The app uses the
-typed Mask round trip, actual `RV64.recompile` and both execution traces.
-Lean checked the threshold and width and generated direct reference
-counts. The staged trial published **4, 4, 3, 3, 2** with modes seed,
-update, direct, seed, update. All five veto positions recovered. The
-last veto left three stores, six attempts and five publications.
-The maximum trial reached 58 attempts and 1,856 modeled block steps on
-fixed original direct including the reference checks.
+`python3 -B product/smoke.py` passed all five groups with Python 3.14.4
+and Lean 4.36.0. The launcher ran the typed Mask round trip and actual
+`Recompile.RV64.recompile` at fuel 2 with dead a1. Lean executed both
+blocks and summed the original bits at every full start. The smoke test
+also counted directly from signed input and audited charges per trial.
 
-No offer used compact direct. Stale, malformed, wrong-width, excessive
-width, oversized and wrong-threshold offers fell back. Cut 8 failed
-even on an indistinguishable stream. Invalid starts, lifecycle, pins
-and veto were refused. The tests independently recomputed counts and
-charged attempts, loads, arithmetic, stores and block steps per row.
+The [sample](os/ROLL.md) published **2, 0, 2** at starts 0, 2, 4.
+The seed and two updates used 8, 4, 4 calls before checking. All three
+veto positions recovered. Veto ordinal 2 retried start 4 on the original
+pair with four attempts, three publications, two stores and 96 modeled
+block steps including checks. Corrupting the second arrival separately
+in the compact update and the original retry caused `inconsistent_replay`
+in each test. Stale and stride-suffixed offers fell back to compact direct.
+Same-tick disable/enable and revert/add/enable both forced a fresh seed.
 
-| Work | Selected | Compact direct | Compact rolling | Excess over best fixed |
-| --- | ---: | ---: | ---: | ---: |
-| Five dense, no offer | 306 | 306 | 244 | 62 |
-| Five dense, always enabled | 249 | 306 | 244 | 5 |
-| Disable at 2, enable at 3 | 286 | 306 | 244 | 42 |
-| Same with veto at 4 | 352 | 373 | 310 | 42 |
-| Nine, zero adjacent pairs | 572 | 550 | 568 | 22 |
-| Nine, one adjacent pair | 555 | 550 | 550 | 5 |
-| Nine, two adjacent pairs | 537 | 550 | 532 | 5 |
+| Work | Selected | Compact direct | Adjacent only | Strides 1 and 2 | Excess over best fixed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sample without offer | 184 | 184 | 190 | 166 | 18 |
+| Sample enabled | 171 | 184 | 190 | 166 | 5 |
+| Enabled with veto 2 | 237 | 251 | 256 | 232 | 5 |
+| Six windows, zero reusable steps | 383 | 367 | 379 | 379 | 16 |
+| Six windows, one stride of two | 372 | 367 | 379 | 367 | 5 |
+| Six windows, two strides of two | 360 | 367 | 379 | 355 | 5 |
 
-The last three trials hold the 24 samples and nine publications fixed.
-One adjacent pair saves 18 units, exactly covering nine probes and
-nine stores. With continuous activation each isolated start trades
-a store for a lookahead at equal weight. Seeding also costs a lookahead.
-**No adaptive advantage** under these [weights](os/ROLL.md#execution-and-costs).
-The crossover concerns only the fixed alternatives.
+The last three rows use `roll.crossover.samples` and
+`roll.crossover.stride_two`. One stride-two update saves four compact
+evaluations worth 12 units, covering six probes and six stores. The
+enabled sample beats compact direct by 13 but loses five to fixed
+stride two, including one offer check, three actions and one lookahead.
+**No net adaptive advantage** in these trials. All six fixed rows
+include the same direct original checks, dispatch and veto rules.
+The [weights](os/ROLL.md#execution-and-costs) model operations.
 
-GNU time observations for the documented launcher included temporary
-imports, Lean checks, replay and output. No offer, synthetic offer,
-final veto and width 7 gave exits 0, 0, 1, 1, elapsed 12.26, 11.88,
-11.84, 11.62 s and peak RSS 667360, 655112, 662044, 670880 KiB.
-Veto 5 exited 2 with no plan. One saved start and count, 12 block bytes,
-up to 256 packed sample bytes and 57 start bytes are payload bounds.
-No guest boot, RAM, image, speed, persistent reuse, inference, deployment
-or full gate. Only the restricted fresh block has a cited local proof.
+GNU time on the launcher including imports, checking, replay and output
+gave exits 0, 0, 1 for no offer, synthetic offer and final veto. Single
+observations were 12.25, 12.58, 12.57 seconds and 670008, 671696, 661608
+KiB peak host RSS. The two RV64 blocks total 12 bytes. The packed input
+bounds remain 256 sample bytes and 57 start bytes. At most 58 attempts
+and 1,856 modeled block steps per trial. Only the fresh block has a
+cited local proof. No proof of intent, replay, recovery or cost. No guest
+boot, image or RAM measurement, persistent reuse, model run, full gate
+or deployment.
 
-**Runtime handoff.** The supplied Runtime `5832ae77` and Research
-`b2d14246` summaries informed the replay. Their changes are separate.
-Replay `roll.crossover` with the same checks and compare retired
-instructions, image bytes and peak RAM for all three strategies. Check
-the staged fixture with a private final retry separately. Confirm the
-request ordinal and start offset before considering interchange.
-Research should connect gap invalidation and a fresh seed to the
-single-publication result before extending coverage to this lifecycle.
+**Runtime handoff.** The supplied Runtime `e3be89e4` and Research
+`20f728e9` reports describe separate work. Replay `roll.stride_two`
+with veto ordinal 2 and compare retired instructions, image bytes and
+peak RAM across the three six-window profiles, including the cost of
+testing both strides. Check the fixed tie before selecting a guest
+policy. Research should relate the one-pair invariant to same-tick
+reactivation and a private original retry across mixed strides 1, 2
+and larger gaps.
+
+## Earlier adjacent windows
+
+2026-12-15 · [PostgreSQL 18 moving aggregates](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+requires exact removal or restart. [SQLite window callbacks](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+separate observation from mutation. The staged fixture still publishes
+4, 4, 3, 3, 2 at 286 versus 244 fixed and 352 versus 310 with veto 4.
+All five veto positions recovered. Nine windows with zero, one and two
+adjacent steps cost fixed rolling 568, 550 and 532 against direct 550.
+The earlier adjacent-only selection cost 572, 555 and 537. The same
+starts now cost 477, 484 and 478 using stride two. The old miss and tie
+controls still run with the larger gaps widened to three or more.
 
 ## Earlier FAIR 2 replay
 

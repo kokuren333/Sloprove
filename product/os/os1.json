@@ -33,14 +33,27 @@
       "max_controls": 8,
       "max_control_bytes": 79,
       "max_saved_counts": 1,
+      "max_reuse_stride": 2,
+      "max_update_calls": 4,
       "max_attempts": 58,
       "max_block_steps": 1856,
-      "max_fixed_rows": 4
+      "max_fixed_rows": 6
+    },
+    "stride_two": {
+      "args": ["roll", "00000004", "7", "6,6,7,7,7,7,7,7,7,7,6,6", "0,2,4", "0add,0enable,3revert"],
+      "proposal": "os1:00000004:COUNT_LT:7:ROLL:8",
+      "counts": [2, 0, 2],
+      "calls": [8, 4, 4],
+      "veto": 2
     },
     "crossover": {
       "samples": "-8,-1,0,6,7,8,9,10,5,11,6,7,-8,-1,0,6,7,8,9,10,5,11,6,7",
       "controls": "0add,0enable,9revert",
-      "starts": ["0,2,4,6,8,10,12,14,16", "0,1,4,6,8,10,12,14,16", "0,1,2,6,8,10,12,14,16"]
+      "starts": ["0,2,4,6,8,10,12,14,16", "0,1,4,6,8,10,12,14,16", "0,1,2,6,8,10,12,14,16"],
+      "stride_two": {
+        "controls": "0add,0enable,6revert",
+        "starts": ["0,3,6,9,12,15", "0,2,6,9,12,15", "0,2,4,9,12,15"]
+      }
     },
     "fixture": {
       "args": ["roll", "00000003", "7", "-8,-1,0,6,7,8,9,10,5,11,6,7", "all", "0add,0enable,2disable,3enable,5revert"],

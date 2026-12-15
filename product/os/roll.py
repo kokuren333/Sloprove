@@ -7,6 +7,7 @@ from typing import Tuple
 from lifecycle import TRANSITIONS, parse_controls
 
 WIDTH = 8
+MAX_STRIDE = 2
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ def requirement(generation, cut, samples, work, controls):
 
 
 def replay(pin, blocks, veto, policy, block="compact", offered=False):
+    stride_limit = {"direct": 0, "rolling": 1, "stride2": MAX_STRIDE,
+                    "adaptive": MAX_STRIDE}[policy]
     costs = dict(admission=1 + int(offered), lifecycle=0, dispatch=0, lookup=0,
                  decisions=0, probes=0, stores=0, loads=0, block_steps=0,
                  arithmetic=0, checks=0, recovery=0, commits=0, yields=0)
@@ -73,8 +76,12 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
     def attempt(start, mode, name):
         bits = blocks["compact_bits" if name == "compact" else "pair_bits"]
         if mode == "update":
-            value = cache[1] - bits[start - 1] + bits[start + WIDTH - 1]
-            calls = 2
+            previous, value = cache
+            for i in range(previous, start):
+                value -= bits[i]
+            for i in range(previous + WIDTH, start + WIDTH):
+                value += bits[i]
+            calls = 2 * (start - previous)
         else:
             value = sum(bits[start:start + WIDTH])
             calls = WIDTH
@@ -86,26 +93,26 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
         costs["checks"] += 1
         if value != blocks["counts"][start]:
             raise ValueError("inconsistent_replay")
-        return value
+        return value, calls
 
     for tick, start in enumerate(pin.starts):
         boundary(tick)
         costs["dispatch"] += 1
         mode = "direct"
-        if retry is None and (policy == "rolling" or state == "active"):
+        if retry is None and stride_limit and (policy != "adaptive" or state == "active"):
             costs["probes"] += 1
-            if cache is not None and cache[0] + 1 == start:
+            if cache is not None and 1 <= start - cache[0] <= stride_limit:
                 mode = "update"
-            elif policy == "rolling":
+            elif policy != "adaptive":
                 mode = "seed"
             else:
                 # Only inspect the next pinned request. No future veto knowledge.
                 costs["decisions"] += 1
-                if tick + 1 < len(pin.starts) and pin.starts[tick + 1] == start + 1:
+                if tick + 1 < len(pin.starts) and 1 <= pin.starts[tick + 1] - start <= stride_limit:
                     mode = "seed"
         name = block if retry is None else "original"
-        value = attempt(start, mode, name)
-        row = dict(start=start, state=state, mode=mode, block=name, veto=tick == veto)
+        value, calls = attempt(start, mode, name)
+        row = dict(start=start, state=state, mode=mode, calls=calls, block=name, veto=tick == veto)
         if tick == veto:
             events.append(["rollback", tick])
             costs["recovery"] += 1
@@ -115,7 +122,7 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
                 costs["lifecycle"] += 1
             cache = None
             retry = dict(tick=len(counts), start=start, block="original")
-            value = attempt(start, "direct", "original")
+            value, _ = attempt(start, "direct", "original")
         # Only the surviving attempt can publish or replace the saved count.
         if mode != "direct" and retry is None:
             cache = (start, value)
@@ -142,6 +149,8 @@ def compare(pin, blocks, extension, veto, offered):
     selected = replay(pin, blocks, veto, "adaptive" if extension else "direct", offered=offered)
     fixed = [replay(pin, blocks, veto, policy, block)
              for block in ("compact", "original") for policy in ("direct", "rolling")]
+    # Preserve the original row order and tie breaking.
+    fixed.extend(replay(pin, blocks, veto, "stride2", block) for block in ("compact", "original"))
     best = min(fixed, key=lambda row: row["units"])
     return dict(selected=selected, fixed=fixed, best_fixed=best,
                 delta_units=selected["units"] - best["units"])
