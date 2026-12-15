@@ -1,7 +1,7 @@
 {
   "version": 1,
   "date": "2026-12-15",
-  "scope": "Host only, fixed synthetic binary eligibility and typed predicate replay",
+  "scope": "Host only, bounded local completion capture, fixed synthetic binary eligibility and typed predicate replay",
   "smoke": "python3 -B ai-harness/smoke.py",
   "paired": "python3 -B ai-harness/smoke.py --model",
   "lean": {
@@ -77,6 +77,18 @@
     "predicate_positive_per_format": 7,
     "predicate_refusals": {"wrong_intent": 2, "invalid": 5, "recovered": 7},
     "predicate_invalid_framing": 7,
+    "capture": {
+      "fixture": "ai-harness/capture_controls.py",
+      "accepted_transport": ["both exact limits", "fragmented marker with interleaved diagnostics"],
+      "process_refusals": ["stdout plus one", "stderr plus one", "timeout before EOF", "timeout after EOF", "nonzero exit"],
+      "framing_refusals": ["incomplete marker", "trailing byte"],
+      "timeout_seconds": {"stall": 0.5, "other": 3},
+      "oversize_counter_controls": 2,
+      "independent_replays_at_seven": 7,
+      "correct_proposals_at_seven_on_failure": 0,
+      "fallbacks": 7,
+      "alerts_per_recovery": 4
+    },
     "predicate_recheck": ["wrong intent", "changed bytes", "changed source"],
     "predicate_bounds": ["i32 extremes", "i32 overflow", "mask overflow", "wrong operand type"]
   },
@@ -92,9 +104,42 @@
     "seed": 42,
     "max_predictions": {"binary": 2, "predicate": 48, "tokenizer_probe": 1},
     "timeout_seconds_per_call": 15,
+    "capture": {
+      "stdout_max_bytes_including_framing": 65,
+      "predicate_end_marker_bytes": 17,
+      "stderr_max_bytes": 655360,
+      "max_read_bytes": 16384,
+      "overflow_probe_bytes_per_stream": 1,
+      "deadline": "one monotonic deadline through both EOFs and direct child exit",
+      "failure": "discard both streams, null token counts, report process error",
+      "scope": "retained pipe payload only, excludes process memory and cleanup latency"
+    },
     "calls": 65,
     "calls_by_task": {"binary": 34, "predicate": 28, "tokenizer_probe": 3},
     "model_retries": 0,
+    "capture_comparison": {
+      "real_calls_per_run": 65,
+      "before_max_bytes": {"stdout": 51, "stderr": 509678},
+      "parent_cpu_us_around_complete": {"before": 3470612, "after": 3585981, "delta": 115369},
+      "wall_us_in_main": {"before": 67947540, "after_with_new_controls": 74329090},
+      "oracle_and_controls_us": {"before": 19153013, "after": 25762387},
+      "scope": "one instrumented pair, includes launch and parsing, no causal timing inference"
+    },
+    "paired_run": {
+      "wall_us_in_main": 77143906,
+      "oracle_and_controls_us": 26503760,
+      "model_preflight_us": 343687,
+      "max_child_rss_kib_linux": 610292,
+      "all_input_tokens": 3121,
+      "all_sampled_tokens": 584,
+      "process_errors": 0,
+      "unattributed_stream_fd_warnings": 3,
+      "held_out": {
+        "deterministic": {"correct": 9, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0},
+        "baseline": {"correct": 1, "rejected": 8, "unsafe": 4, "fallback": 8, "input": 580, "sampled": 18},
+        "concise": {"correct": 3, "rejected": 6, "unsafe": 3, "fallback": 6, "input": 301, "sampled": 18}
+      }
+    },
     "predicate_measurements": {
       "canonical_tokens": {"compact": 84, "explicit": 137},
       "deterministic": {"correct": 7, "rejected": 0, "fallback": 0, "input": 0, "sampled": 0},
@@ -104,5 +149,5 @@
       "short_explicit": {"correct": 1, "rejected": 6, "fallback": 6, "input": 112, "sampled": 170}
     }
   },
-  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "fixture checks", "composition", "recovery", "timing", "guest and hardware"]
+  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "process and pipe handling", "fixture checks", "composition", "recovery", "timing", "guest and hardware"]
 }

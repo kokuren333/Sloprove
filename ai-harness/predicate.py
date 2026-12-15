@@ -4,7 +4,7 @@ import re
 from time import perf_counter_ns
 
 from oracle import LANE, STREAM, check
-from proposer import complete, token_counts
+from proposer import END, complete, token_counts
 
 CUTS = (-64, -23, -1, 0, 7, 12, 63)
 FORMS = {
@@ -12,8 +12,6 @@ FORMS = {
     "explicit": ("1:i32->bool:lt(var(0),litInt(", "))"),
 }
 LIMIT = 48
-# The pinned completion executable appends this framing on EOS.
-END = b" [end of text]\n\n\n"
 
 
 def source(style, k):
@@ -43,15 +41,19 @@ def source_tokens(command):
     # A final EOS token would stop this completion build before prompt evaluation.
     sep = "<|im_start|>"
     counts = {}
+    errors = 0
     for style in ("empty", *FORMS):
         texts = [source(style, k) if style != "empty" else "" for k in CUTS]
         _, n, sampled, error = complete(command, sep + sep.join(texts) + sep, 1)
-        check(not error and n is not None and sampled == 1, "missing tokenizer diagnostics")
+        errors += error or n is None or sampled != 1
         counts[style] = n
     overhead = counts["empty"]
-    check(overhead in (8, 9), "unexpected special token handling")
-    return {"canonical_tokens": {s: counts[s] - overhead for s in FORMS},
-            "input_tokens": sum(counts.values()), "output_tokens": len(counts),
+    if not errors and overhead not in (8, 9):
+        errors += 1
+    # Still run the oracle on probe failure. The launcher reports an incomplete trial.
+    return {"canonical_tokens": {s: None if errors else counts[s] - overhead for s in FORMS},
+            "input_tokens": None if errors else sum(counts.values()),
+            "output_tokens": None if errors else len(counts), "errors": errors,
             "wall_us": (perf_counter_ns() - start) // 1000}
 
 

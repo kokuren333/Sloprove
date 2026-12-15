@@ -5,6 +5,7 @@ import json
 import resource
 from time import perf_counter_ns
 
+from capture_controls import capture_controls
 from oracle import HELD_OUT, ORIGINAL, STREAM, check, lean_fixture, oracle
 from predicate import CUTS, FORMS, evaluate, predicate_controls, propose, source_tokens
 from proposer import deterministic, digit, envelope, infer, local_command, prompt, token_counts
@@ -169,7 +170,8 @@ def main():
             expected = "refuse" if fuel < 2 else ("keep" if live else "replace")
             check(verdict == expected, "unexpected Lean decision")
         report = {"invalid_controls": controls(decisions, blocks),
-                  "predicate_refusals": predicate_controls(lean)}
+                  "predicate_refusals": predicate_controls(lean),
+                  "capture": capture_controls(lean)}
         before = perf_counter_ns()
         predicates = {name: evaluate(lean, style, batch, args.model)
                       for name, (style, batch) in batches.items()}
@@ -181,6 +183,8 @@ def main():
         report["oracle_and_controls_us"] = (before - setup + perf_counter_ns() - after) // 1000
         report["model_preflight_us"] = (ready - start) // 1000
     errors = sum(arm["errors"] for arm in predicates.values())
+    if args.model:
+        errors += calibration["errors"]
     styles = ("deterministic", "baseline", "concise") if args.model else ("deterministic",)
     for name, cases in (("original", ORIGINAL), ("held_out", HELD_OUT)):
         results = report[name] = {}
