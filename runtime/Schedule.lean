@@ -189,6 +189,141 @@ theorem reseed_slideTwo (s : Committed) (credit : s.cursor + 2 ≤ 16) (pos : Na
   simp [attempt, eq]
   omega
 
+-- Model two independent seeds at completed dispatches. A valid seed
+-- refers to that job's last committed position and count. Staging is
+-- assumed here. A successful undo consumes the one saved setting.
+structure Live where
+  active : Bool
+  undo : Option Bool
+  committed : Bool → Committed
+  seeded : Bool → Bool
+
+def changeRoll (s : Live) (request : Option Bool) (trialOK : Bool) : Live :=
+  let next := request.getD (s.undo.getD s.active)
+  if next == s.active || (next && !trialOK) then s
+  else ⟨next, if request.isSome then some s.active else none, s.committed, fun _ => false⟩
+
+theorem disable_clears (s : Live) (on : s.active = true) :
+    changeRoll s (some false) true =
+      ⟨false, some true, s.committed, fun _ => false⟩ := by
+  simp [changeRoll, on]
+
+theorem restore_after_failure (s : Live) (off : s.active = false) (undo : s.undo = some true) :
+    let failed := changeRoll s (some true) false
+    let restored := changeRoll failed none true
+    failed = s ∧ restored = ⟨true, none, s.committed, fun _ => false⟩ ∧
+      changeRoll restored none true = restored := by
+  simp [changeRoll, off, undo]
+
+-- Full recomputation after a boundary and on retry. The checking
+-- step also handles an arbitrary bad fast result on a seeded job.
+def proposal (s : Live) (job : Bool) (xs : Batch) (fast : Int) : Int :=
+  if s.active && s.seeded job then fast else (xs.map mask.value).sum
+
+def publish (s : Live) (job : Bool) (pos : Nat) (xs : Batch) (fast : Int)
+    (veto suspend : Bool) : Live :=
+  let n := proposal s job xs fast
+  let first := attempt (s.committed job) pos xs n veto
+  let final := if veto || n != alerts xs then
+      attempt first pos xs (xs.map mask.value).sum false else first
+  { s with
+    committed := fun j => if j = job then final else s.committed j
+    seeded := fun j => if j = job then s.active && !suspend else s.seeded j }
+
+theorem publish_checked (s : Live) (job : Bool) (pos : Nat) (xs : Batch)
+    (fast : Int) (veto suspend : Bool) (credit : (s.committed job).cursor < 16) :
+    let t := publish s job pos xs fast veto suspend
+    t.committed job = ⟨(s.committed job).cursor + 1, pos, alerts xs⟩ ∧
+      16 - (t.committed job).cursor + 1 = 16 - (s.committed job).cursor ∧
+      t.seeded job = (s.active && !suspend) ∧
+      t.committed (!job) = s.committed (!job) ∧ t.seeded (!job) = s.seeded (!job) := by
+  have diff : (!job) ≠ job := by cases job <;> decide
+  by_cases h : proposal s job xs fast = alerts xs
+  · cases veto <;> simp [publish, attempt, diff, h, batch_value] <;> omega
+  · simp [publish, attempt, diff, h, batch_value]
+    omega
+
+theorem off_preserved (s : Live) (off : s.active = false) (cold : ∀ j, s.seeded j = false)
+    (job : Bool) (pos : Nat) (xs : Batch) (fast : Int) (veto suspend : Bool) :
+    let t := publish s job pos xs fast veto suspend
+    t.active = false ∧ t.undo = s.undo ∧ ∀ j, t.seeded j = false := by
+  simp [publish, off, cold]
+
+-- The stream at a given job and position is immutable. The cache need
+-- not say anything about an invalid entry, even if its count looks right.
+def cacheOK (window : Bool → Nat → Batch) (s : Live) : Prop :=
+  ∀ j, s.seeded j = true →
+    let record := s.committed j
+    s.active = true ∧ 0 < record.cursor ∧ record.cursor ≤ 16 ∧
+      record.count = alerts (window j record.position)
+
+theorem change_cacheOK {window : Bool → Nat → Batch} {s : Live} (h : cacheOK window s)
+    (request : Option Bool) (trialOK : Bool) :
+    cacheOK window (changeRoll s request trialOK) := by
+  unfold changeRoll
+  dsimp only
+  split
+  · exact h
+  · simp [cacheOK]
+
+theorem publish_cacheOK {window : Bool → Nat → Batch} {s : Live} (h : cacheOK window s)
+    (job : Bool) (pos : Nat) (fast : Int) (veto suspend : Bool)
+    (credit : (s.committed job).cursor < 16) :
+    cacheOK window (publish s job pos (window job pos) fast veto suspend) := by
+  obtain ⟨value, _, seed, other, peer⟩ :=
+    publish_checked s job pos (window job pos) fast veto suspend credit
+  intro j seeded
+  have casesJob : j = job ∨ j = (!job) := by cases j <;> cases job <;> decide
+  rcases casesJob with rfl | rfl
+  · rw [seed, Bool.and_eq_true] at seeded
+    rw [value]
+    exact ⟨seeded.1, Nat.zero_lt_succ _, credit, rfl⟩
+  · rw [peer] at seeded
+    rw [other]
+    exact h _ seeded
+
+open Recompile.RV64 in
+-- Each call starts fresh. Discard scratch and sum only the returned a0.
+def blockSum (f : Form) (scratch : Reg) (xs : Batch) : Option Int := do
+  let bits ← xs.mapM fun x => do
+    let (a, _, _) ← exec (emit mask f) (cost f) (word x) scratch
+    return a.toInt
+  return bits.sum
+
+open Recompile.RV64 in
+theorem blockSum_exact (f : Form) (scratch : Reg) (xs : Batch)
+    (signed : ∀ x ∈ xs, -128 ≤ x ∧ x < 128) :
+    blockSum f scratch xs = some (alerts xs) := by
+  have bits : (xs.mapM fun x => do
+      let (a, _, _) ← exec (emit mask f) (cost f) (word x) scratch
+      return a.toInt) = some (xs.map mask.value) := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      have bounds := signed x (by simp)
+      have step := AxiomProofs.Recompile.RV64.exec_emit mask f x
+        (by omega) (by omega) scratch 0
+      have bit : (word (mask.value x)).toInt = mask.value x := by
+        rw [AxiomProofs.Recompile.Mask.value_eq]
+        split <;> decide
+      rw [Nat.zero_add] at step
+      rw [List.mapM_cons, step, ih (fun y hy => signed y (by simp [hy]))]
+      simp [bit]
+  rw [blockSum, bits]
+  simp [batch_value]
+
+open Recompile.RV64 in
+theorem fresh_seed (s : Live) (on : s.active = true) (job : Bool)
+    (cold : s.seeded job = false) (credit : (s.committed job).cursor < 16)
+    (pos : Nat) (xs : Batch) (signed : ∀ x ∈ xs, -128 ≤ x ∧ x < 128)
+    (stale : Int) (scratch : Reg) (veto : Bool) :
+    let t := publish s job pos xs stale veto false
+    blockSum .single scratch xs = some (proposal s job xs stale) ∧
+      blockSum .pair scratch xs = some (t.committed job).count ∧
+      t.seeded job = true ∧ t.seeded (!job) = s.seeded (!job) := by
+  obtain ⟨value, _, seed, _, peer⟩ := publish_checked s job pos xs stale veto false credit
+  simp [blockSum_exact _ _ _ signed, proposal, cold, batch_value, value, seed, on, peer]
+
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []
   | [], _ :: _ | _ :: _, [] => none

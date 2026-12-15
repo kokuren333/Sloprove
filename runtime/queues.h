@@ -50,6 +50,7 @@ static int trial_schedule(int inject) {
 static struct {
     unsigned commits, dispatches, switches, peak, at_limit, retries, low;
     unsigned slides[2], doubles[2];
+    unsigned transitions[3];
     char retried, log[3*WORK+1];
 } replay;
 
@@ -145,8 +146,30 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
     ++replay.commits;
 }
 
+/* Only at dispatch boundaries. While off, resume=WINDOWS prevents
+   even full publications from seeding either job. The failed probe
+   must preserve the undo target established by the disable. */
+static void transition(Cache cache[2]) {
+    unsigned n=replay.commits;
+    if(n!=12 && n!=14 && n!=16) return;
+    U start=counter();
+    if(n!=12) require(!cache[0].adjacent && !cache[1].adjacent &&
+                      cache[0].resume==WINDOWS && cache[1].resume==WINDOWS);
+    const char *status=change(&rolling,n==12 ? '-' : n==14 ? '!' : 'r');
+    if(n==14) {
+        require(status==trial_failed);
+    } else {
+        cache[0]=cache[1]=(Cache){.resume=n==12 ? WINDOWS : 0};
+    }
+    require(rolling.staged && rolling.active==(n==16) &&
+            rolling.can_revert==(n!=16) && (n==16 || rolling.previous));
+    replay.transitions[(n-12)/2]=counter()-start;
+}
+
 /* fault is an A ordinal or WINDOWS for a clean replay. */
 static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigned plan) {
+    int lifecycle=profile=='l';
+    if(lifecycle) profile='p';
     unsigned next[2]={0,0}, released[2]={8,0};
     Cache cache[2]={0};
     if(!(plan&ROLL_A)) cache[0].resume=WINDOWS;
@@ -156,6 +179,7 @@ static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigne
     replay.peak=replay.at_limit=replay.retries=replay.low=0;
     replay.slides[0]=replay.slides[1]=0;
     replay.doubles[0]=replay.doubles[1]=0;
+    replay.transitions[0]=replay.transitions[1]=replay.transitions[2]=0;
     replay.retried='-';
     while(replay.commits<WORK) {
         if(next[job]==released[job]) job^=1;
@@ -178,7 +202,12 @@ static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigne
             ++next[job];
             switch(replay.commits) {
             case 5: released[1]=4; break;
-            case 12: released[0]=16; released[1]=12; break;
+            case 12:
+                released[0]=16; released[1]=12;
+                /* B still has two slots in this grant. Yield on release
+                   for both the lifecycle replay and its fixed controls. */
+                if(lifecycle) q=0;
+                break;
             case 28: released[1]=16; break;
             }
             if(wait==GAP) {
@@ -186,6 +215,7 @@ static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigne
                 break;
             }
         }
+        if(lifecycle && (plan&ADAPT)) transition(cache);
         job=peer;
     }
     replay.log[3*WORK]=0;
@@ -199,6 +229,11 @@ static void show_queues(unsigned char cmd, unsigned char mode) {
         put(mode);
         say(" slides="); num(replay.slides[0]); put(','); num(replay.slides[1]);
         say(" doubles="); num(replay.doubles[0]); put(','); num(replay.doubles[1]);
+        if(cmd=='l') {
+            say(" X12="); num(replay.transitions[0]);
+            say(" Z14="); num(replay.transitions[1]);
+            say(" U16="); num(replay.transitions[2]);
+        }
     }
     say(" trace="); say(replay.log);
     say(" dispatches="); num(replay.dispatches);

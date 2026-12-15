@@ -110,9 +110,11 @@ __attribute__((noinline)) static U run(unsigned hint, int rollback) {
     return elapsed;
 }
 #ifdef CONSOLE
+static const char trial_failed[]="trial failed";
+static const char *change(Extension *slot, unsigned char cmd);
 #include "queues.h"
 
-/* Only called between runs. Trial calls have no scheduler effects.
+/* Between runs or at a completed dispatch. Trials have no scheduler effects.
    A failed trial leaves both the active and undo slots untouched. */
 static const char *change(Extension *slot, unsigned char cmd) {
     unsigned char next;
@@ -130,9 +132,9 @@ static const char *change(Extension *slot, unsigned char cmd) {
         if(!eligible(next,0,2)) return "refused";
         long below=compact(6), edge=compact(7);
         if(slot==&monitor && cmd=='!') edge=1; /* simulate a failed activation probe */
-        if(slot==&scheduler && !trial_schedule(cmd=='!')) return "trial failed";
-        if(slot==&rolling && !trial_roll(cmd=='!')) return "trial failed";
-        if(below!=1 || edge!=0) return "trial failed";
+        if(slot==&scheduler && !trial_schedule(cmd=='!')) return trial_failed;
+        if(slot==&rolling && !trial_roll(cmd=='!')) return trial_failed;
+        if(below!=1 || edge!=0) return trial_failed;
     }
     slot->previous=slot->active;
     slot->can_revert=cmd!='r';
@@ -171,7 +173,7 @@ static const char *stage(Extension *slot, U *start) {
         else suffix=0;
     }
 }
-/* Two-byte workload controls never alter staged settings. */
+/* The lifecycle replay requires an active option and consumes its undo. */
 static const char *compare_windows(unsigned char profile, unsigned char mode) {
     unsigned plan, fault=WINDOWS;
     if(mode>='0' && mode<='6') {
@@ -191,6 +193,7 @@ static const char *compare_windows(unsigned char profile, unsigned char mode) {
     case 'r': plan=rolling.active ? BOTH|TWO|ADAPT : FULL; break;
     default: return "refused";
     }
+    if(profile=='l' && (mode=='w' || mode=='r') && !rolling.active) return "refused";
     run_queues(4,fault,profile,plan);
     return 0;
 }
@@ -201,6 +204,7 @@ static void console(void) {
         "w queues / 1,2,4 fixed / W,J,K,L same with final credit veto\n"
         "c v1 ROLL 8 + Enter / C enable / X disable / U revert / Z fail trial\n"
         "d dense,g doubles,m mixed,p phases,t isolated,u paired,j jumps + policy key\n"
+        "l phases yield at 12 / active w,r run X12 Z14 U16\n"
         "f full,a A,b B,i both,e both strides,w adaptive,r adaptive both strides\n"
         "uppercase corrupts H / 0123456 for fabiewr corrupt P / fixed quantum 4\n");
     for (;;) {
@@ -231,7 +235,7 @@ static void console(void) {
         } else if(cmd=='C' || cmd=='X' || cmd=='U' || cmd=='Z') {
             slot=&rolling;
             result=change(slot,cmd=='C' ? '+' : cmd=='X' ? '-' : cmd=='U' ? 'r' : '!');
-        } else if(cmd=='d' || cmd=='g' || cmd=='m' || cmd=='p' || cmd=='t' || cmd=='u' || cmd=='j') {
+        } else if(cmd=='d' || cmd=='g' || cmd=='m' || cmd=='p' || cmd=='t' || cmd=='u' || cmd=='j' || cmd=='l') {
             slot=&rolling;
             mode=argument(&start);
             result=compare_windows(cmd,mode);

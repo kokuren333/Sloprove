@@ -20,7 +20,7 @@ def check(ok, why):
         raise RuntimeError(why)
 
 
-def console_trace(cmd, cases):
+def console_trace(cmd, cases, *, transitions=None):
     data = "".join(keys for keys, _, _ in cases) + "q"
     trace = sp.check_output(cmd, input=data.encode("ascii"), timeout=12).decode()
     print(trace, end="")
@@ -35,6 +35,17 @@ def console_trace(cmd, cases):
             result = f"{keys} checksum=4320 vetoes={vetoes} low={12*active} commits=32"
         expected = f"{result} active={active} staged={staged} undo={undo}"
         reply, _, retired = line.rstrip("\n").partition(" retired=")
+        if keys[0] == "l" and result != "refused":
+            times = re.search(r" X12=(\d+) Z14=(\d+) U16=(\d+) trace=", reply)
+            check(times, "missing lifecycle counters")
+            edges = tuple(map(int, times.groups()))
+            if keys[1].lower() in "wr56":
+                check(min(edges) > 0 and sum(edges) < int(retired), "missing transition")
+            else:
+                check(edges == (0, 0, 0), "fixed policy changed the extension")
+            if transitions is not None:
+                transitions.append(edges)
+            reply = reply[:times.start()] + " trace=" + reply[times.end():]
         check(reply == expected and retired.isdecimal() and int(retired) > 0,
               f"after {keys!r} expected {expected!r}, got {line!r}")
         costs.append(int(retired))
@@ -84,7 +95,7 @@ def test_console(cmd):
     print("adaptive minus fixed", totals[0] - totals[1])
 
 
-def queue_result(key, counts, active, monitored, *, fault="-"):
+def queue_result(key, counts, active, monitored, *, fault="-", lifecycle=False):
     """Predict each publication from release times and per-job FIFO order."""
     fixed = {"1": 1, "2": 2, "4": 4, "J": 1, "K": 2, "L": 4}.get(key)
     if fixed is None and not active:
@@ -100,12 +111,15 @@ def queue_result(key, counts, active, monitored, *, fault="-"):
         depth = [sum(start <= t for start in times) - n
                  for times, n in zip(releases, done)]
         tag = 0
-        if not remaining or not depth[job] or waits[1-job] == 2:
+        if not remaining or not depth[job] or waits[1-job] == 2 or (lifecycle and t == 12):
             if t and depth[1-job]:
                 job = 1-job
                 switches += 1
             tag = remaining = fixed or (4, 1, 2)[min(2, depth[1-job])]
             dispatches += 1
+        if lifecycle and t in (12, 14, 16):
+            cursors = {12: [8, 4], 14: [10, 4], 16: [10, 6]}
+            check(tag == 4 and done == cursors[t], "wrong lifecycle boundary")
         check(depth[job] > 0, "service before release")
         at_limit += waits[job] == 2
         waits[job] = 0
@@ -183,7 +197,8 @@ def rolling_result(keys, counts, state, monitored=True):
         "t": [isolated, isolated], "u": [paired, paired],
         "j": [[0, 3, 6, 9, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30],
               [0, 2, 4, 6, 8, 10, 12, 14, 15, 16, 17, 18, 21, 24, 27, 30]],
-    }[keys[0]]
+    }["p" if keys[0] == "l" else keys[0]]
+    lifecycle = keys[0] == "l"
     final = keys[1].isdigit()
     mode = POLICIES[int(keys[1])] if final else keys[1].lower()
     fault = "P" if final else "H" if keys[1].isupper() else "-"
@@ -197,16 +212,24 @@ def rolling_result(keys, counts, state, monitored=True):
         if mode in "wr" and state[0]:
             # A pair of unsupported strides suppresses reuse through
             # the next seed. Derive intervals from the input alone.
-            seed = 0
-            for i in range(2, 16):
-                if i >= seed + 2 and min(strides[i-1:i+1]) > limit:
-                    seed = 8 if i < 8 else 16
-                    hits = [k for k in hits if k < i or k > seed]
+            # A has published eight, B four at disable. Each completes
+            # two more while off. The next enabled interval starts cold.
+            off = (8, 4)[job]
+            intervals = [(0, off), (off + 2, 16)] if lifecycle else [(0, 16)]
+            eligible = []
+            for start, stop in intervals:
+                seed = start
+                for i in range(start + 1, stop):
+                    if i >= seed + 2 and min(strides[i-1:i+1]) > limit:
+                        seed = 8 if i < 8 else 16
+                    if i > seed and i in hits:
+                        eligible.append(i)
+            hits = eligible
         elif mode not in ("i", "e", "ab"[job]):
             hits = []
         slides.append(sum(1 << i for i in hits if strides[i] == 1))
         doubles.append(sum(1 << i for i in hits if strides[i] == 2))
-    trace = queue_result("4", expected, False, monitored, fault=fault)
+    trace = queue_result("4", expected, False, monitored, fault=fault, lifecycle=lifecycle)
     return (keys, f"{keys} slides={slides[0]},{slides[1]}"
             f" doubles={doubles[0]},{doubles[1]}{trace[1:]}", state)
 
@@ -290,6 +313,44 @@ def test_rolling(cmd, counts):
             print(label, "best fixed", best, mode, "minus fixed", costs[mode] - costs[best])
         margins = [phases[mode][i] - min(phases[m][i] for m in FIXED) for i in range(16)]
         print("phase", mode, "minus best fixed", margins)
+
+    # Only an enabled option can start the scripted transitions. Check
+    # undo depth and independence from the monitor and scheduler slots.
+    console_trace(cmd, [
+        ("l6", "refused", empty), activate[0], ("lw", "refused", ready),
+        activate[1], ("l?", "refused", enabled), work("le", enabled, False),
+        ("X", "rolling off", disabled), ("lr", "refused", disabled),
+        ("U", "rolling on", restored), work("lR", restored, False),
+        ("U", "refused", restored), *monitor,
+        ("s v1 FAIR 2\n", "staged", ready), ("E", "scheduler on", enabled),
+        work("l6", restored), work("pr", restored), ("U", "refused", restored),
+        ("w", queue_result("w", counts, True, True), enabled), ("h", None, enabled),
+    ])
+
+    # Same changing starts, forced yield and final-credit fault. Also
+    # compare with uninterrupted static plans on those starts.
+    lifecycle, uninterrupted = {}, {}
+    for digit, mode in enumerate(POLICIES):
+        adaptive = mode in "wr"
+        setup = monitor + (activate if adaptive else [])
+        state = restored if adaptive else empty
+        keys = (mode, str(digit), mode)
+        edges = []
+        costs = console_trace(cmd, setup + [work("l" + k, state) for k in keys],
+                              transitions=edges)
+        check(costs[-3] == costs[-1] and edges[0] == edges[1] == edges[2],
+              "unstable lifecycle replay")
+        lifecycle[mode] = sum(costs)
+        print("lifecycle", mode, "setup", sum(costs[:-3]), "runs", costs[-3:],
+              "transitions per run", edges[0], "total", lifecycle[mode])
+        if not adaptive:
+            costs = console_trace(cmd, setup + [work("p" + k, state) for k in keys])
+            uninterrupted[mode] = sum(costs)
+            print("uninterrupted", mode, "runs", costs[-3:], "total", uninterrupted[mode])
+    for label, group in (("yield", lifecycle), ("uninterrupted", uninterrupted)):
+        best = min(FIXED, key=group.get)
+        print(label, "best fixed", best, "lifecycle w,r minus fixed",
+              [lifecycle[m] - group[best] for m in "wr"])
 
 
 def test(console=False, interactive=False):

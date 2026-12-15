@@ -18,12 +18,21 @@
       "Schedule.last_mismatch",
       "Schedule.rejected",
       "Schedule.retry_once",
+      "Schedule.disable_clears",
+      "Schedule.restore_after_failure",
+      "Schedule.publish_checked",
+      "Schedule.off_preserved",
+      "Schedule.change_cacheOK",
+      "Schedule.publish_cacheOK",
+      "Schedule.blockSum_exact",
+      "Schedule.fresh_seed",
       "Schedule.ordered_once",
       "Schedule.bounded_wait",
       "Schedule.guarded_step"
     ],
     "scope": "Complete per-job projections preserve ordered credit and alert pairs. The abstract two-job guard preserves the wait invariant for arbitrary job preferences.",
     "rolling_scope": "With an exact previous count, seven or six shared samples and signed byte changes, two or four fresh compact blocks give the next count in the abstract attempt model. The stride two residual is in [0,6], adjacent intermediates in [0,7] and final count in [0,8]. A fresh mask sum followed by a stride two update spends two available credits. Rejection preserves committed state. A mask sum retry after a final credit low bit mismatch exhausts the last credit exactly once.",
+    "lifecycle_scope": "Assume a staged option, supplied trial outcomes and immutable windows indexed by job and position. An abstract setting change or checked publication with credit preserves cacheOK. A valid seed denotes an active job with cursor in 1..16 and exact last committed count. Disable clears both seeds, off publications cannot seed, failed activation preserves undo and restoration consumes it. After restore the first unsuspended publication per job ignores stale data. Full sums of fresh single or pair blocks on signed bytes equal intent. Dispatch timing and C representation are outside the proof.",
     "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {
@@ -80,7 +89,18 @@
       "active_slots": 1,
       "undo_depth": 1,
       "persistent": false,
-      "profile_keys": ["d", "g", "m", "p", "t", "u", "j"],
+      "profile_keys": ["d", "g", "m", "p", "t", "u", "j", "l"],
+      "lifecycle": {
+        "profile": "l",
+        "starts_as": "p",
+        "yield_after_publications": 12,
+        "requires_active_for_modes": ["w", "r"],
+        "adaptive_actions_after_publications": {"12": "disable", "14": "fail activation", "16": "undo"},
+        "fixed_actions": [],
+        "first_reseed_ordinal_zero_based": [10, 6],
+        "transition_counter_bytes": 12,
+        "undo_available_after_restore": false
+      },
       "fixed_modes": ["f", "a", "b", "i", "e"],
       "adaptive_modes_when_enabled": ["w", "r"],
       "control_bytes": 2,
@@ -106,7 +126,7 @@
   },
   "unproved": [
     "guest", "linker", "monitor implementation", "hardware", "intent extraction",
-    "UART parser", "lifecycle and recovery", "C scheduler and its refinement",
+    "UART parser", "guest lifecycle and recovery", "C scheduler and its refinement",
     "arrival handling", "C cache validity and selection", "performance"
   ]
 }

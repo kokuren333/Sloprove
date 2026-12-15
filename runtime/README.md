@@ -11,6 +11,34 @@ python3 -B runtime/smoke.py
 python3 -B runtime/smoke.py --console
 ```
 
+## Change ROLL 8 while both jobs are running
+
+This offline example stages and enables the monitor and rolling option.
+It runs a changing-stride workload with a final-credit error, tries a
+second undo, then runs the fixed two-stride control with the same error.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCl6Ul4q' | python3 -B runtime/smoke.py --console
+```
+
+`l6` uses the two pinned streams below and a predetermined sequence.
+There is no UART read during a replay. The first 12 publications leave
+A at ordinal 8 and B at 4. B yields the last two slots of its grant
+when new work arrives. The next two dispatches each last two windows.
+
+| After publication | Action at dispatch end | Next work |
+| ---: | --- | --- |
+| 12 | Disable and clear both caches | A computes I and J in full without caching. |
+| 14 | Fail the activation trial and preserve undo | B computes e and f in full without caching. |
+| 16 | Recheck and restore the option, consuming undo | A seeds at K and B at g. Each can reuse only after its own seed. |
+
+Expect `slides=254,65024 doubles=63488,398`, `retried=P`, `low=12`,
+`commits=32` and `undo=0`. The following `U` is refused. The `X12`,
+`Z14` and `U16` counters measure the three actions inside `retired`.
+`l4` makes the same yield with no extension changes and reports zeros
+for all three. Use `p4` for the uninterrupted fixed control. Fixed
+two-stride reuse won both [comparisons](EVIDENCE.md).
+
 ## Compare rolling counts
 
 This offline replay enables monitoring and rolling counts, compares full
@@ -30,7 +58,8 @@ Send **two adjacent keys** per comparison. The first selects the starts
 of 16 eight-sample windows in each pinned 38-byte signed stream. Both
 start at zero. The second selects the policy. All comparisons use fixed
 quantum four, the releases and wait guard below, and the current monitor.
-They leave the scheduler and rolling settings unchanged.
+Only the adaptive `l` replay changes rolling history. Scheduler settings
+are preserved throughout.
 
 | First key | Stride between window starts |
 | --- | --- |
@@ -38,6 +67,7 @@ They leave the scheduler and rolling settings unchanged.
 | `g` | Two on both streams |
 | `m` | One on A, two on B |
 | `p` | A takes eight steps of one then seven of two. B takes eight of two then seven of one. |
+| `l` | Same starts as `p` with a yield at 12. Adaptive modes require active ROLL 8 and perform the three actions above. |
 | `t`, `u` | One except for steps of two at ordinals 4 and 12, or 3 and 4 respectively, counting from zero |
 | `j` | A takes four steps of three, four of one and seven of two. B reverses this sequence. |
 
@@ -108,7 +138,8 @@ Only the accepted window consumes credit or contributes a monitor event.
 Start with A. Prefer the peer at each dispatch if ready. Adaptive grants
 four windows when alone, one when the peer has a single window left and
 two otherwise. Every policy ends a dispatch at budget, empty queue or
-two commits while the peer waits, whichever comes first. Recheck arrivals
+two commits while the peer waits, whichever comes first. Profile `l`
+also yields at publication 12. Recheck arrivals
 after each publication, including inside a four-window dispatch. A gap
 counts intervening publications while continuously ready. It excludes
 private retries and makes no elapsed-time guarantee.
@@ -187,6 +218,12 @@ and `slideTwo_blocks` cover six shared samples and four fresh calls.
 `reseed_slideTwo` starts from an arbitrary stale count and a full sum.
 `rejected`, `retry_once` and `last_mismatch` cover the abstract cursor,
 position, count and credit, including a final low-bit error.
+`change_cacheOK` and `publish_cacheOK` preserve exact seeded counts
+for immutable per-job windows given a valid initial state and available
+credit. The model assumes staging and takes trial outcomes as inputs.
+`disable_clears`, `off_preserved` and `restore_after_failure` cover both
+seeds and undo. `fresh_seed` relates cold proposals and committed counts
+to sums of fresh RV64 block executions on signed bytes.
 Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.
