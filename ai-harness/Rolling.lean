@@ -8,7 +8,7 @@ namespace Rolling
 def permuted : List Int := [-2147483648, 7, -1, 8, 0, 2147483647, 6]
 
 inductive Fault where
-  | clean | third | both
+  | clean | third | both | swapThird | swapThirdFourth
 deriving BEq
 
 structure Trace where
@@ -16,6 +16,9 @@ structure Trace where
   singles : Nat := 0
   pairs : Nat := 0
   status : String := "direct"
+  -- Test observations, separate from the published counts. Windows start at one.
+  retried : List Nat := []
+  swaps : List (Nat × List Nat × List Nat × Nat) := []
 
 private def sample (bytes : Recompile.Wasm.Bytes) (fuel : Nat) (scratch : Reg)
     (x : Int) : Except String Nat := do
@@ -45,13 +48,20 @@ def run (offer prior : Artifact) (xs : List Int) (rolling : Bool)
       let old :: rest := seed | throw "missing seed"
       bits := rest ++ fresh
       trial := count - old + trial
-    if i == 2 && fault != .clean then trial := trial + 1
+    if i == 2 && (fault == .third || fault == .both) then trial := trial + 1
+    if (i == 2 && (fault == .swapThird || fault == .swapThirdFourth)) ||
+        (i == 3 && fault == .swapThirdFourth) then
+      let [a, b, c] := bits | throw "window width"
+      let changed := [b, a, c]
+      trace := { trace with swaps := trace.swaps ++ [(i + 1, bits, changed, trial)] }
+      bits := changed
     if bits != expected || trial != expected.sum then
       if trace.pairs != 0 then return { trace with status := "exhausted" }
       if prior.compact then return { trace with status := "reference" }
       if let .error reason := recheck 7 prior then return { trace with status := reason }
       bits ← frame.mapM (sample prior.pair 2 7)
-      trace := { trace with pairs := bits.length, status := "recovered" }
+      trace := { trace with pairs := trace.pairs + bits.length, status := "recovered",
+                            retried := trace.retried ++ [i + 1] }
       trial := bits.sum
       if i == 2 && fault == .both then trial := trial + 1
       if bits != expected || trial != expected.sum then
@@ -74,7 +84,10 @@ def main : IO Unit := do
   let report := fun (label : String) (result : Except String Trace) => do
     match result with
     | .error reason => IO.println s!"{label} refused {reason}"
-    | .ok t => IO.println s!"{label} {t.status} {t.singles} {t.pairs} {t.committed}"
+    | .ok t =>
+      let swaps := t.swaps.map fun (window, before, after, count) =>
+        s!"({window}, {before}, {after}, {count})"
+      IO.println s!"{label} {t.status} {t.singles} {t.pairs} {t.committed} {t.retried} {swaps}"
   report "stale" (run { offer with policy := 1 } prior stream true .clean)
   report "changed" (run { offer with single := [0x13,0x25,0x85,0] } prior stream true .clean)
   report "static" (run offer prior stream false .clean)
@@ -85,3 +98,6 @@ def main : IO Unit := do
   report "terminal" (run offer prior stream true .both)
   report "stalePrior" (run offer { prior with policy := 1 } stream true .third)
   report "restart" (run offer prior stream true .clean)
+  report "swap" (run offer prior permuted true .swapThird)
+  report "later" (run offer prior permuted true .swapThirdFourth)
+  report "restartPermuted" (run offer prior permuted true .clean)

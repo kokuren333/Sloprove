@@ -167,27 +167,46 @@ def rolling_controls(lean, row, timed=False):
     ordered, alternate = rescan(STREAM), rescan(permuted)
     check(ordered == [3, 3, 2, 1, 0] and alternate == [2, 1, 2, 1, 2],
           "unexpected rolling intent")
+
+    def swap_observation(window, changed):
+        i = window - 1
+        original = [int(x < 7) for x in permuted[i:i+3]]
+        count = alternate[i]
+        check(original != changed and sum(original) == sum(changed) == count,
+              "fault must change order while preserving count")
+        incoming = int(permuted[i+3] < 7)
+        check(count - changed[0] + incoming != alternate[i+1],
+              "corrupt seed must change the next count")
+        return f"({window}, {original}, {changed}, {count})"
+
+    third = swap_observation(3, [0, 1, 1])
+    fourth = swap_observation(4, [1, 0, 0])
     check(lines == [
         f"bound 2 {pair} {single}",
         f"inputs {list(STREAM)} {list(permuted)}",
         "stale refused policy",
         "changed refused artifact",
-        f"static direct 15 0 {ordered}",
-        f"ordered direct 7 0 {ordered}",
-        f"staticPermuted direct 15 0 {alternate}",
-        f"permuted direct 7 0 {alternate}",
-        f"retry recovered 7 3 {ordered}",
-        f"terminal stopped 5 3 {ordered[:2]}",
-        f"stalePrior policy 5 0 {ordered[:2]}",
-        f"restart direct 7 0 {ordered}",
+        f"static direct 15 0 {ordered} [] []",
+        f"ordered direct 7 0 {ordered} [] []",
+        f"staticPermuted direct 15 0 {alternate} [] []",
+        f"permuted direct 7 0 {alternate} [] []",
+        f"retry recovered 7 3 {ordered} [3] []",
+        f"terminal stopped 5 3 {ordered[:2]} [3] []",
+        f"stalePrior policy 5 0 {ordered[:2]} [] []",
+        f"restart direct 7 0 {ordered} [] []",
+        f"swap recovered 7 3 {alternate} [3] [{third}]",
+        f"later exhausted 6 3 {alternate[:3]} [3] [{third}, {fourth}]",
+        f"restartPermuted direct 7 0 {alternate} [] []",
     ], "rolling result, charge, refusal or recovery mismatch")
     stats = {"cases": len(lines) - 2, "static_direct": 2, "rolling_direct": 2,
-             "restart_direct": 1, "offer_refusals": 2, "reference_refusals": 1,
-             "reference_executions": 2, "recovered": 1, "stopped": 2,
+             "restart_direct": 2, "offer_refusals": 2, "reference_refusals": 1,
+             "reference_executions": 4, "recovered": 2, "stopped": 2, "exhausted": 1,
+             "committed_before_exhaustion": alternate[:3],
              "committed_before_stop": ordered[:2], "extra_model_tokens": 0,
              "ordered": ordered, "permuted": alternate,
              "block_steps": {"static": 15, "rolling": 7, "retry": 13,
-                             "terminal": 11, "stale_prior": 5}}
+                             "terminal": 11, "stale_prior": 5, "swap": 13,
+                             "later": 12, "restart_permuted": 7}}
     if timed:
         stats["check_and_replay_us"] = (perf_counter_ns() - start) // 1000
     return stats
