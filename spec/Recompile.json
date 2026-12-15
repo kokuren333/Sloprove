@@ -1,10 +1,17 @@
 {
-  "milestone": "Hosted max pooling with exact prefix limits and single-publication rollback",
-  "commit_title": "Verify max-pool prefix ceilings and a tight 16-step hosted retry reserve",
+  "milestone": "First-failure diagnostics for bounded Wasm lifting and VM replay",
+  "commit_title": "Verify bounded Wasm refusal diagnostics and the tight 81-position range",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "diagnostic_lift_eq": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.lift_eq",
+    "diagnostic_unsupported_sound": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.unsupported_sound",
+    "diagnostic_replay_eq": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.replay_eq",
+    "diagnostic_diagnose_eq": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.diagnose_eq",
+    "diagnostic_instruction_sound": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.instruction_sound",
+    "diagnostic_refusal_complete": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.refusal_complete",
+    "diagnostic_positions_iff": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.positions_iff",
     "pool_hosted_probe_iff": "AxiomProofs.Recompile.PoolHosted.probe_iff",
     "pool_hosted_reference_iff": "AxiomProofs.Recompile.PoolHosted.reference_iff",
     "pool_hosted_reference_safe": "AxiomProofs.Recompile.PoolHosted.reference_safe",
@@ -288,6 +295,17 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "diagnostic_bounds": {
+    "scope": "All byte lists, contracts and natural fuel budgets producing an instruction refusal in Diagnostic.diagnose.",
+    "metric": "Least k covering every first failing lowered VM instruction with zero-based positions [0,k).",
+    "U": 81, "L": 81, "gap": 0,
+    "status": "Proved tight for this diagnostic range. Fuel 80 fails on the final add of 41 left-associated zeros.",
+    "search_budget": "One bounded lift, explanatory byte scan only on refusal, at most one source replay and one proposal.",
+    "evidence": ["diagnostic_positions_iff", "diagnostic_instruction_sound", "meter_lift_cost"],
+    "output": "Unchanged wide_wasm_bounds. For result 10 in Wide.run, U = L = 34 complete module bytes, gap 0.",
+    "reproduce": "targeted_checks.passed and RecompileWasmDiagnostic.md",
+    "unknown": ["general Wasm validity", "engine and CLI correctness", "latency", "memory", "energy", "area"]
+  },
   "pool_hosted_bounds": {
     "scope": "Eligible exact two-input max call, direct trial then one fresh residual execution on veto. Cover both veto outcomes.",
     "metric": "Worst-case AxiomVM instructions per staged call",
@@ -570,6 +588,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "diagnostic": {
+      "entry": "Recompile.Wasm.Wide.Diagnostic.diagnose",
+      "inputs": "Owned closed sums, 155-byte frame limit, 123 instruction bytes, 41 leaves, 1-2 byte signed immediates or standalone canonical 3-byte literal.",
+      "observation": "Permission and hidden steps required. Exact Wide.recompile output bytes, translated fuel or refusal. No fallback. Empty stack and environment for failure witnesses.",
+      "positions": "Foreign opcode offset counts bytes from first opcode after complete lexical units. Replay index counts lowered instructions. Both start at zero.",
+      "failures": "For permitted lifted refusals all earlier prefixes continue within magnitude. The reported prefix traps, exhausts fuel or exceeds maxAbs.",
+      "evidence": ["diagnostic_lift_eq", "diagnostic_unsupported_sound", "diagnostic_replay_eq", "diagnostic_diagnose_eq", "diagnostic_instruction_sound", "diagnostic_refusal_complete", "wide_recompile_sound"]
+    },
     "pool_hosted": {
       "entry": "Recompile.PoolHosted.dispatch",
       "inputs": "Owned v0 residual, immutable Int pair, empty stack, journal. Screen 51 reference and 31 proposal bits. Decode reference up to 50 bits. Require exact 30-bit direct output and translated fuel.",
@@ -766,6 +792,12 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileWasmDiagnostic.md, Node v26.13.1, 6 owned modules x 60 contracts/budgets plus 2 last-add controls",
+      "bounded_cases": 362, "passed": 362, "accepted": 58,
+      "refusals": {"fuel": 104, "stack": 44, "magnitude": 96, "opcode": 60},
+      "same_sum": {"value": 10, "source_bytes": 43, "source_fuel": 81, "peak_slots": [3,4], "peak_abs": 10, "accepted_bytes": 34, "accepted_fuel": 75}
+    },
+    {
       "fixture": "RecompilePoolHosted.md, Node v26.13.1 independent v0 replay, two orientations and balanced veto grid",
       "bounded_cases": 2880, "passed": 2880, "refused": 1524, "reference_only": 904, "committed": 226, "retried": 226,
       "reference_violations_missed_by_direct_peaks": 144, "dispatch_steps": 14012, "reference_baseline_steps": 13560
@@ -850,6 +882,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmDiagnostic",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmDiagnostic.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmDiagnostic.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmDiagnostic.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasmDiagnostic.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasmDiagnostic.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePoolHosted",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePoolHosted.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePoolHosted.lean",
@@ -974,9 +1011,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The hosted max-pool retry bounds meet. Balanced vetoes cost more than the reference. Keep the incumbent and rotate to portable artifact validation.",
+  "switch": "First-failure positions are tight and independent Wasm replay passed. Rotate to offline harness costs. Keep the existing selection policy.",
   "next": [
-    "Prove bounded Wasm subset refusal diagnostics agree with the existing lifter and replay an engine-valid unsupported artifact alongside a valid supported control.",
-    "Retain original candidates for changed ceilings. Revisit offline packets with representative repeat rates, token accounting and lifecycle costs."
+    "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
+    "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]
 }

@@ -27,6 +27,7 @@ import AxiomLang.RecompileReplay
 import AxiomLang.RecompileReuse
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
+import AxiomLang.RecompileWasmDiagnostic
 import AxiomLang.RecompileWasmMeter
 import AxiomLang.RecompileWasmPrint
 import AxiomLang.RecompileWasmScan
