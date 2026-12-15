@@ -1,4 +1,5 @@
 import AxiomProofs.RecompileRV64
+import AxiomLang.Surface
 
 open Recompile Recompile.RV64
 
@@ -39,6 +40,24 @@ def approveText (text : String) : Option Mask := do
 #guard (approveText "COUNT_LT 6").isNone
 #guard (approveText "COUNT_LT 7 extra").isNone
 #guard (approveText "COUNT_LT 7") == some spec
+
+-- The existing monitor body selects one pure AxiomLang expression.
+-- Neither register choices nor guest commands are proposal fields.
+def monitorRaw (k : Int) : AxiomLang.Raw :=
+  .ite (.lt (.var 0) (.litInt k)) (.litInt 1) (.litInt 0)
+
+theorem approved_monitor {text : String} {p : Mask} (ok : approveText text = some p) :
+    p = spec ∧
+    AxiomLang.infer [.int] (monitorRaw p.cut) = some ⟨.int, spec.source⟩ ∧
+    emit p .pair = reference ∧
+    recompile (emit p .pair) false 2 = some (candidate, 1) := by
+  have eq : p = spec := by
+    simp [approveText, guard] at ok
+    split at ok <;> simp [Option.bind_eq_some_iff] at ok
+    obtain ⟨_, _, _, _, h⟩ := ok
+    exact h
+  subst p
+  exact ⟨rfl, rfl, rfl, admission⟩
 
 theorem low_credit (x : Int) : spec.value x = if x ≤ 6 then 1 else 0 := by
   rw [AxiomProofs.Recompile.Mask.value_eq]

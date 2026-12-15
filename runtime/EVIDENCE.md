@@ -1,90 +1,117 @@
-# Learn per job RV64 rolling policies and measure crossover after reset
+# Bind offline monitor replay to checked RV64 entry points
 
 2026-12-15. Reviewed the preliminary comparison, local recompilation
-research, RV64 contract, runtime results and supplied sibling evidence.
-Independently checked two primary sources before editing.
+research, RV64 and caller contracts, runtime sources and supplied
+sibling evidence. Independently checked the following primary sources.
 
-- [PostgreSQL 18 PREPARE](https://www.postgresql.org/docs/18/sql-prepare.html)
-  in automatic mode averages estimated custom costs over the first
-  five executions before comparing a generic plan. Plan selection
-  considers replanning expense. Keep a preference across calls but
-  reconsider it on each new invocation. Five trials would outlast
-  a four-invocation phase here. No query cost estimator runs on guest.
-- [SQLite optimizer §14](https://www.sqlite.org/optoverview.html#automatic_query_time_indexes)
-  considers a statement-local automatic index when expected lookups
-  exceed log N, given O(N log N) construction and O(N) scans. SQLite
-  limits data reuse to a statement while PostgreSQL retains planning
-  information across executions. Keep guest sample caches local and
-  charge setup against every prefix. Neither database supplies an
-  RV64 decision threshold.
+- [LLVM llvm-nm command guide](https://llvm.org/docs/CommandGuide/llvm-nm.html)
+  specifies `--defined-only`, BSD output and `--radix=x` for hexadecimal
+  symbol addresses. Require one global text definition each for
+  `_start`, `original` and `compact`. A symbol table locates labels
+  but cannot establish which bytes the loader places there.
+- [QEMU 10.2.1 RISC-V boot](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/hw/riscv/boot.c)
+  lines 222–231 use the low load address for a kernel ELF and pass
+  no translation function. Its [ELF loader](https://raw.githubusercontent.com/qemu/qemu/v10.2.1/include/hw/elf_ops.h.inc)
+  lines 394–408 and 458–466 use `PT_LOAD`, `p_offset`, `p_filesz` and
+  `p_paddr`. Check the executable file bytes in the ELF handed to QEMU
+  as well as the flat offsets. Pin the low address, ELF entry and
+  `_start` to 0x80000000 for this script. Reject split physical and
+  virtual addresses and overlapping loads. These are local layout
+  constraints. QEMU supports other layouts.
 
-## Decision and proof boundary
+## One offline replay
 
-The [local console](README.md#learn-a-rolling-policy-across-invocations)
-adds `y` under active ROLL 8. Keep one volatile byte per job. After
-32 accepted publications and final checks, evaluate the immutable
-profile at the last completed ordinal. Its start minus 15 equals the
-sum of stride minus one over that job. This charges a double one and
-an unsupported jump two. Observe even during full recomputation.
-At the next invocation choose two-stride count reuse for scores 0–11
-and full sums for 12–15. Begin with zero scores and invalid caches.
-Reject carrying counts or predicate bytes across invocations because
-a newly selected stream can have different windows at the same ordinal.
-Only successful activation changes clear both scores. Refusals,
-restaging and failed trials leave them intact. The existing live
-lifecycle script can reset them, while learning itself requires an
-uninterrupted activation during each replay.
+[Run the example](README.md#replay-the-checked-monitor-offline) with
+`python3 -B runtime/smoke.py --replay`. Keep the existing development
+body, capped at 32 ASCII bytes, separate from operator-owned v1 UART
+commands. The launcher removes the proposal variable from the child
+environment. It passes the body to `lake env lean` as one argument. The guest
+receives eight predetermined commands and quit, with a 12 second QEMU
+timeout. Interactive UART remains a trusted local operator interface.
+There is no guest installation, code upload or change to permissions.
 
-The pre-edit smoke run measured clean dense `e` at 6391 versus
-6935 full, and doubles at 7369 versus 7223. Linear interpolation of
-these two gaps gives 15 × 544 / (544 + 146) ≈ 11.8 extra steps.
-Use 11 as a heuristic cutoff. The fixtures do not resolve the exact
-boundary. `j` and `g` both score 15 despite different overlap. Plans
-react one call late and consult no future profile.
+[approved_monitor](Emit.lean) proves every successful `approveText`
+selects the fixed mask, infers its six-node `Raw` expansion in a
+one-integer context to exactly `spec.source` and yields the reference
+pair and the fuel-two rewrite. The prior `low_credit` theorem pins
+the intent to x ≤ 6. The restricted RV64 result assumes a fresh call
+with sign-extended i32 in a0 and dead a1. The host separately checks
+little-endian bytes plus `ret` at four-byte aligned entry addresses.
 
-In [Schedule.lean](Schedule.lean), `stride_excess` proves the sum
-identity and 0–15 bound for 15 positive steps from zero spanning at
-most 30. `scores_reset` checks disable, failed activation and undo.
-`learned_checked` proves one intended publication and one credit spent
-for any score and optional proposed count. With an exact fast count
-when present, `learned_retry` proves the retry flag equals the fault.
-`learned_last` connects the recovered last credit to the bounded
-observation. The existing Sloprove block and slide proofs supply
-the arithmetic under their stated inputs. C profile generation,
-implementation refinement, CLI, guest, QEMU and costs remain empirical.
-No new transform or sibling code imported. See [coverage](coverage.json).
+Reject relying on whole-image uniqueness alone. In both builds
+`llvm-objcopy` exchanged the ELF symbol names while the flat bytes
+remained identical. The old occurrence condition still held. The new
+check refused the pair at the wrong address. With symbols and flat
+image held fixed, a separate in-memory copy with the compact return
+zeroed failed the ELF check. Neither negative fixture was booted.
 
-## Offline results
+## Observations
 
-Two final runs of `python3 -B runtime/smoke.py` passed with identical
-stdout hashes. Each booted two small and 72 console instances on QEMU
-virt 10.2.1 TCG icount, one hart, 32 MiB RAM, no BIOS or NIC. Lean
-4.36.0 with warnings as errors and clang 21.1.8. All 37 listed theorem
-names matched declarations. Linked little-endian blocks with returns,
-live scratch, low fuel, malformed and wrong threshold controls passed.
-Separately, `SLOPROVE_POLICY='COUNT_LT 6' python3 -B runtime/smoke.py`
-exited 1 with policy refusal and empty stdout before boot.
+`python3 -B runtime/smoke.py` passed with warnings as errors in Lean
+and C. Two small and 73 console boots passed on QEMU virt 10.2.1,
+one hart, 32 MiB, TCG icount, no BIOS or NIC. All 1730 rolling
+replies matched. All 38 theorem names in the coverage file matched
+local declarations. Live scratch, low fuel, malformed bytes, wrong
+threshold and private retry controls remained in place.
 
-All 1730 rolling replies with traces per suite matched Lean full sums
-and the independent Python release oracle. Python sums individual
-stride penalties to check the guest shortcut. The new piped example
-also passed separately. After `my` scored 0,15, `pY` used only A,
-retried H and scored 7,8. Both jobs rolled on `gz`, recovered P once
-and scored 15,15. Both recomputed on `dy`. Following `gyXZUgy`, both
-seeded cold and attempted doubles at ordinals 1–15. The suite also
-checked `l6` reset, refusal while off, undo exhaustion, extra staging,
-fixed controls between learning calls and retry while bypassed.
+| Build | original | compact | Image bytes | Padding | BSS | Reserved with 4096 stack | Free of 16384 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Small | 0x8000087c | 0x80000888 | 2355 | 13 | 64 | 6528 | 9856 |
+| Console | 0x800023b4 | 0x800023c0 | 11058 | 14 | 256 | 15424 | 960 |
 
-## Retired instructions
+Standalone default replay and explicit `COUNT_LT 7` with a stray
+`q` on stdin gave identical stdout. The manual `--console` example
+matched the guest replies. Wrong staging and the failed probe each
+preserved active, staged and undo at (0,1,1). Restore yielded (1,1,0)
+once. A second restore was refused. Fixed compact published 32 batches,
+checksum 4320, 12 low-credit events and no vetoes. Six host proposals
+exited 1 with empty stdout before boot, covering threshold 6, a newline
+with command keys, leading zero, 33 bytes, a version prefix and a
+non-ASCII digit.
 
-Each column uses separate cold boots per policy, identical monitored
-work in d → j → g → d order, quantum four, and a P fault on the
-last g. Every invocation published 32 records, observed 12 low-credit
-events and peaked at two intervening commits. Only the faulted replay
-retried, exactly once. Fixed plans pay 438 for monitor setup. Learning
-pays 1060 including rolling staging and activation, plus 93 + 327 + 389
-for disable, failed trial and undo immediately before the first g.
-Each prefix includes all prior commands for that policy.
+The eight commands retired 60038 instructions including 1094 for
+controls and 58944 for fixed work. In the matched longer monitor
+lifecycle, adaptive lost 541908 to 532317 fixed compact. Both included
+1035 for controls and a veto. Small boot reference, adaptive, rollback
+and fixed cost 66504, 59380, 64283 and 58314. Serial counts include
+parsing, dispatch, checks, retries and final assertions. They exclude
+boot, UART waits, formatting, quit, development checks and build costs.
+Guest images and memory reservations stayed the same size. No
+wall-time or energy conclusion.
+
+[Coverage](coverage.json) distinguishes the proof from the Python
+checks. The assumed local build, unchanged ELF until use, C dispatch,
+ABI, scratch liveness, assembly return, loader, UART authority and
+emulation remain outside Lean. Peak stack and MCU fit are unknown.
+No general compact source parser or model task benchmark was supplied.
+No model run, token or monetary cost, full gate, commit or deployment.
+
+**Handoff to the development harness lane.** Supply one versioned
+compact source fixture and its independently checked integer expression
+for comparison with `monitorRaw 7`. Include a stale version and a
+well-typed cutoff 6 as refusals before replay. Keep model text out of
+UART and account for prompt and repair tokens separately. No sibling
+implementation is assumed present here.
+
+## Prior per job learning
+
+2026-12-15. [PostgreSQL 18 PREPARE](https://www.postgresql.org/docs/18/sql-prepare.html)
+and [SQLite automatic indexes](https://www.sqlite.org/optoverview.html#automatic_query_time_indexes)
+informed retaining one score byte per job and charging setup at every
+prefix. With ROLL 8 active, `y` reuses both strides through score 11
+and recomputes beyond it. A cold score is zero. Each score is the
+last accepted start minus 15, even when bypassed. The cutoff estimates
+a crossover of 11.8 from dense and doubles costs. It reacts one call
+late and cannot distinguish jumps from doubles at equal span.
+`stride_excess`, `scores_reset`, `learned_checked`, `learned_retry` and
+`learned_last` cover the abstract arithmetic, reset and credit rules.
+The requested proof connecting interleavings to completed projections
+with a final private retry remains open.
+
+The d → j → g → d series below reproduced in this run. Charge 438
+for fixed setup, 1060 for learning setup and 93 + 327 + 389 for
+learning reset before g. Inject a P error on the last g for all.
+Each run has 32 records, 12 events and a maximum gap of two.
 
 | Policy | 4,4,4,4 | 16,16,64,16 |
 | --- | ---: | ---: |
@@ -97,44 +124,13 @@ Each prefix includes all prior commands for that policy.
 | Ordered bytes k | 121215 | 859023 |
 | Learned y | 113514 | 795834 |
 
-**Short phases lost 2059.** No winning prefix. **Long doubles saved
-2837** against the best complete fixed plan, about 0.36%. At each
-prefix the harness minimizes the cumulative totals of eight fixed
-policies. The leader changed from i to e to f and back to e in the
-long series. Learning trailed by 60 after 53 invocations, led by 35
-at 54 and stayed ahead through 112. This includes the return to dense
-work. Sustained means only through the measured suffix.
-
-On clean doubles, cold y cost 7431 then 7287 warm versus 7382 for e
-and 7236 for f. Warm learning spent 51 above full but saved 95 against
-e. Its P retry command cost 7330. Returning to dense cost 6991 then
-6445 versus 6404 for e. Inlining the position calculation kept
-the final observation inexpensive. The new fixed e dense path itself
-rose 13 over the pre-edit run. Using the earlier e per-command costs
-to estimate the long total gives 797224, still 1390 above y. This
-cross-build estimate is separate from the matched boot measurements.
-
-| Build | Image bytes | Aligned BSS | Alignment | Reserved with 4096 stack | Headroom |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Small | 2355 | 64 | 13 | 6528 | 9856 |
-| Console | 11058 | 256 | 14 | 15424 | 960 |
-
-Console image grew 548 bytes and reservation grew 576. Each local
-cache remains five bytes. Clang `-fstack-usage` reported static
-frames of 160 for kernel, 432 for run_queues and 224 for change.
-Peak stack and physical fit remain unknown. Totals include parsing,
-dispatch, independent checks, trace writes, retries, learning and
-final assertions. Exclude boot, UART input waits, reply formatting,
-quit, host build and oracles. No timing, energy or general performance
-claim. No model run, full gate, commit, publication or deployment.
-Keep the option experimental.
-
-**Research handoff.** Extend the published FAIR 2 bypass model with
-a fresh invocation boundary. Prove that projecting a complete
-interleaving with a private P retry yields each job's last accepted
-start and 15 positive differences exactly once. This would connect
-the release schedule to the assumptions of `learned_last`. No
-assumption that the sibling revision is in this tree.
+Short phases lost 2059 with no winning prefix. Long doubles saved
+2837 against the best whole fixed policy. Learning trailed by 60 at
+53 invocations and led by 35 at 54, staying ahead through 112.
+Warm doubles cost 7287 versus 7382 for e and 7236 for full. Returning
+to dense cost 6991 then 6445 versus 6404 for e. Earlier static stack
+frames measured 160 bytes for kernel, 432 for run_queues and 224 for
+change. These results apply only to the pinned workload.
 
 ## Earlier results retained
 

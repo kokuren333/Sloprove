@@ -11,6 +11,52 @@ python3 -B runtime/smoke.py
 python3 -B runtime/smoke.py --console
 ```
 
+## Replay the checked monitor offline
+
+Run one cold boot with a fixed operator script and automatic reply checks.
+The first command uses the deterministic default. The second exercises
+the same path with a literal example of optional development-side data.
+
+```sh
+python3 -B runtime/smoke.py --replay
+SLOPROVE_POLICY='COUNT_LT 7' python3 -B runtime/smoke.py --replay
+```
+
+The body is at most 32 ASCII bytes with no line ending. Only the exact
+body `COUNT_LT 7` passes. A different threshold stops the build before
+boot. The launcher removes the variable from its child environment and
+passes the body as one argument to Lean. The operator owns the v1 stage
+line and all following keys. `--replay` ignores stdin and limits the
+QEMU run to 12 seconds. `--console` gives the local operator UART control.
+Never connect a model to that input. The equivalent manual replay is
+
+```sh
+printf 'a v1 COUNT_LT 7\n+-a v1 COUNT_LT 6\n!rrfq' | python3 -B runtime/smoke.py --console
+```
+
+After enable and disable, both the wrong stage line and failed trial
+must leave `active=0 staged=1 undo=1`. The first `r` restores monitoring.
+The next is refused with `active=1 staged=1 undo=0`. The fixed compact
+run must report 12 low-credit events, 32 commits and checksum 4320.
+Both refusals are deliberate guest tests in the trusted script.
+
+For every body accepted by `approveText`, `approved_monitor` proves
+that AxiomLang infers the six-node conditional with one integer input
+to the pinned mask source. It also binds the emitted pair to the
+existing fuel-two rewrite. This covers one fixed expansion. A general
+compact source parser and model evaluation are outside this replay.
+
+Before boot the launcher resolves `original` and `compact` in the
+temporary ELF. It checks each aligned block plus its four-byte return
+at the named address in both the flat image and the executable load
+segment. The link layout starts at `0x80000000` and uses identical
+physical and virtual addresses. The full smoke suite also swaps the
+labels and separately corrupts the compact return in a copy. Neither
+fixture boots. These checks assume the local toolchain and temporary
+files remain trusted. C call targets, argument extension, dead scratch,
+return control flow and the QEMU loader remain assumptions. UART access
+can select linked options only. There is no guest update mechanism.
+
 ## Learn a rolling policy across invocations
 
 This offline example stages the monitor and ROLL 8, trains on mixed

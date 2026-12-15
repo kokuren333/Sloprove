@@ -4,6 +4,7 @@ from itertools import accumulate
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess as sp
 import tempfile
 import sys
@@ -18,6 +19,99 @@ def run(*args, timeout=60):
 def check(ok, why):
     if not ok:
         raise RuntimeError(why)
+
+
+BASE = 0x80000000
+ENTRIES = ("original", "compact")
+RET = bytes.fromhex("67800000")
+
+
+def linked_symbols(elf):
+    required = {"_start", *ENTRIES, "image_end", "bss_start", "bss_end", "stack_top"}
+    syms = {}
+    table = run("llvm-nm", "--defined-only", "--format=bsd", "--radix=x", elf)
+    for row in table.splitlines():
+        fields = row.split()
+        if not fields or fields[-1] not in required:
+            continue
+        address, kind, name = fields
+        check(name not in syms, f"duplicate symbol {name}")
+        if name in ENTRIES or name == "_start":
+            check(kind == "T", f"expected global text symbol {name}")
+        syms[name] = int(address, 16)
+    check(syms.keys() == required, "missing linked symbols")
+    return syms
+
+
+def linked_text(data, syms):
+    """Check this linker script's single executable mapping in the QEMU input."""
+    header = struct.Struct("<16sHHIQQQIHHHHHH")
+    segment = struct.Struct("<IIQQQQQQ")
+    check(len(data) >= header.size, "missing ELF header")
+    ident, kind, machine, _, entry, table, _, _, _, size, count, *_ = header.unpack_from(data)
+    check(ident.startswith(b"\x7fELF\x02\x01\x01") and kind == 2 and machine == 243,
+          "expected little-endian RV64 executable")
+    check(entry == syms["_start"] == BASE, "unexpected boot address")
+    check(size == segment.size and table + size*count <= len(data), "invalid program headers")
+    text = None
+    end = BASE
+    for i in range(count):
+        kind, flags, offset, virtual, physical, stored, memory, _ = segment.unpack_from(
+            data, table + i*size)
+        if kind != 1:  # PT_LOAD
+            continue
+        check(virtual == physical and end <= physical and
+              physical + memory <= syms["stack_top"], "unexpected load addresses")
+        check(stored <= memory and offset + stored <= len(data), "invalid load extent")
+        end = physical + memory
+        if flags & 1:  # PF_X
+            check(text is None and physical == BASE, "unexpected executable mapping")
+            text = data[offset:offset+stored]
+    check(text, "missing executable bytes")
+    return text
+
+
+def check_entries(data, image, syms, blocks):
+    check(len(image) == syms["image_end"] - BASE, "flat image extent changed")
+    text = linked_text(data, syms)
+    for name, block in zip(ENTRIES, blocks):
+        expected = block + RET
+        check(image.count(expected) == 1, "linked block changed")
+        start = syms[name] - BASE
+        stop = start + len(expected)
+        check(start % 4 == 0 and 0 <= start < stop <= len(image), f"invalid {name} address")
+        check(image[start:stop] == expected, f"wrong bytes at {name}")
+        check(text[start:stop] == expected, f"wrong ELF mapping at {name}")
+
+
+def test_entry_binding(elf, image, syms, blocks):
+    def refuse(data, symbols, reason):
+        try:
+            check_entries(data, image, symbols, blocks)
+        except RuntimeError as error:
+            if str(error) != reason:
+                raise
+        else:
+            raise RuntimeError(f"missed binding error: {reason}")
+        print("refused before boot:", reason)
+
+    # Exchange only the ELF symbol names. Neither the code nor the
+    # occurrence counts in the flat image may change. Never boot this file.
+    swapped = elf.with_name("swapped.elf")
+    flat = elf.with_name("swapped.bin")
+    run("llvm-objcopy", "--redefine-sym=original=compact",
+        "--redefine-sym=compact=original", elf, swapped)
+    run("llvm-objcopy", "-O", "binary", swapped, flat)
+    changed = linked_symbols(swapped)
+    check(changed == dict(syms, original=syms["compact"], compact=syms["original"])
+          and flat.read_bytes() == image, "invalid symbol swap fixture")
+    refuse(swapped.read_bytes(), changed, "wrong bytes at original")
+
+    # Hold the flat image and both labels fixed. Break just the compact
+    # return in an in-memory copy of the ELF to exercise the load check.
+    compact = blocks[1]
+    broken = elf.read_bytes().replace(compact + RET, compact + bytes(4))
+    refuse(broken, syms, "wrong ELF mapping at compact")
 
 
 def console_trace(cmd, cases, *, transitions=None):
@@ -50,6 +144,18 @@ def console_trace(cmd, cases, *, transitions=None):
               f"after {keys!r} expected {expected!r}, got {line!r}")
         costs.append(int(retired))
     return costs
+
+
+def replay_monitor(cmd):
+    # Operator-owned script. No proposal text or inherited stdin on UART.
+    disabled, restored = (0, 1, 1), (1, 1, 0)
+    costs = console_trace(cmd, [
+        ("a v1 COUNT_LT 7\n", "staged", (0, 1, 0)),
+        ("+", "monitor on", (1, 1, 1)), ("-", "monitor off", disabled),
+        ("a v1 COUNT_LT 6\n", "refused", disabled), ("!", "trial failed", disabled),
+        ("r", "monitor on", restored), ("r", "refused", restored), ("f", None, restored),
+    ])
+    print("monitor replay controls", sum(costs[:-1]), "fixed", costs[-1], "total", sum(costs))
 
 
 def test_console(cmd):
@@ -444,12 +550,19 @@ def test_rolling(cmd, counts):
               "first sustained win", sustained)
 
 
-def test(console=False, interactive=False):
-    if not Path(".lake/build/lib/lean/AxiomProofs/RecompileRV64.olean").exists():
-        run("lake", "build", "AxiomProofs.RecompileRV64", timeout=480)
-    policy = os.environ.get("SLOPROVE_POLICY", "COUNT_LT 7")
-    check(0 < len(policy) <= 32 and policy.isascii() and policy.startswith("COUNT_LT "), "invalid phrasing")
-    report = run("lake", "env", "lean", "-DwarningAsError=true", "--run", "runtime/Emit.lean", policy)
+def test(policy, mode):
+    console = mode != "small"
+    if not (0 < len(policy) <= 32 and policy.isascii() and policy.startswith("COUNT_LT ")):
+        raise SystemExit("invalid phrasing")
+    modules = ("AxiomProofs.RecompileRV64", "AxiomLang.Surface")
+    if any(not (Path(".lake/build/lib/lean") / (m.replace(".", "/") + ".olean")).exists()
+           for m in modules):
+        run("lake", "build", *modules, timeout=480)
+    try:
+        report = run("lake", "env", "lean", "-DwarningAsError=true", "--run", "runtime/Emit.lean", policy)
+    except sp.CalledProcessError as error:
+        # Preserve Lean diagnostics without echoing proposal arguments.
+        raise SystemExit(error.output or "monitor emission refused") from None
     m = re.fullmatch(r"BLOCKS (\[.+\]) (\[.+\])\s*", report)
     check(m, report)
     blocks = [bytes(ast.literal_eval(group)) for group in m.groups()]
@@ -465,7 +578,7 @@ def test(console=False, interactive=False):
         asm.write_text(".text\n" + "".join(
             f".balign 4\n.globl {name}\n{name}:\n.byte " +
             ",".join(map(str, block)) + "\nret\n"
-            for name, block in zip(("original", "compact"), blocks)))
+            for name, block in zip(ENTRIES, blocks)))
         objs = []
         for src in ("runtime/boot.S", "runtime/kernel.c", asm):
             obj = base / (Path(src).stem + ".o")
@@ -477,22 +590,25 @@ def test(console=False, interactive=False):
         run("ld.lld", "-m", "elf64lriscv", "--no-relax", "-T", "runtime/image.ld", *objs, "-o", elf)
         run("llvm-objcopy", "-O", "binary", elf, flat)
         image = flat.read_bytes()
-        syms = {row.split()[-1]:int(row.split()[0],16)
-                for row in run("llvm-nm", elf).splitlines()
-                if row.split() and row.split()[-1] in {"bss_start","bss_end","stack_top","image_end"}}
+        syms = linked_symbols(elf)
+        if mode in ("small", "suite"):
+            test_entry_binding(elf, image, syms, blocks)
+        check_entries(elf.read_bytes(), image, syms, blocks)
+        print("checked v1 COUNT_LT 7", *(f"{name}={syms[name]:#x}" for name in ENTRIES))
         print("BSS", syms["bss_end"]-syms["bss_start"], "stack reservation",
               syms["stack_top"]-syms["bss_end"], "alignment", syms["bss_start"]-syms["image_end"],
               flush=True)
-        for b in blocks:
-            check(image.count(b + bytes.fromhex("67800000")) == 1, "linked block changed")
         cmd = ["qemu-system-riscv64", "-machine", "virt", "-bios", "none",
                "-accel", "tcg", "-icount", "shift=0,sleep=off", "-smp", "1",
                "-m", "32M", "-nodefaults", "-display", "none", "-monitor", "none",
                "-serial", "stdio", "-nic", "none", "-kernel", elf]
-        if interactive:
+        if mode == "--console":
             sp.run(cmd, check=True)
             return
         if console:
+            replay_monitor(cmd)
+            if mode == "--replay":
+                return
             test_console(cmd)
             test_queues(cmd, [row[:16] for row in counts])
             test_rolling(cmd, counts)
@@ -507,10 +623,13 @@ def test(console=False, interactive=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--console"]:
-        test(True, True)
+    # Give Lean the bounded body as one argument. Do not pass the
+    # proposal environment variable on to the build tools or emulator.
+    policy = os.environ.pop("SLOPROVE_POLICY", "COUNT_LT 7")
+    if sys.argv[1:] in (["--console"], ["--replay"]):
+        test(policy, sys.argv[1])
     elif not sys.argv[1:]:
-        test()
-        test(True)
+        test(policy, "small")
+        test(policy, "suite")
     else:
-        raise SystemExit("expected --console or no arguments")
+        raise SystemExit("expected --console, --replay or no arguments")

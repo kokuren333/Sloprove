@@ -3,8 +3,33 @@
   "target": "QEMU virt RV64IM Zicsr",
   "module": "runtime/Emit.lean",
   "checked_by": "python3 -B runtime/smoke.py",
-  "theorems": ["admission", "approved", "low_credit"],
+  "theorems": ["admission", "approved", "approved_monitor", "low_credit"],
   "uses": ["AxiomProofs.Recompile.RV64.recompile_sound"],
+  "monitor_source": {
+    "scope": "Every successful approveText selects the pinned mask. Its six-node Raw expression infers to that mask's typed source. The emitted pair recompiles to the pinned single.",
+    "input_context": ["int"],
+    "result": "int",
+    "raw_nodes": 6,
+    "raw_depth_including_root": 3,
+    "host_body_max_ascii_bytes": 32,
+    "accepted_body": "COUNT_LT 7"
+  },
+  "offline_replay": {
+    "command": "python3 -B runtime/smoke.py --replay",
+    "guest_monitor_version": 1,
+    "uart_source": "fixed operator script",
+    "commands_before_quit": 8,
+    "qemu_timeout_seconds": 12,
+    "empirical_link_checks": {
+      "base": "0x80000000",
+      "entry_alignment_bytes": 4,
+      "original": "930570003325b500",
+      "compact": "13257500",
+      "return_suffix": "67800000",
+      "locations": ["unique in flat image", "flat symbol offset", "executable ELF PT_LOAD at symbol"],
+      "negative_controls": ["swapped symbols", "ELF compact return changed with flat image held fixed"]
+    }
+  },
   "scheduling_model": {
     "module": "runtime/Schedule.lean",
     "theorems": [
@@ -170,6 +195,7 @@
     }
   },
   "unproved": [
+    "host launcher and ELF checks", "C call targets and ABI", "assembly return", "QEMU",
     "guest", "linker", "monitor implementation", "hardware", "intent extraction",
     "UART parser", "guest lifecycle and recovery", "C scheduler and its refinement",
     "arrival handling", "C cache validity and selection", "performance"
