@@ -13,6 +13,7 @@ import AxiomLang.RecompileClamp
 import AxiomLang.RecompileFactor
 import AxiomLang.RecompileHosted
 import AxiomLang.RecompileMask
+import AxiomLang.RecompileNES
 import AxiomLang.RecompileNeural
 import AxiomLang.RecompilePacket
 import AxiomLang.RecompilePareto

@@ -52,6 +52,7 @@ import AxiomProofs.RecompileClamp
 import AxiomProofs.RecompileFactor
 import AxiomProofs.RecompileHosted
 import AxiomProofs.RecompileMask
+import AxiomProofs.RecompileNES
 import AxiomProofs.RecompileNeural
 import AxiomProofs.RecompilePacket
 import AxiomProofs.RecompilePareto

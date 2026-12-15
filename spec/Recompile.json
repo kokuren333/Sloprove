@@ -1,10 +1,17 @@
 {
-  "milestone": "SM83 ADC A,n8 through typed IR, post-fetch accounting and binary Wasm replay",
-  "commit_title": "Verify SM83 immediate ADC and minimize signed Wasm offsets",
+  "milestone": "Strict mapper-zero iNES admission, lossless PRG/CHR partition and minimum acceptance certificate",
+  "commit_title": "Verify NES mapper-zero layout and the 16-byte admission bound",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "nes_admission_iff": "AxiomProofs.Recompile.NES.admission_iff",
+    "nes_layout_iff": "AxiomProofs.Recompile.NES.layout_iff",
+    "nes_segments": "AxiomProofs.Recompile.NES.segments",
+    "nes_inspect_iff": "AxiomProofs.Recompile.NES.inspect_iff",
+    "nes_slices": "AxiomProofs.Recompile.NES.slices",
+    "nes_header_suffices": "AxiomProofs.Recompile.NES.header_suffices",
+    "nes_minimum": "AxiomProofs.Recompile.NES.minimum",
     "adc_lift_iff": "AxiomProofs.Recompile.SM83.ADC.lift_iff",
     "adc_compile_source": "AxiomProofs.Recompile.SM83.ADC.compile_source",
     "adc_sum_eq": "AxiomProofs.Recompile.SM83.ADC.sum_eq",
@@ -322,6 +329,16 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "nes_bounds": {
+    "scope": "Each accepted image at known size. In-file offset lists fixing the same inspect answer under every completion, without cached metadata.",
+    "metric": "Certificate length in byte observations, including repeats",
+    "U": 16, "L": 16, "gap": 0,
+    "status": "Proved optimum on accepted images. Every header position is necessary.",
+    "search_budget": "One prefix of at most 16 bytes. Analytic FF substitution at any omitted position.",
+    "evidence": ["nes_header_suffices", "nes_minimum", "nes_inspect_iff", "nes_segments"],
+    "reproduce": "targeted_checks.passed and RecompileNES.md",
+    "unknown": ["per-refusal minimum", "physical reads", "latency", "peak memory", "energy", "area"]
+  },
   "adc_bounds": {
     "scope": "Fixed x, ADC.emit with accumulator offset k in [-8192,8191] and fixed unsigned flag thresholds. Lean AF equality for all byte A and both carries.",
     "metric": "Standalone Wasm module bytes. b(0)=0, b(other in [-64,63])=3, b(rest)=4. s=x for x<128 and x-256 otherwise.",
@@ -637,6 +654,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "nes": {
+      "entry": ["Recompile.NES.inspectBytes", "Recompile.NES.inspect", "Recompile.NES.admitLayout"],
+      "domain": "Consistent byte view and size. iNES magic, PRG 1..2, CHR 0..1, byte 6 in 0..3, bytes 7..15 zero. Counts-only entry requires independent header validation.",
+      "observation": "Refusal or contiguous half-open PRG and CHR ranges from byte 16 through EOF. Exact bytes 16 + 16384*PRG + 8192*CHR, maximum 40976. Empty CHR starts at EOF.",
+      "excluded": "Diagnostics, metadata reporting, browser reads, JS correctness, payload authenticity, memory mapping, CPU execution and VM budgets.",
+      "evidence": ["nes_admission_iff", "nes_layout_iff", "nes_segments", "nes_inspect_iff", "nes_slices"]
+    },
     "adc": {
       "entry": ["Recompile.SM83.ADC.stepAdcImm", "Recompile.SM83.ADC.postFetch", "Recompile.SM83.ADC.recompile"],
       "domain": "Exactly [206,x] at ordinary instruction entry, arbitrary byte A, ZNHC, UInt16 PC and Nat CPU T-cycles. Other lists refuse.",
@@ -857,6 +881,12 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileNES.md, owned synthetic byte arrays and independent header table, Node v26.13.1, product 7cf877d Uint8Array and Blob",
+      "bounded_cases": 4129, "passed": 4129, "accepted": 23, "single_byte_substitutions": 4080,
+      "product_comparisons": 8258, "product_mismatches": 0,
+      "false_accepts_ignoring_size": {"short": 6, "long": 4}
+    },
+    {
       "fixture": "RecompileSM83ADC.md, Node v26.13.1 ripple oracle and Lean VM, all A, x and carry bits",
       "bounded_cases": 131072, "passed": 131072, "modules": 512, "refusal_controls": 6,
       "baseline_bytes": 22090, "selected_bytes": 22026, "smaller_modules": 64,
@@ -959,6 +989,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNES",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNES.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNES.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileNES.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileNES.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileNES.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileSM83ADC",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileSM83ADC.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileSM83ADC.lean",
@@ -1098,9 +1133,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "ADC offset bounds meet and the full carry replay passed. Advance from SM83 to NES feasibility. Keep browser execution and offline review separate.",
+  "switch": "The 16-byte admission bounds meet and both product APIs matched. Move from physical ranges to NES PRG address mapping before instruction lifting.",
   "next": [
-    "Assess NES 6502 feasibility with owned mapper-zero fixtures. Prove exact PRG/CHR layout through EOF, including empty CHR, and test one-byte-short inputs before lifting instructions.",
+    "Prove mapper-zero reset-vector fetch stays inside admitted PRG for mirrored 16 KiB and linear 32 KiB. Test owned images with distinct vector and CHR bytes and refuse unsupported entry addresses.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]
