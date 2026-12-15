@@ -75,13 +75,48 @@ def finish (prior : List Nat) (xs : List Reg) (p : Nat)
     ⟨prior ++ [n], some (p, n), false⟩
   else ⟨prior, none, true⟩
 
-/-- Apply the fixed private fault probe only after computing the count.
-The retry uses the original pair and is itself checked before publication. -/
+/-- Record both sides of the private retry probe. Only the delivered
+value of the original-pair retry may reach the publication check. -/
 def resolve (prior : List Nat) (xs : List Reg) (scratch : Nat → Reg)
-    (p n flips : Nat) : Nat × Option Nat × Result :=
+    (p n flips : Nat) : Nat × Option (Nat × Nat) × Result :=
   let first := if flips > 0 then n ^^^ 1 else n
   let retry := if first = count (frame xs p) then none else
-    (run Memo.reference scratch 0 (frame xs p)).map fun r => if flips = 2 then r ^^^ 1 else r
-  (first, retry, finish prior xs p (some first) retry)
+    (run Memo.reference scratch 0 (frame xs p)).map fun r =>
+      (r, if flips = 2 then r ^^^ 1 else r)
+  (first, retry, finish prior xs p (some first) (retry.map Prod.snd))
+
+structure Attempt where
+  job : Request
+  used : Nat
+  computed : Nat
+  first : Nat
+  retry : Option (Nat × Nat)
+  committed : Seed
+
+structure Trace where
+  attempts : List Attempt
+  remaining : List Request
+  state : Result
+
+def stride (seed : Seed) (p d : Nat) : Nat :=
+  match seed with
+  | some (q, _) => if eligible q p d then d else 0
+  | none => 0
+
+/-- The fault index is relative to the unconsumed requests. Disarm it
+after the targeted window. Refusal records that attempt and stops here. -/
+def drive (xs : List Reg) (scratch : Nat → Reg) (prior : List Nat) (seed : Seed)
+    (fault flips : Nat) : List Request → Option Trace
+  | [] => some ⟨[], [], ⟨prior, seed, false⟩⟩
+  | (p, d, clear) :: rest => do
+    let ready := if clear then none else seed
+    let n ← compute xs scratch p d ready
+    let (first, retry, next) := resolve prior xs scratch p n (if fault = 0 then flips else 0)
+    let event : Attempt := ⟨(p, d, clear), stride ready p d, n, first, retry, next.seed⟩
+    if next.refused then
+      return ⟨[event], rest, next⟩
+    let tail ← drive xs scratch next.published next.seed (fault - 1)
+      (if fault = 0 then 0 else flips) rest
+    return {tail with attempts := event :: tail.attempts}
 
 end Alerts.Roll

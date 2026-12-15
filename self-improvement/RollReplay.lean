@@ -32,22 +32,19 @@ def replayWindows (e : Predicate) (plan : Option (List Nat)) (row : String) : IO
   let some clean := sweep xs scratch none jobs | throw (IO.userError "schedule")
   unless clean == offsets.map (fun p => ((frame xs p).filter (evalTest e)).length) do
     throw (IO.userError "intent")
-  let mut state : Result := ⟨[], none, false⟩
-  for ((p, d, clear), expected) in jobs.zip clean do
-    let i := state.published.length
-    let seed := if clear then none else state.seed
-    let used := match seed with
-      | some (q, _) => if eligible q p d then d else 0
-      | none => 0
-    let some n := compute xs scratch p d seed | throw (IO.userError "no count")
-    unless n == expected do throw (IO.userError "state drift")
-    let (first, retry, next) :=
-      resolve state.published xs scratch p n (if i == fault then flips else 0)
-    if first != expected && retry.isNone then throw (IO.userError "retry")
-    state := next
-    IO.println s!"{p} {used} {n} {first} {retry.getD 99}"
-    if state.refused then break
-  IO.println s!"{state.published} {state.refused}"
+  let some t := drive xs scratch [] none fault flips jobs | throw (IO.userError "no count")
+  unless t.attempts.map Attempt.job ++ t.remaining == jobs do
+    throw (IO.userError "request order")
+  for a in t.attempts, expected in clean do
+    unless a.computed == expected do throw (IO.userError "state drift")
+    if a.first != expected && a.retry.isNone then throw (IO.userError "retry")
+    let (before, after) := a.retry.getD (99, 99)
+    let published := (a.committed.map Prod.snd).getD 99
+    IO.println s!"{a.job.1} {a.used} {a.computed} {a.first} {before} {after} {published}"
+  let (p, n) := t.state.seed.getD (99, 99)
+  IO.println s!"STATE {t.state.published} {t.state.refused} {t.attempts.length} {p} {n}"
+  for (start, hint, clear) in t.remaining do
+    IO.println s!"PENDING {start} {hint} {clear}"
 
 def main (args : List String) : IO Unit := do
   let source :: mode :: rows := args | throw (IO.userError "no source or mode")

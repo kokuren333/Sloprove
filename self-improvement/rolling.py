@@ -131,8 +131,13 @@ def check_model(tmp, exp, packed):
         else:
             fields.append(hints)
         args.append("|".join(",".join(map(str, field)) for field in fields))
-        lines.extend(" ".join(map(str, (*r[:4], r[5]))) for r in trace)
-        lines.append(f"{published} {str(row.flips == 2).lower()}")
+        lines.extend(" ".join(map(str, event)) for event in trace)
+        refused = row.flips == 2
+        seed = (ABSENT, ABSENT) if refused else (row.offsets[-1], published[-1])
+        attempted = row.fault + 1 if refused else len(row.offsets)
+        lines.append(f"STATE {published} {str(refused).lower()} {attempted} {seed[0]} {seed[1]}")
+        for i in range(attempted, len(row.offsets)):
+            lines.append(f"PENDING {row.offsets[i]} {hints[i]} {str(i == row.reset).lower()}")
     result = subprocess.check_output(
         ["lean", "-DwarningAsError=true", "--run", LANE / "RollReplay.lean",
          SOURCE, "synth" if generated else "control", *args],
@@ -141,17 +146,20 @@ def check_model(tmp, exp, packed):
     if result == "REFUSED\n":
         raise ValueError("Lean refused schedule")
     check(result.splitlines() == lines, "window model disagrees with full rescan")
+    # Only attempt lines begin with a digit. Keep the actual Lean events
+    # for direct comparison with the seven non-counter fields from QEMU.
+    return tuple(tuple(map(int, line.split())) for line in result.splitlines() if line[0].isdigit())
 
 
 def build_trial(tmp, exp):
     data = exp.fixtures()
     start = perf_counter_ns()
-    check_model(tmp, exp, data.get("schedule", b""))
+    events = check_model(tmp, exp, data.get("schedule", b""))
     model_ms = (perf_counter_ns() - start) // 1000000
     src = tmp / "windows.S"
     src.write_text(rolling_caller(exp.mode, len(exp.rows)))
     elf, size, reserved = link(tmp, src, dict(zip(("original", "compact"), BLOCKS)), data)
-    return elf, exp.binding(elf), size, reserved, model_ms
+    return elf, exp.binding(elf), events, size, reserved, model_ms
 
 
 def validate(exp, output, status):
@@ -172,7 +180,7 @@ def validate(exp, output, status):
     return tuple(costs), tuple(records)
 
 
-def replay(exp, elf, binding):
+def replay(exp, elf, binding, events):
     if exp.binding(elf) != binding:
         raise ValueError("stale window binding")
     try:
@@ -182,7 +190,9 @@ def replay(exp, elf, binding):
         if err.returncode != 1 or exp.rows[-1].flips != 2:
             raise
         output, status = err.output, err.returncode
-    return validate(exp, output, status)
+    costs, actual = validate(exp, output, status)
+    check(actual == events, "guest attempts disagree with Lean")
+    return costs, actual
 
 
 def schedule_audit(tmp, schedule):
@@ -200,8 +210,8 @@ def schedule_audit(tmp, schedule):
             check(str(err) == "Lean refused schedule", "unexpected schedule refusal")
         else:
             raise RuntimeError("accepted malformed schedule")
-    elf, key, size, reserved, model_ms = build_trial(tmp, exp)
-    costs, records = replay(exp, elf, key)
+    elf, key, events, size, reserved, model_ms = build_trial(tmp, exp)
+    costs, records = replay(exp, elf, key, events)
     used = [r[1] for r in records[1:]]
     check(used == [1, 2, 0, 1, 2, 0], "wrong periodic dispatch")
     print("window schedule", packed.hex(" "), "transitions", used, "Lean refusals",
@@ -211,9 +221,9 @@ def schedule_audit(tmp, schedule):
 
 def recovery(tmp, schedule):
     clean = Experiment("synth", (EXAMPLE,), schedule)
-    elf, binding, _, _, _ = build_trial(tmp, clean)
+    elf, binding, clean_events, _, _, _ = build_trial(tmp, clean)
     elf = replace(elf, path=elf.path.rename(tmp / "rolling-clean.elf"))
-    before = replay(clean, elf, binding)
+    before = replay(clean, elf, binding, clean_events)
     check([r[-1] for r in before[1]] == [4, 3, 4] and
           [r[1] for r in before[1]] == [0, 1, 2], "wrong example")
     # Replace only the unused third transition in a copy of the checked
@@ -239,22 +249,25 @@ def recovery(tmp, schedule):
         dict(fault=1), dict(reset=2), dict(fault=1, flips=2), dict(offsets=(0, 2, 3)))]
     for update in invalid:
         try:
-            replay(update, elf, binding)
+            replay(update, elf, binding, clean_events)
         except ValueError:
             continue
         raise RuntimeError("accepted invalid or unbound schedule")
-    for label, row in (("single", replace(EXAMPLE, fault=1, flips=1)),
-                       ("compound", replace(EXAMPLE, fault=1, flips=2)),
-                       ("reset", replace(EXAMPLE, reset=2))):
+    for label, row, attempts, published in (
+            ("single", replace(EXAMPLE, fault=1, flips=1), 3, [4, 3, 4]),
+            ("compound", replace(EXAMPLE, fault=1, flips=2), 2, [4]),
+            ("first", replace(EXAMPLE, fault=0, flips=2, reset=2), 1, []),
+            ("last", replace(EXAMPLE, fault=2, flips=2), 3, [4, 3]),
+            ("reset", replace(EXAMPLE, reset=2), 3, [4, 3, 4])):
         exp = replace(clean, rows=(row,))
-        image, key, size, reserved, _ = build_trial(tmp, exp)
-        result = replay(exp, image, key)
-        check(result == replay(exp, image, key), "unstable window recovery")
+        image, key, events, size, reserved, _ = build_trial(tmp, exp)
+        result = replay(exp, image, key, events)
+        check(result == replay(exp, image, key, events), "unstable window recovery")
         pub = [r[-1] for r in result[1] if r[-1] != ABSENT]
-        check(pub == ([4] if label == "compound" else [4, 3, 4]), "wrong prefix")
-        print("window", label, "published", pub, "trace", result[1], "image", size,
-              "reserved", reserved)
-    check(replay(clean, elf, binding) == before, "prior windows changed")
+        check(pub == published and len(events) == attempts, "wrong prefix or stop")
+        print("window", label, "published", pub, "attempted", len(events), "pending starts",
+              row.offsets[attempts:], "trace", result[1], "image", size, "reserved", reserved)
+    check(replay(clean, elf, binding, clean_events) == before, "prior windows changed")
     print("window clean binding", binding, "refused updates", len(invalid),
           "and substituted ELF, replay unchanged")
 
@@ -262,9 +275,9 @@ def recovery(tmp, schedule):
 def benchmark(tmp):
     start = perf_counter_ns()
     training = Experiment("full", (TRAIN,))
-    elf, key, train_size, train_ram, train_model_ms = build_trial(tmp, training)
-    profile = replay(training, elf, key)
-    check(profile == replay(training, elf, key), "window profile unstable")
+    elf, key, events, train_size, train_ram, train_model_ms = build_trial(tmp, training)
+    profile = replay(training, elf, key, events)
+    check(profile == replay(training, elf, key, events), "window profile unstable")
     observed = tuple(r[0] for r in profile[1])
     schedule = synthesize(observed)
     check(schedule == bytes([1, 2, 0]) and synthesize((0, 2, 3, 5, 6)) == bytes([2, 1])
@@ -283,8 +296,8 @@ def benchmark(tmp):
         samples, elapsed, checks = [], [], []
         for _ in range(2):
             start = perf_counter_ns()
-            elf, key, size, reserved, model_ms = build_trial(tmp, exp)
-            costs, _ = replay(exp, elf, key)
+            elf, key, events, size, reserved, model_ms = build_trial(tmp, exp)
+            costs, _ = replay(exp, elf, key, events)
             elapsed.append(perf_counter_ns() - start + (setup if generated else 0))
             checks.append(model_ms)
             if generated:

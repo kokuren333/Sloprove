@@ -1,5 +1,5 @@
 import Proof
-import Roll
+import RollSpec
 
 open Recompile.RV64
 
@@ -126,6 +126,20 @@ theorem terminal (prior : List Nat) (xs : List Reg) (p : Nat)
     finish prior xs p candidate retry = ⟨prior, none, true⟩ := by
   simp [finish, veto, failed]
 
+theorem resolve_exact (prior : List Nat) (xs : List Reg) (scratch : Nat → Reg)
+    (p flips : Nat) (bound : flips ≤ 2) :
+    let n := count (frame xs p)
+    resolve prior xs scratch p n flips =
+      (if flips = 0 then n else n ^^^ 1,
+       if flips = 0 then none else some (n, if flips = 2 then n ^^^ 1 else n),
+       if flips = 2 then ⟨prior, none, true⟩ else ⟨prior ++ [n], some (p, n), false⟩) := by
+  have changed (n : Nat) : n ^^^ 1 ≠ n := by
+    intro h
+    have := congrArg (fun x => n ^^^ x) h
+    simp [← Nat.xor_assoc] at this
+  have cases3 : flips = 0 ∨ flips = 1 ∨ flips = 2 := by omega
+  rcases cases3 with rfl | rfl | rfl <;> simp [resolve, finish, changed, run_count]
+
 /-- One actual scheduled attempt, including both private low-bit flips.
 The first two cases reseed at this offset. The third invalidates the seed. -/
 theorem scheduled_recovery (slots offsets prior : List Nat) (reset i : Nat)
@@ -142,15 +156,72 @@ theorem scheduled_recovery (slots offsets prior : List Nat) (reset i : Nat)
     split
     · trivial
     · exact valid
-  have changed (n : Nat) : n ^^^ 1 ≠ n := by
-    intro h
-    have := congrArg (fun x => n ^^^ x) h
-    simp [← Nat.xor_assoc] at this
-  simp only [requests, List.getElem_mapIdx, compute_exact xs scratch _ _ ready, Option.map_some]
-  have cases3 : flips = 0 ∨ flips = 1 ∨ flips = 2 := by omega
-  rcases cases3 with rfl | rfl | rfl
-  · simp [resolve, finish]
-  · simp [resolve, changed, run_count, finish]
-  · simp [resolve, changed, run_count, finish]
+  simp only [requests, List.getElem_mapIdx, compute_exact xs scratch _ _ ready,
+    Option.map_some, resolve_exact prior xs scratch _ flips bound]
+
+/-- Recovery consumes precisely the attempted prefix, including the
+refusing request. The suffix, every private pass and every seed are observable. -/
+theorem drive_exact (xs : List Reg) (scratch : Nat → Reg) (prior : List Nat)
+    {seed : Seed} (valid : Valid xs seed) (fault flips : Nat) (jobs : List Request)
+    (bound : flips ≤ 2) (target : flips = 2 → fault < jobs.length) :
+    drive xs scratch prior seed fault flips jobs =
+      some (expectedTrace xs prior seed fault flips jobs) := by
+  induction jobs generalizing prior seed fault flips with
+  | nil =>
+    have h : flips ≠ 2 := by simpa using target
+    simp [drive, expectedTrace, expectedEvents, h]
+  | cons job rest ih =>
+    obtain ⟨p, d, clear⟩ := job
+    have ready : Valid xs (if clear then none else seed) := by
+      split
+      · trivial
+      · exact valid
+    let n := count (frame xs p)
+    have next : Valid xs (some (p, n)) := rfl
+    rw [drive, compute_exact xs scratch p d ready]
+    cases fault with
+    | zero =>
+      have tail := ih (prior ++ [n]) next 0 0 (by decide) (by simp)
+      simp only [n] at tail
+      by_cases failed : flips = 2
+      · simp [expectedTrace, expectedEvents, failed, resolve_exact prior xs scratch p 2 (by decide)]
+      · simp [resolve_exact prior xs scratch p flips bound, failed, tail, expectedTrace,
+          expectedEvents]
+    | succ k =>
+      have tail := ih (prior ++ [n]) next k flips bound (by simpa using target)
+      simp only [n] at tail
+      by_cases failed : flips = 2
+      · subst flips
+        simp [resolve_exact prior xs scratch p 0 (by decide), tail, expectedTrace, expectedEvents]
+      · simp [resolve_exact prior xs scratch p 0 (by decide), tail, expectedTrace,
+          expectedEvents, failed]
+
+private theorem event_jobs (xs : List Reg) (seed : Seed) (probe : Nat → Nat)
+    (jobs : List Request) :
+    (expectedEvents xs seed probe jobs).map Attempt.job = jobs := by
+  induction jobs generalizing seed probe with
+  | nil => rfl
+  | cons job rest ih =>
+    obtain ⟨p, d, clear⟩ := job
+    simp [expectedEvents, ih]
+
+/-- A failed retry consumes the faulting request, publishes only the
+earlier frames, and leaves even the reset flags of the tail intact. -/
+theorem decoded_refusal {raw slots : List Nat} (ok : decodeSchedule raw = some slots)
+    (xs : List Reg) (scratch : Nat → Reg) (offsets : List Nat) (reset fault : Nat)
+    (target : fault < offsets.length) :
+    let jobs := requests slots offsets reset
+    ∃ t : Trace, (decodeSchedule raw).bind (fun plan =>
+      drive xs scratch [] none fault 2 (requests plan offsets reset)) = some t ∧
+      t.attempts.map Attempt.job = jobs.take (fault+1) ∧
+      t.remaining = jobs.drop (fault+1) ∧
+      t.state = ⟨(offsets.take fault).map (fun p => count (frame xs p)), none, true⟩ := by
+  have idx : fault < (requests slots offsets reset).length := by simpa [requests] using target
+  have counts : (requests slots offsets reset).map (fun j => count (frame xs j.1)) =
+      offsets.map (fun p => count (frame xs p)) := by
+    apply List.ext_getElem <;> simp [requests]
+  rw [ok, Option.bind_some, drive_exact xs scratch [] (seed := none) trivial fault 2 _
+    (by decide) (fun _ => idx)]
+  exact ⟨_, rfl, event_jobs .., rfl, by simp [expectedTrace, counts]⟩
 
 end Alerts.Roll
