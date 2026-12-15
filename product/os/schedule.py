@@ -25,6 +25,12 @@ class Extension:
     batch: int
 
 
+@dataclass(frozen=True)
+class FailedRetry:
+    """Caller fixture for two private mismatches at one p1 sample."""
+    index: int
+
+
 def fixed_allowed(intent, batch):
     """Hindsight baseline. A veto only shortens a batch before safe fallback."""
     if not 1 <= batch <= intent.max_batch:
@@ -36,10 +42,15 @@ def fixed_allowed(intent, batch):
 def replay(intent, blocks, batch, veto, *, original=False,
            extension: Optional[Extension] = None, refused=False):
     """Run one stream. A peer request arrives once, before its sample's first try."""
+    fail_retry = isinstance(veto, FailedRetry)
+    if fail_retry:
+        veto = veto.index
+        if not 0 <= veto < len(intent.samples) or intent.max_batch != 1 or "1" in intent.ready:
+            raise ValueError("invalid_veto")
     costs = dict(admission=1 + int(refused or extension is not None),
                  lifecycle=0, dispatch=0, lookup=0, polls=0,
                  block_steps=0, checks=0, commits=0, yields=0, service=0, recovery=0)
-    trace, events, published = [], [], []
+    trace, events, published, mismatches = [], [], [], []
     slot = None
     enabled = False
     if extension is not None:
@@ -80,11 +91,17 @@ def replay(intent, blocks, batch, veto, *, original=False,
             bit = blocks["compact_bits" if compact else "pair_bits"][cursor]
             costs["block_steps"] += blocks[block]["fuel"]
             costs["checks"] += 1
-            if not recovered and cursor == veto:
+            # Faults affect only the private result, never the checked Lean traces.
+            inject = cursor == veto and (not recovered or fail_retry)
+            observed = bit ^ int(inject)
+            if observed != int(intent.samples[cursor] < intent.threshold):
+                if not inject:
+                    raise ValueError("inconsistent_replay")
+                mismatches.append(dict(index=cursor, block=block, before=bit, after=observed))
                 failed = True
                 break
-            published.append((cursor, bit))
-            bits.append(str(bit))
+            published.append((cursor, observed))
+            bits.append(str(observed))
             cursor += 1
             costs["commits"] += 1
             if enabled:
@@ -102,8 +119,12 @@ def replay(intent, blocks, batch, veto, *, original=False,
         trace.append(dict(first=start, block=block, bits="".join(bits),
                           waits=waits, veto=failed))
         if failed:
-            # Discard the tentative bit. Retry the same cursor on the original pair.
             costs["recovery"] += 1
+            if recovered:
+                # The slot was cleared before this sole retry. Stop before publication.
+                events.append(["refuse", cursor])
+                break
+            # Discard the tentative bit. Retry the same cursor on the original pair.
             recovered = True
             events.append(["rollback", cursor])
         if enabled and (failed or cursor == len(intent.samples)):
@@ -112,16 +133,22 @@ def replay(intent, blocks, batch, veto, *, original=False,
             slot = None
             events.append(["revert", cursor])
 
-    expected = [(i, int(x < intent.threshold)) for i, x in enumerate(intent.samples)]
-    if published != expected or costs["service"] != intent.ready.count("1") or (
-            recovered != (veto is not None)):
+    end = veto if fail_retry else len(intent.samples)
+    expected = [(i, int(x < intent.threshold)) for i, x in enumerate(intent.samples[:end])]
+    failures = int(veto is not None) + int(fail_retry)
+    if (published != expected or cursor != end or costs["service"] != intent.ready.count("1")
+            or attempts != end + failures or len(mismatches) != failures
+            or recovered != (veto is not None) or enabled or slot is not None):
         raise ValueError("inconsistent_replay")
     costs["lifecycle"] = len(events) - costs["recovery"]
-    return dict(alerts=sum(bit for _, bit in published), attempts=attempts,
-                max_wait=max_wait, costs=costs, units=sum(costs.values()),
-                compact_reuses=hits, events=events, trace=trace,
-                activations=int(extension is not None), active=enabled,
-                occupied=slot is not None, final_batch=intent.default)
+    result = dict(alerts=sum(bit for _, bit in published), attempts=attempts,
+                  max_wait=max_wait, costs=costs, units=sum(costs.values()),
+                  compact_reuses=hits, events=events, trace=trace,
+                  activations=int(extension is not None), active=enabled,
+                  occupied=slot is not None, final_batch=intent.default)
+    if fail_retry:
+        result["mismatches"] = mismatches
+    return result
 
 
 def compare(intent, blocks, extension, veto, offered):

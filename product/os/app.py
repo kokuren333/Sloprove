@@ -64,7 +64,10 @@ def requirement(args):
     if offered:
         flags = flags[1:]
     veto = None
-    if len(flags) == 2 and flags[0] == "--veto":
+    if (profile is predicate and len(flags) == 3 and flags[0] == "--veto"
+            and flags[2] == "--fail-retry"):
+        veto = schedule.FailedRetry(integer(flags[1], 0, len(samples) - 1, "invalid_veto"))
+    elif len(flags) == 2 and flags[0] == "--veto":
         if profile in (fair, fair_roll):
             if not re.fullmatch("[AB]:(0|[1-9][0-9]?)", flags[1]):
                 raise ValueError("invalid_veto")
@@ -166,6 +169,9 @@ def run(args, stdin, env=None, preview=None):
     if review is not None:
         comparison["review"] = review
     matched = (candidate is not None) if offered else None
+    if isinstance(veto, schedule.FailedRetry):
+        return dict(status="refused", reason="retry_failed", proposal_error=reason,
+                    matched=matched, intent=asdict(pin), veto=veto.index, plan=None, **comparison)
     if veto is not None:
         candidate, reason = None, reason or "rollback"
     plan = dict(version="os1", generation=pin.generation, app="COUNT_LT",

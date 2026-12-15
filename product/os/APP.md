@@ -19,7 +19,7 @@ Stdout repeats the review alongside the plan and trace. Read the six
 `selected.trace` bits in order to get **111100**, four alerts.
 The proposed app costs 48 modeled units against 37 fixed compact.
 
-`app.py predicate GEN CUT CSV [--proposal] [--veto INDEX]` uses the
+`app.py predicate GEN CUT CSV [--proposal] [--veto INDEX [--fail-retry]]` uses the
 [same caller limits](#independent-inputs) on GEN, CUT, CSV and INDEX.
 Use a fresh eight-digit lowercase hex generation when changing the task.
 Allow a cutoff from −64 to 63 and 1–64 signed i32 samples in at most
@@ -29,6 +29,13 @@ There are no monitor requests. A veto permits one private retry.
 - Remove the pipe and `--proposal` to run only the pinned requirement.
   Append `--veto 3` to the example for seven attempts, six publications
   and rollback to the original pair. No earlier bit is republished.
+- Append `--veto 3 --fail-retry` to test failure of that retry.
+  Only the caller can set these flags. The fixture flips each private
+  result at index 3 before comparing it with the signed requirement.
+  The host clears the slot after the first mismatch. The second ends
+  the trial with exit 2, `reason` set to `retry_failed` and a null plan.
+  Any earlier offer error appears in `proposal_error`. The review
+  remains a record of eligibility before replay.
 - The local `p1` profile accepts exactly `p1:GEN:x<CUT` in ASCII with
   one optional final LF and EOF. Use canonical decimal as below. Limit
   the entire record to 18 bytes. Byte 19 detects overflow.
@@ -77,6 +84,26 @@ the existing `os1` offer format nor the lower-level host plan accepts
 is included here. The empty effects list describes this fixed expression
 shape. It supplies no OS isolation guarantee. A mistaken caller intent
 remains possible even if all checks pass.
+
+### Check the committed prefix
+
+Read only nonempty `selected.trace[].bits` as publications. In the
+two-fault example, `selected.mismatches` records the compact and original
+results changing from 1 to 0. Both attempts at index 3 have empty
+publication fields. Replay stops there. The three earlier alerts remain
+visible in the report. Lean still checks both full traces before replay.
+
+| Caller flags after `--proposal` | Exit | Attempts | Published bits | Trial units | Best fixed units |
+| --- | ---: | ---: | --- | ---: | ---: |
+| None | 0 | 6 | `111100` | 48 | 37 |
+| `--veto 3` | 1 | 7 | `111100` | 54 | 46 |
+| `--veto 3 --fail-retry` | 2 | 5 | `111` | 40 | 32 |
+
+Compare costs within each row. Fixed trials receive the same faults
+and stop at the same boundary. The terminal row charges both failed
+attempts, one recovery unit for rollback and one for refusal. At most
+65 attempts occur per trial, including the single retry. This simulation
+has no durable state or automatic resume.
 
 ## Propose a scheduling policy
 
@@ -134,7 +161,7 @@ the interchange fixture, rejection examples, limits and proof scope.
 | --- | --- |
 | 0 | Admitted trial. Without an offer use fixed batch min(CAP, DELAY) and the compact block. |
 | 1 | Refusal. Invalid offers use the same default. A veto returns fixed scheduling and the original pair. |
-| 2 | Invalid requirement, usage or reference failure. No plan. |
+| 2 | Invalid requirement, usage, reference failure or failed predicate retry. No plan. |
 
 `matched` records offer agreement before a veto, or null without an offer.
 An earlier proposal error takes precedence over rollback in `reason`.

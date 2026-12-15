@@ -1,52 +1,78 @@
-# Check exact AxiomLang artifact and review types before offline activation
+# Preserve committed alerts when the offline predicate retry fails
 
-2026-12-15 · [Application CLI](os/APP.md) · [Predicate limits](os/os1.json)
-
-Read the preliminary review, [local research](../spec/RecompileResearch.md),
+2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
 [RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
-Independently checked these primary references before editing.
+Independently checked both primary sources before editing.
 
-- [Python 3.14 built-in types](https://docs.python.org/3.14/builtins/stdtypes.html#boolean-type-bool)
-  defines `bool` as an `int` subclass. `True`, `1` and `1.0` compare
-  equal, so comparing dictionaries can miss a change of fuel type.
-  Check the type at each field and trace position before equality.
-- [python-jsonschema 4.25.0 type checkers](https://python-jsonschema.readthedocs.io/en/v4.25.0/_modules/jsonschema/_types/)
-  explicitly exclude Boolean values in `is_integer`. Its Draft 6
-  redefinition also accepts a float when `is_integer()` succeeds.
-  That would admit a trace bit of `1.0`. Rejected a schema dependency.
-  The fixed [p1 structure](os/predicate.py) already supplies the expected
-  types, string keys, list lengths and values from the independent pin.
+- [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html) checks
+  completion or rollback after simulated damage and tests I/O or memory
+  failure during recovery. Apply that state check per sample. Compare
+  the entire ordered prefix against the signed pin after a second failure.
+- [Linux 6.12 fault injection](https://docs.kernel.org/6.12/fault-injection/fault-injection.html)
+  reports zero on reading `fail-nth` after injection and a positive count
+  while pending. Its example advances the target until a fault goes unused.
+  SQLite motivates checking what survived. Linux motivates independently
+  observing each fault. Record both private bits before and after a flip
+  at every eligible index in the fixture. No kernel injection or storage
+  recovery is involved.
 
-## Refusal before activation
+## One retry at the same sample
 
-Before the edit, three separate changes during preview reached one
-activation each. Boolean fuel entered the plan, a float bit printed as
-`1.0`, and integer eligibility survived in the review. These were
-host-side substitutions. The compact grammar cannot supply those fields.
+Previously the [launcher](os/APP.md#check-the-committed-prefix) returned
+`usage` for `--veto 3 --fail-retry`. [Replay](os/schedule.py) required
+the full stream after any veto. Keep the second fault caller-only and
+the [p1 limits](os/os1.json) independent of proposal text. Reject further
+retries because a third attempt breaks the 65-attempt bound at 64 samples.
+The first mismatch clears the slot before retry. The second stops replay
+with `retry_failed`, the committed prefix and a null plan.
 
 `python3 -B product/smoke.py` passed all eight groups on Python 3.14.4
-and Lean 4.36.0. [Tests](smoke.py) changed copies of real
-[Stream.lean](os/Stream.lean) output during preview. Boolean compact
-fuel and a float first trace bit each gave `inconsistent_reference`.
-Changing only the displayed fuel to Boolean or eligibility to integer
-gave `inconsistent_review`. All four returned exit 2 with no plan
-before the scheduler ran. A fresh Lean replay after each matched the
-clean trial. Wrong intent, veto, timeout and unavailable Lean still passed.
+and Lean 4.36.0. The standalone [sample](os/APP.md) and both veto variants
+used [Stream.lean](os/Stream.lean) with `RV64.recompile` at fuel 2.
+The review showed signed `x < 7`, Bool, effects `[]` and compact word
+`13257500` at fuel 1.
 
-The [launcher sample](os/APP.md) exited 0. Separate capture confirmed
-one JSON record per stream despite outer stream descriptor warnings.
-The preview showed `x < 7`, Bool and effects `[]`. `RV64.recompile`
-produced `13257500` at fuel 1. Six commits yielded `111100` and four
-alerts. **Fixed compact won 37 to 48** modeled units. No host cost,
-model, token or monetary measurement this run.
+| Trial | Exit | Attempts | Published | Alerts | Block steps | Units | Fixed compact |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Admitted | 0 | 6 | `111100` | 4 | 6 | 48 | 37 |
+| Veto 3 | 1 | 7 | `111100` | 4 | 10 | 54 | 46 |
+| Veto 3 and failed retry | 2 | 5 | `111` | 3 | 6 | 40 | 32 |
 
-The Lean block proof and `os1` transport are unchanged. Host checks,
-intent, isolation and replay remain outside the proof. Full verification
-is external. Guest integration and persistent recovery remain open.
-Runtime should keep the previous selection on a planless refusal,
-then independently check the linked compact word and dead a1 on clean
-resubmission and confirm six publications at fresh boundaries.
-No sibling revision assumed.
+**Fixed compact won each matched comparison.** The last row charges five
+dispatches, lookups, checks and yields, six block steps, three polls and
+commits each, two admissions, four lifecycle events and two recovery
+events. The shorter prefix precludes a gain comparison with a full run.
+
+[Smoke tests](smoke.py) swept positions 0–5. Both mismatches fired at
+each position, with no failed bit published, later dispatch or occupied
+slot. A clean replay matched the initial run. Missing and wrong-cut
+offers also reached terminal refusal with zero activations. Misplaced,
+repeated, out-of-range and COOP controls failed before replay. A separate
+64-sample launch at cut −64 and index 63 preserved 63 bits and 32 alerts
+after 65 attempts. Selected block steps reached 66 and fixed original 130.
+
+Lean checks the full traces up front. Host dispatch, fault simulation,
+publication and recovery remain outside the block proof. No model, token,
+monetary, host timing, guest RAM or speed measurement. No persistent
+resume, guest integration or change to `os1` plan transport. Full
+verification is external.
+
+Runtime should replay the same six signed samples at fresh boundaries,
+check the linked blocks and dead a1 independently, then compare both
+failed attempts, three committed indices and the cleared slot before
+accepting new work. The supplied rolling-count result concerns windows.
+No sibling revision is assumed present.
+
+## Earlier exact artifact and review checks
+
+2026-12-15 · [Python 3.14](https://docs.python.org/3.14/builtins/stdtypes.html#boolean-type-bool)
+allows Boolean and integer equality. [python-jsonschema 4.25.0](https://python-jsonschema.readthedocs.io/en/v4.25.0/_modules/jsonschema/_types/)
+excludes Booleans but its Draft 6 integer check accepts integral floats.
+Use exact recursive [p1 checks](os/predicate.py). Three prior host
+substitutions reached activation. Boolean compact fuel and a float trace
+bit now give `inconsistent_reference`. Boolean preview fuel and integer
+eligibility give `inconsistent_review`. All four exited 2 before scheduling
+and fresh Lean replays matched the clean run. All eight groups passed.
 
 ## Earlier open writer and recovery
 

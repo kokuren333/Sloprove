@@ -260,6 +260,72 @@ def check_predicate_pipes(env, contract, base, trial):
         assert json.loads(json.dumps(fragmented(parts, spacing))) == denied
 
 
+def check_failed_retry(env, contract, trial):
+    f, limits = contract["fixture"], contract["limits"]
+    failure = f["failed_retry"]
+    args, good = f["args"], f["proposal"].encode()
+    assert limits["max_retries_per_trial"] == 1 and limits["max_mismatches_per_trial"] == 2
+
+    def launch(argv, data):
+        previews, output = [], StringIO()
+        with redirect_stdout(output):
+            code = app.launch(argv, BytesIO(data), preview=previews.append, env=env)
+        report = json.loads(output.getvalue())
+        assert code == failure["exit"] == 2 and report["plan"] is failure["plan"] is None
+        assert report["status"] == "refused"
+        return report, previews
+
+    for index, bit in enumerate(f["bits"]):
+        flags = ["--veto", str(index), "--fail-retry"]
+        report, previews = launch(args + ["--proposal"] + flags, good)
+        assert report["reason"] == failure["reason"] == "retry_failed"
+        assert report["matched"] is True and report["proposal_error"] is None
+        assert report["veto"] == index and previews == [report["review"]] == [trial["review"]]
+        row = report["selected"]
+        prefix = f["bits"][:index]
+        assert row["alerts"] == prefix.count("1")
+        assert row["activations"] == 1 and not row["active"] and not row["occupied"]
+        assert row["events"] == [["add", 0], ["enable", 0], ["rollback", index],
+                                 ["disable", index], ["revert", index], ["refuse", index]]
+        blocks = ("compact", "original")
+        assert row["mismatches"] == [
+            dict(index=index, block=b, before=int(bit), after=1 - int(bit)) for b in blocks]
+        assert row["trace"] == trial["selected"]["trace"][:index] + [
+            dict(first=index, block=b, bits="", waits=[], veto=True) for b in blocks]
+        assert row["attempts"] == index + 2 and row["compact_reuses"] == index
+        assert [r["block"] for r in report["fixed"]] == list(blocks)
+        for result in [row, *report["fixed"]]:
+            costs = result["costs"]
+            assert result["alerts"] == row["alerts"] and costs["commits"] == index
+            assert costs["dispatch"] == costs["lookup"] == costs["checks"] == costs["yields"] == index + 2
+            assert costs["block_steps"] == (2 * (index + 2) if result.get("block") == "original" else index + 3)
+            assert costs["recovery"] == 2 and result["units"] == sum(costs.values())
+        assert report["best_fixed"] == report["fixed"][0] and report["delta_units"] == index + 5
+        if index == f["veto"]:
+            assert flags == failure["flags"] and prefix == failure["bits"] == "111"
+            assert row["alerts"] == failure["alerts"] == 3 and row["attempts"] == failure["attempts"] == 5
+            assert row["units"] == failure["units"] == 40
+            assert report["best_fixed"]["units"] == failure["best_fixed_units"] == 32
+
+    # A rejected proposal cannot hide a failed fallback or acquire the slot.
+    for flags, data, error in [([], b"", None), (["--proposal"], good[:-1] + b"8", "wrong_threshold")]:
+        report, previews = launch(args + flags + failure["flags"], data)
+        assert report["reason"] == "retry_failed" and report["proposal_error"] == error
+        assert not previews[0]["eligible"] and report["selected"]["activations"] == 0
+        assert report["selected"]["events"] == [["rollback", 3], ["refuse", 3]]
+        assert report["selected"]["trace"] == trial["selected"]["trace"][:3] + [
+            dict(first=3, block=b, bits="", waits=[], veto=True) for b in ("compact", "original")]
+
+    # Only the caller can select this p1 fixture, after one in-range veto.
+    coop = args[1:] + ["1", "1", "000000"]
+    for argv, error in [(args + ["--fail-retry"], "usage"),
+                        (args + ["--veto", "6", "--fail-retry"], "invalid_veto"),
+                        (args + failure["flags"] + ["--fail-retry"], "usage"),
+                        (coop + failure["flags"], "usage")]:
+        report, previews = launch(argv, b"")
+        assert report["reason"] == error and not previews and "selected" not in report
+
+
 def check_predicate(env):
     contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))["predicate"]
     f, limits = contract["fixture"], contract["limits"]
@@ -343,6 +409,8 @@ def check_predicate(env):
     assert row["trace"][4] == dict(first=3, bits="1", waits=[], veto=False, block="original")
     assert row["costs"]["recovery"] == 1 and row["costs"]["block_steps"] == 10
     assert row["units"] == 54 and vetoed["best_fixed"]["units"] == 46
+    check_failed_retry(env, contract, trial)
+    assert invoke(good) == trial
     edge = args[:2] + ["-64", ",".join(["-2147483648", "-65", "-64", "2147483647"] * 16)]
     full = invoke(b"p1:00000001:x<-64\n", pin=edge, veto=63, reason="rollback")
     assert full["review"]["vm_bits"] == limits["max_vm_bits"] == 96
@@ -1255,7 +1323,7 @@ if __name__ == "__main__":
         check_session(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
-    print("PASS Sloprove OS — compact AxiomLang predicate, typed review, binding and private retry checked")
+    print("PASS Sloprove OS — compact AxiomLang predicate, typed review, binding, retry and terminal refusal checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
     print("PASS Sloprove OS — ROLL 8 creation, stride two, gaps, fixed crossover and private retry checked")

@@ -43,6 +43,8 @@
       "vm_fuel": 6,
       "batch": 1,
       "max_samples": 64,
+      "max_retries_per_trial": 1,
+      "max_mismatches_per_trial": 2,
       "max_attempts_per_trial": 65,
       "max_fixed_rows": 2,
       "persistent_entries": 0
@@ -55,6 +57,17 @@
       "bits": "111100",
       "alerts": 4,
       "veto": 3,
+      "failed_retry": {
+        "flags": ["--veto", "3", "--fail-retry"],
+        "reason": "retry_failed",
+        "exit": 2,
+        "plan": null,
+        "bits": "111",
+        "alerts": 3,
+        "attempts": 5,
+        "units": 40,
+        "best_fixed_units": 32
+      },
       "refusals": {
         "wrong_threshold": "p1:00000001:x<8",
         "unsupported_threshold": "p1:00000001:x<64",
