@@ -13,6 +13,7 @@ import AxiomLang.RecompilePrefix
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
+import AxiomLang.RecompileWasmMeter
 import AxiomLang.RecompileWasmSelect
 import AxiomLang.RecompileWasmWide
 import AxiomLang.Steps

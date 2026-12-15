@@ -1,10 +1,20 @@
 {
-  "milestone": "Independent hosted selection of supplied Wasm modules and VM fuel",
-  "commit_title": "Validate supplied Wasm bytes and fuel with proved fallback and minimum size",
+  "milestone": "Metered hosted Wasm selection with a tight magnitude-check bound",
+  "commit_title": "Prove Wasm selection agrees with full replay in at most 82 magnitude checks",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "meter_top_range": "AxiomProofs.Recompile.Wasm.Wide.Meter.top_range",
+    "meter_loop_eq": "AxiomProofs.Recompile.Wasm.Wide.Meter.loop_eq",
+    "meter_loop_cost": "AxiomProofs.Recompile.Wasm.Wide.Meter.loop_cost",
+    "meter_lift_cost": "AxiomProofs.Recompile.Wasm.Wide.Meter.lift_cost",
+    "meter_inspect_eq": "AxiomProofs.Recompile.Wasm.Wide.Meter.inspect_eq",
+    "meter_inspect_bound": "AxiomProofs.Recompile.Wasm.Wide.Meter.inspect_bound",
+    "meter_inspect_exact": "AxiomProofs.Recompile.Wasm.Wide.Meter.inspect_exact",
+    "meter_choose_eq": "AxiomProofs.Recompile.Wasm.Wide.Meter.choose_eq",
+    "meter_choose_bound": "AxiomProofs.Recompile.Wasm.Wide.Meter.choose_bound",
+    "meter_choose_tight": "AxiomProofs.Recompile.Wasm.Wide.Meter.choose_tight",
     "wide_monitor_sound": "AxiomProofs.Recompile.Wasm.Wide.monitor_sound",
     "wide_accepts_spec": "AxiomProofs.Recompile.Wasm.Wide.accepts_spec",
     "wide_accepts_iff": "AxiomProofs.Recompile.Wasm.Wide.accepts_iff",
@@ -93,6 +103,16 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "meter_bounds": {
+    "scope": "Minimum uniform ceiling for the fixed Meter.choose implementation over all contracts and all reference and proposal byte lists and VM fuel pairs. Preserve Wide.select output exactly.",
+    "metric": "Operand magnitude comparisons per selection, including refusals",
+    "U": 82, "L": 82, "gap": 0, "status": "proved tight worst case for this algorithm",
+    "witness": "41 left-associated zeros, 2 slots, cap 0, reference fuel 81, proposed zero with fuel 1, replacement enabled and steps unobserved",
+    "search_budget": "One supplied proposal. Structural bound on two replays and one constructed witness.",
+    "evidence": ["meter_choose_eq", "meter_choose_bound", "meter_choose_tight"],
+    "reproduce": "targeted_checks.passed and RecompileWasmMeter.md",
+    "unknown": ["best alternative algorithm", "parser and lowering cost", "latency", "memory", "energy", "area"]
+  },
   "selection_bounds": {
     "scope": "Fix c with permission and unobserved steps and a reference with Wide.monitor c ref = some (v,k). Compare every (module, VM fuel) with the same successful monitor result under c.",
     "metric": "complete module bytes",
@@ -140,6 +160,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "meter": {
+      "entry": "Recompile.Wasm.Wide.Meter.choose",
+      "monitor": "Recompile.Wasm.Wide.Meter.inspect",
+      "scope": "Same contract, subset, caps, fallback and VM fuel as selection. Fresh empty stack only. Internal loop requires valid cached depth and all incoming values in range.",
+      "max_lowered_reference_instructions": 81, "max_lowered_proposal_instructions_after_cap": 1,
+      "charges": "One per successful stepD, even when the new value fails or consumes the last fuel. At most min(fuel, lowered length) per replay, exactly 2 * adds + 1 on success. No allocation guarantee.",
+      "evidence": ["meter_top_range", "meter_loop_eq", "meter_loop_cost", "meter_lift_cost", "meter_inspect_eq", "meter_inspect_bound", "meter_inspect_exact"]
+    },
     "selection": {
       "entry": "Recompile.Wasm.Wide.select",
       "monitor": "Recompile.Wasm.Wide.monitor",
@@ -207,6 +235,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileWasmMeter.md, Node v26.13.1, both signs and associations, 1 to 41 unit literals, exact fuel, 41 slots and cap 41", "bounded_pairs": 164, "passed": 164, "baseline_magnitude_checks": 52808, "metered_magnitude_checks": 6888, "extra_engine_controls": 7, "negative_control": "1 + 1 at fuel one refuses in both, checks increase from 0 to 1"},
     {"fixture": "RecompileWasmSelect.md, two orders and both signs, Node v26.13.1", "caps": [99,100,127,149,150], "slots": [1,2,3], "fuel": [4,5,8], "offered": [0,1,3,4,5], "bounded_cases": 900, "passed": 900, "value_only_accepts": 900, "selected": 40, "reference_refusals": 700, "fuel_mismatches_after_reference_success": 160, "before_bytes": 42, "selected_bytes": 35},
     {"fixture": "RecompileWasmWide.md, Node v26.13.1", "sources": 244, "passed": 244, "retained": 208, "newly_folded": 36, "input_bytes": 10139, "output_bytes": 8501, "newly_folded_input_bytes": 1496, "newly_folded_output_bytes": 1296, "additional_chain_results": [-253952,253921], "literal_controls": 11, "valid_outside_subset": 4, "invalid": 6},
     {"fixture": "Synthetic replay oracle, 6 event variants, length 4, 5 cuts", "bounded_cases": 6480, "passed": 6480},
@@ -223,6 +252,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmMeter",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmMeter.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmMeter.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmMeter.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasmMeter.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasmMeter.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmSelect",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmSelect.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmSelect.lean",
@@ -258,7 +292,7 @@
     ]
   },
   "next": [
-    "Bound hosted validation work for Wide.select in decoded instructions and operand-stack inspections. Keep review replay pinned.",
+    "Bound malformed Wasm parser work and repeated evaluation during reserialization separately from metered replay. Keep review replay pinned.",
     "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]
