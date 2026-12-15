@@ -1,8 +1,9 @@
 # Count signed stream alerts offline
 
-For eight-sample counts and a comparison against fixed rolling and direct
-policies, use [ROLL 8](ROLL.md). For two queues and operator-controlled
-scheduling, use [FAIR 2](FAIR.md). The COOP profile below runs one stream.
+For two queues of eight-sample windows, start with
+[ROLL 8 on FAIR 2](FAIR_ROLL.md). [ROLL 8](ROLL.md) also runs one list
+of windows and [FAIR 2](FAIR.md) schedules individual samples.
+The COOP profile below runs one stream.
 
 From the repository root, run this development simulation with Python 3.8+
 and installed Lean 4.36.0. It builds local imports in writable `product/`

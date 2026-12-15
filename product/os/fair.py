@@ -30,6 +30,12 @@ def requirement(generation, cut, samples, arrivals, controls):
     """Both clocks count global publications. No arrival depends on a grant."""
     if cut != 7:
         raise ValueError("unsupported_threshold")
+    releases = parse_arrivals(arrivals, dict(A=len(samples), B=len(samples)))
+    actions = parse_controls(controls, 2 * len(samples))
+    return Intent(generation, cut, samples, releases, actions)
+
+
+def parse_arrivals(arrivals, lengths):
     if len(arrivals) > 111 or arrivals.count(",") >= 16:
         raise ValueError("invalid_arrivals")
     releases = []
@@ -44,17 +50,20 @@ def requirement(generation, cut, samples, arrivals, controls):
             raise ValueError("invalid_arrivals")
         totals[job] += count
         releases.append((at, job, count))
-    if totals != dict(A=len(samples), B=len(samples)):
+    if totals != lengths:
         raise ValueError("invalid_arrivals")
-
-    actions = parse_controls(controls, 2 * len(samples))
-    return Intent(generation, cut, samples, tuple(releases), actions)
+    return tuple(releases)
 
 
-def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, original=False):
-    costs = dict(admission=1 + int(offered), lifecycle=0, arrivals=0, dispatch=0,
-                 lookup=0, decisions=0, polls=0, block_steps=0, checks=0,
-                 commits=0, yields=0, recovery=0)
+def service_costs(offered):
+    return dict(admission=1 + int(offered), lifecycle=0, arrivals=0, dispatch=0,
+                lookup=0, decisions=0, polls=0, block_steps=0, checks=0,
+                commits=0, yields=0, recovery=0)
+
+
+def dispatch(pin, expected, veto, costs, attempt, *, admitted, batch, original,
+             reset=None, commit=None):
+    """Attempt privately. Only a checked survivor can advance a FIFO or change its cache."""
     ready = dict(A=0, B=0)
     published = dict(A=[], B=[])
     waits = dict(A=0, B=0)
@@ -64,7 +73,7 @@ def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, orig
     recovered = False
     trace, events = [], []
     retry = None
-    total = 2 * len(pin.samples)
+    total = sum(map(len, expected.values()))
 
     def boundary():
         nonlocal released, actions, activations, state
@@ -79,15 +88,12 @@ def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, orig
             if at != tick:
                 break
             state = TRANSITIONS[state][action]
+            if reset:
+                reset()
             activations += int(action == "enable")
             events.append([action, tick])
             actions += 1
             costs["lifecycle"] += 1
-
-    def attempt(index, pair):
-        costs["block_steps"] += blocks["original" if pair else "compact"]["fuel"]
-        costs["checks"] += 1
-        return blocks["pair_bits" if pair else "compact_bits"][index]
 
     boundary()
     while costs["commits"] < total:
@@ -104,15 +110,18 @@ def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, orig
         costs["lookup"] += 1
         pair = original or recovered
         row = dict(job=job, first=len(published[job]), peer=ready[peer], grant=grant,
-                   state=state, block="original" if pair else "compact", bits="", veto=None)
+                   state=state, block="original" if pair else "compact", items=[], veto=None)
         for _ in range(grant):
             index = len(published[job])
-            bit = attempt(index, pair)
+            item = attempt(job, index, row["block"], state == "active", recovered)
+            row["items"].append(item)
             if (job, index) == veto:
                 # Retry privately before any tick, queue update or publication.
                 row["veto"] = index
                 events.append(["rollback", costs["commits"]])
                 recovered = True
+                if reset:
+                    reset()
                 costs["recovery"] += 1
                 if state != "empty":
                     state = "empty"
@@ -121,9 +130,13 @@ def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, orig
                 costs["lookup"] += 1
                 retry = dict(job=job, index=len(published[job]), tick=costs["commits"],
                              block="original")
-                bit = attempt(index, True)
-            published[job].append((index, bit))
-            row["bits"] += str(bit)
+                item = attempt(job, index, "original", False, True)
+                retry.update(item)
+            if item["value"] != expected[job][index]:
+                raise ValueError("inconsistent_replay")
+            if commit:
+                commit(job, item)
+            published[job].append(item["value"])
             ready[job] -= 1
             waits[job] = 0
             if ready[peer]:
@@ -134,7 +147,7 @@ def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, orig
             before = actions
             boundary()
             if (row["veto"] is not None or actions != before or not ready[job]
-                    or len(row["bits"]) == grant):
+                    or len(row["items"]) == grant):
                 break
             if waits[peer] >= WAIT:
                 stops += 1
@@ -142,16 +155,36 @@ def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, orig
         costs["yields"] += 1
         trace.append(row)
 
-    expected = [(i, int(x < pin.threshold)) for i, x in enumerate(pin.samples)]
-    if (any(items != expected for items in published.values()) or any(ready.values())
+    if (published != expected or any(ready.values())
             or released != len(pin.arrivals) or peak > WAIT or state != "empty"
             or costs["recovery"] != int(veto is not None)):
         raise ValueError("inconsistent_replay")
-    return dict(alerts={j: sum(bit for _, bit in items) for j, items in published.items()},
+    if reset:
+        reset()  # Also retire fixed-policy state when a trial ends without controls.
+    return dict(published=published,
                 attempts=costs["checks"], max_wait=peak, guard_stops=stops, events=events,
                 activations=activations, active=state == "active", occupied=state != "empty",
                 compact_reuses=max(0, sum(r["block"] == "compact" for r in trace) - 1),
                 retry=retry, trace=trace, costs=costs, units=sum(costs.values()))
+
+
+def replay(pin, blocks, veto, *, admitted=False, offered=False, batch=WAIT, original=False):
+    costs = service_costs(offered)
+    bits = [int(x < pin.threshold) for x in pin.samples]
+
+    def attempt(job, index, block, active, recovered):
+        costs["block_steps"] += blocks[block]["fuel"]
+        costs["checks"] += 1
+        return dict(value=blocks["pair_bits" if block == "original" else "compact_bits"][index])
+
+    result = dispatch(pin, dict(A=bits, B=bits), veto, costs, attempt,
+                      admitted=admitted, batch=batch, original=original)
+    result["alerts"] = {j: sum(values) for j, values in result.pop("published").items()}
+    for row in result["trace"]:
+        row["bits"] = "".join(str(item["value"]) for item in row.pop("items"))
+    if result["retry"]:
+        del result["retry"]["value"]
+    return result
 
 
 def compare(pin, blocks, extension, veto, offered):

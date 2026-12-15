@@ -22,6 +22,59 @@
     "max_block_steps": 130,
     "max_fixed_rows": 16
   },
+  "fair_roll": {
+    "scope": "Host replay only. Stream.lean checks ROLL intent and full original-pair counts. Queue order, cache isolation and recovery are tested outside the block proof.",
+    "limits": {
+      "threshold": 7,
+      "width": 8,
+      "samples": [8, 64],
+      "jobs": 2,
+      "max_starts_per_job": 57,
+      "max_start_bytes_per_job": 160,
+      "max_arrivals": 16,
+      "max_arrival_bytes": 111,
+      "max_controls": 8,
+      "max_control_bytes": 79,
+      "max_wait_peer_commits": 2,
+      "max_grant": 4,
+      "max_saved_counts": 2,
+      "max_reuse_stride": 2,
+      "max_update_calls": 4,
+      "max_publications": 114,
+      "max_attempts": 115,
+      "max_block_steps": 3680,
+      "max_fixed_rows": 72
+    },
+    "fixture": {
+      "args": ["fair-roll", "00000008", "7", "6,6,7,7,7,7,7,7,7,7,6,6", "0,2,4", "0,1,3", "0A3,0B3", "0add,0enable,1disable,3enable,6revert"],
+      "proposal": "os1:00000008:COUNT_LT:7:ROLL:8",
+      "plan": {
+        "version": "os1",
+        "generation": "00000008",
+        "app": "COUNT_LT",
+        "threshold": 7,
+        "policy": "ROLL",
+        "width": 8,
+        "scheduler": "FAIR",
+        "wait": 2,
+        "block": {"hex": "13257500", "fuel": 1}
+      },
+      "counts": {"A": [2, 0, 2], "B": [2, 1, 1]},
+      "veto": "A:2",
+      "retry_tick": 5,
+      "refusals": {
+        "stale_generation": "os1:00000004:COUNT_LT:7:ROLL:8",
+        "wrong_threshold": "os1:00000008:COUNT_LT:8:ROLL:8",
+        "wrong_width": "os1:00000008:COUNT_LT:7:ROLL:7",
+        "over_budget": "os1:00000008:COUNT_LT:7:ROLL:9",
+        "malformed_proposal": "os1:00000008:COUNT_LT:7:FAIR:2"
+      }
+    },
+    "uneven": {
+      "args": ["fair-roll", "00000009", "7", "-8,-1,0,6,7,8,9,10,5,11,6,7,-8,-1,0,6,7,8,9,10,5,11,6,7", "0,3,6,9,12,15", "0,1,3,4", "0A6,1B4", "0add,0enable,10revert"],
+      "proposal": "os1:00000009:COUNT_LT:7:ROLL:8"
+    }
+  },
   "roll": {
     "scope": "Offline simulation. Stream.lean checks the typed threshold and width and computes full pair counts. No rolling proof in this tree.",
     "limits": {

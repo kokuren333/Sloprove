@@ -1,82 +1,96 @@
-# Extend ROLL 8 to stride two and check private retry against fixed RV64 policies
+# Replay mixed stride RV64 rolling counts across two fair queues
 
-2026-12-15 · [Offline launcher](os/ROLL.md) · [Fixtures and limits](os/os1.json)
+2026-12-15 · [Offline launcher](os/FAIR_ROLL.md) · [Pinned fixtures](os/os1.json)
 
-Reviewed the preliminary comparison, local research notes and RV64
-contract. Independently checked the two implementations before editing.
+Reviewed the preliminary comparison, local recompilation research and
+RV64 contract. Independently checked both primary sources before editing.
 
-- [pandas 2.2.3 `roll_sum`](https://raw.githubusercontent.com/pandas-dev/pandas/v2.2.3/pandas/_libs/window/aggregations.pyx)
-  lines 141–159 rebuild for nonmonotone bounds or disjoint windows.
-  For monotone overlap the removal and addition loops cover both
-  changed ranges. Use those ranges on exact RV64 predicate bits.
-  Its compensated floating point sums and NaN handling do not apply.
-- [PostgreSQL window executor](https://doxygen.postgresql.org/nodeWindowAgg_8c_source.html#l00815)
-  lines 815–852 restart on exclusion or no overlap. A false return
-  from `advance_windowaggregate_base` requires the caller to restart
-  that aggregate. This adds a recovery rule beyond the range update.
-  Discard the cache on veto and recount the same pinned window privately.
-  An inconsistent reference still stops the run. Neither source establishes
-  single publication or MCU cost.
-
-Keep `os1:GEN:COUNT_LT:7:ROLL:8` unchanged. Only operator-pinned starts
-select the stride. Cap reuse at two and keep one volatile start and count.
-Reject unrestricted overlap. At stride four the update already needs
-eight calls before cache overhead. Stride three remains a full recount.
-Every lifecycle action clears the saved pair, including same-tick changes.
+- [Kafka Streams architecture, Local State Stores and Fault Tolerance](https://kafka.apache.org/documentation/streams/architecture/)
+  assigns each local store instance a dedicated changelog partition
+  and restores the corresponding state before processing resumes.
+  Keep one saved start and count per job. Reject a shared last window.
+  In the continuous trial B starts at 0 between A's starts 2 and 4.
+  Using B's start would turn A's stride-two hit into a miss. A volatile
+  veto clears both stores because the whole extension is being reverted.
+  No replicated log or recovery across restarts is available here.
+- [SQLite window functions §5](https://www.sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  shows `sumint` removing 4 with `xInverse`, adding 8 with `xStep` and
+  returning 16 with `xValue` before final cleanup by `xFinal`. Kafka
+  informs state ownership. SQLite informs how to update and observe
+  that state. Subtract and add the changed RV64 bits in a private
+  value, then check it before changing either job's saved pair.
+  Neither source establishes correctness of this replay or its costs.
 
 ## Offline results
 
-`python3 -B product/smoke.py` passed all five groups with Python 3.14.4
-and Lean 4.36.0. The launcher ran the typed Mask round trip and actual
-`Recompile.RV64.recompile` at fuel 2 with dead a1. Lean executed both
-blocks and summed the original bits at every full start. The smoke test
-also counted directly from signed input and audited charges per trial.
+`python3 -B product/smoke.py` passed six groups with Python 3.14.4
+and Lean 4.36.0. [Stream.lean](os/Stream.lean) round-tripped the Mask,
+ran `Recompile.RV64.recompile` at fuel 2 with dead a1 and executed both
+blocks. Every tentative window, including a vetoed attempt and its
+replacement, had to match the Lean sum of original bits. Smoke also
+counted from signed input and reconstructed waits and cache charges
+for selected and winning fixed traces.
 
-The [sample](os/ROLL.md) published **2, 0, 2** at starts 0, 2, 4.
-The seed and two updates used 8, 4, 4 calls before checking. All three
-veto positions recovered. Veto ordinal 2 retried start 4 on the original
-pair with four attempts, three publications, two stores and 96 modeled
-block steps including checks. Corrupting the second arrival separately
-in the compact update and the original retry caused `inconsistent_replay`
-in each test. Stale and stride-suffixed offers fell back to compact direct.
-Same-tick disable/enable and revert/add/enable both forced a fresh seed.
+The sample published A **2, 0, 2** and B **2, 1, 1**. The staged order
+was A B B A B A. Veto A:2 discarded a four-call update at tick 5 and
+retried start 4 privately with eight original calls. Seven attempts,
+six publications, two stores and 172 modeled block steps including
+checks. All six veto positions recovered. The longest ready wait was
+two peer publications. With both caches live, a veto or same-tick
+deactivation and reactivation cleared both. Separately corrupting
+sample 11 in the compact update and original retry stopped each run
+with `inconsistent_replay`. Stale, malformed, oversized, wrong threshold,
+wrong width and overbudget offers fell back. The maximum trial reached
+114 publications, 115 attempts and 3,680 modeled block steps.
 
-| Work | Selected | Compact direct | Adjacent only | Strides 1 and 2 | Excess over best fixed |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Sample without offer | 184 | 184 | 190 | 166 | 18 |
-| Sample enabled | 171 | 184 | 190 | 166 | 5 |
-| Enabled with veto 2 | 237 | 251 | 256 | 232 | 5 |
-| Six windows, zero reusable steps | 383 | 367 | 379 | 379 | 16 |
-| Six windows, one stride of two | 372 | 367 | 379 | 367 | 5 |
-| Six windows, two strides of two | 360 | 367 | 379 | 355 | 5 |
+| Work | Selected | Both direct | Both adjacent | Both stride2 | Best fixed | Excess |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sample without offer | 369 | 369 | 365 | 329 | 329 | 40 |
+| Enabled throughout | 339 | 369 | 365 | 329 | 329 | 10 |
+| Disable at 1, enable at 3 | 382 | 369 | 365 | 329 | 329 | 53 |
+| Same with A:2 veto | 448 | 444 | 437 | 413 | 413 | 35 |
+| Uneven releases and gaps | 595 | 608 | 594 | 582 | 569 | 26 |
 
-The last three rows use `roll.crossover.samples` and
-`roll.crossover.stride_two`. One stride-two update saves four compact
-evaluations worth 12 units, covering six probes and six stores. The
-enabled sample beats compact direct by 13 but loses five to fixed
-stride two, including one offer check, three actions and one lookahead.
-**No net adaptive advantage** in these trials. All six fixed rows
-include the same direct original checks, dispatch and veto rules.
-The [weights](os/ROLL.md#execution-and-costs) model operations.
+Each fixed column minimizes [modeled units](os/FAIR_ROLL.md#costs-and-bounds)
+over both blocks and caps 1–4. Best fixed allows separate policies per
+job, 72 choices overall. With `fair_roll.uneven`, A advances by three
+and B by one or two. Compact cap 2, direct A and stride2 B saved 13
+over the best uniform choice by avoiding six probes, six stores and
+one clear. Continuous service on the sample saved 30 against direct
+but lost ten to fixed stride2 from one offer check, three actions,
+four grant decisions and two lookaheads. **No adaptive advantage.**
 
-GNU time on the launcher including imports, checking, replay and output
-gave exits 0, 0, 1 for no offer, synthetic offer and final veto. Single
-observations were 12.25, 12.58, 12.57 seconds and 670008, 671696, 661608
-KiB peak host RSS. The two RV64 blocks total 12 bytes. The packed input
-bounds remain 256 sample bytes and 57 start bytes. At most 58 attempts
-and 1,856 modeled block steps per trial. Only the fresh block has a
-cited local proof. No proof of intent, replay, recovery or cost. No guest
-boot, image or RAM measurement, persistent reuse, model run, full gate
-or deployment.
+GNU time observed the launcher including imports, checks, comparisons
+and JSON. No offer, staged synthetic offer and A:2 veto exited 0, 0, 1
+in 12.58, 12.38, 12.22 seconds with peak host RSS of 646792, 666148,
+653200 KiB respectively. Invalid B:3 exited 2 with no plan. These
+single host observations do not predict guest costs. The RV64 blocks
+occupy 12 bytes. Packed samples, starts and two saved pairs need at
+most 256, 114 and 4 bytes respectively. Only the fresh block has the
+referenced local proof. No proof of intent, CLI, scheduling, reuse,
+recovery or cost. No model evaluation, guest boot, image or RAM
+measurement, persistent state, full gate or deployment.
 
-**Runtime handoff.** The supplied Runtime `e3be89e4` and Research
-`20f728e9` reports describe separate work. Replay `roll.stride_two`
-with veto ordinal 2 and compare retired instructions, image bytes and
-peak RAM across the three six-window profiles, including the cost of
-testing both strides. Check the fixed tie before selecting a guest
-policy. Research should relate the one-pair invariant to same-tick
-reactivation and a private original retry across mixed strides 1, 2
-and larger gaps.
+**Runtime handoff.** The supplied Runtime `fa6adb45` and Research
+`92efd934` reports are separate evidence. Replay `fair_roll.uneven`
+against direct A and stride2 B at cap 2. Measure retired instructions,
+image and peak RAM including dispatch, checking and clearing both
+caches. Repeat the staged fixture with A:2, recording publication
+tick 5 and the single original retry. Research should check whether
+the reported queue result covers a same-tick reset with two live
+caches and a veto before either cursor advances.
+
+## Earlier stride two replay
+
+2026-12-15 · [pandas 2.2.3 roll_sum](https://raw.githubusercontent.com/pandas-dev/pandas/v2.2.3/pandas/_libs/window/aggregations.pyx)
+updates both changed ranges. [PostgreSQL window executor](https://doxygen.postgresql.org/nodeWindowAgg_8c_source.html#l00815)
+restarts on failed inverse. [Single ROLL 8](os/ROLL.md) at starts
+0, 2, 4 returned 2, 0, 2 with 8, 4, 4 calls. All three vetoes recovered.
+Enabled cost 171 against 166 fixed, or 237 against 232 with veto 2.
+Six windows with zero, one and two stride-two edges cost fixed stride2
+379, 367 and 355 versus direct 367. Selected cost 383, 372 and 360.
+The earlier host examples took 12.25–12.58 seconds. Trial bounds were
+58 attempts and 1,856 modeled block steps. Guest crossover remains open.
 
 ## Earlier adjacent windows
 

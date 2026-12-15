@@ -8,6 +8,7 @@ from lifecycle import TRANSITIONS, parse_controls
 
 WIDTH = 8
 MAX_STRIDE = 2
+STRIDES = {"direct": 0, "rolling": 1, "stride2": MAX_STRIDE, "adaptive": MAX_STRIDE}
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,11 @@ class Extension:
 def requirement(generation, cut, samples, work, controls):
     if cut != 7:
         raise ValueError("unsupported_threshold")
+    starts = parse_starts(samples, work)
+    return Intent(generation, cut, samples, starts, parse_controls(controls, len(starts)))
+
+
+def parse_starts(samples, work):
     if len(samples) < WIDTH:
         raise ValueError("invalid_stream")
     count = len(samples) - WIDTH + 1
@@ -46,12 +52,49 @@ def requirement(generation, cut, samples, work, controls):
                 raise ValueError("invalid_starts")
             indices.append(index)
         starts = tuple(indices)
-    return Intent(generation, cut, samples, starts, parse_controls(controls, len(starts)))
+    return starts
+
+
+def window_mode(starts, index, cache, policy, costs):
+    limit = STRIDES[policy]
+    if not limit:
+        return "direct"
+    start = starts[index]
+    costs["probes"] += 1
+    if cache is not None and 1 <= start - cache[0] <= limit:
+        return "update"
+    if policy != "adaptive":
+        return "seed"
+    # Look only at the next request in this job, independent of vetoes.
+    costs["decisions"] += 1
+    if index + 1 < len(starts) and 1 <= starts[index + 1] - start <= limit:
+        return "seed"
+    return "direct"
+
+
+def evaluate(blocks, start, cache, mode, name, costs):
+    bits = blocks["compact_bits" if name == "compact" else "pair_bits"]
+    if mode == "update":
+        previous, value = cache
+        for i in range(previous, start):
+            value -= bits[i]
+        for i in range(previous + WIDTH, start + WIDTH):
+            value += bits[i]
+        calls = 2 * (start - previous)
+    else:
+        value = sum(bits[start:start + WIDTH])
+        calls = WIDTH
+    # Charge a direct original-pair oracle on every try, even a veto.
+    costs["loads"] += calls + WIDTH
+    costs["arithmetic"] += calls + WIDTH
+    costs["block_steps"] += calls * blocks[name]["fuel"] + WIDTH * blocks["original"]["fuel"]
+    costs["checks"] += 1
+    if value != blocks["counts"][start]:
+        raise ValueError("inconsistent_replay")
+    return value, calls
 
 
 def replay(pin, blocks, veto, policy, block="compact", offered=False):
-    stride_limit = {"direct": 0, "rolling": 1, "stride2": MAX_STRIDE,
-                    "adaptive": MAX_STRIDE}[policy]
     costs = dict(admission=1 + int(offered), lifecycle=0, dispatch=0, lookup=0,
                  decisions=0, probes=0, stores=0, loads=0, block_steps=0,
                  arithmetic=0, checks=0, recovery=0, commits=0, yields=0)
@@ -73,45 +116,14 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
             costs["lifecycle"] += 1
             action_index += 1
 
-    def attempt(start, mode, name):
-        bits = blocks["compact_bits" if name == "compact" else "pair_bits"]
-        if mode == "update":
-            previous, value = cache
-            for i in range(previous, start):
-                value -= bits[i]
-            for i in range(previous + WIDTH, start + WIDTH):
-                value += bits[i]
-            calls = 2 * (start - previous)
-        else:
-            value = sum(bits[start:start + WIDTH])
-            calls = WIDTH
-        # Charge a direct original-pair oracle on every try, even a veto.
-        costs["lookup"] += 1
-        costs["loads"] += calls + WIDTH
-        costs["arithmetic"] += calls + WIDTH
-        costs["block_steps"] += calls * blocks[name]["fuel"] + WIDTH * blocks["original"]["fuel"]
-        costs["checks"] += 1
-        if value != blocks["counts"][start]:
-            raise ValueError("inconsistent_replay")
-        return value, calls
-
     for tick, start in enumerate(pin.starts):
         boundary(tick)
         costs["dispatch"] += 1
-        mode = "direct"
-        if retry is None and stride_limit and (policy != "adaptive" or state == "active"):
-            costs["probes"] += 1
-            if cache is not None and 1 <= start - cache[0] <= stride_limit:
-                mode = "update"
-            elif policy != "adaptive":
-                mode = "seed"
-            else:
-                # Only inspect the next pinned request. No future veto knowledge.
-                costs["decisions"] += 1
-                if tick + 1 < len(pin.starts) and 1 <= pin.starts[tick + 1] - start <= stride_limit:
-                    mode = "seed"
+        enabled = retry is None and (policy != "adaptive" or state == "active")
+        mode = window_mode(pin.starts, tick, cache, policy if enabled else "direct", costs)
         name = block if retry is None else "original"
-        value, calls = attempt(start, mode, name)
+        costs["lookup"] += 1
+        value, calls = evaluate(blocks, start, cache, mode, name, costs)
         row = dict(start=start, state=state, mode=mode, calls=calls, block=name, veto=tick == veto)
         if tick == veto:
             events.append(["rollback", tick])
@@ -122,7 +134,8 @@ def replay(pin, blocks, veto, policy, block="compact", offered=False):
                 costs["lifecycle"] += 1
             cache = None
             retry = dict(tick=len(counts), start=start, block="original")
-            value, _ = attempt(start, "direct", "original")
+            costs["lookup"] += 1
+            value, _ = evaluate(blocks, start, cache, "direct", "original", costs)
         # Only the surviving attempt can publish or replace the saved count.
         if mode != "direct" and retry is None:
             cache = (start, value)

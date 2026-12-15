@@ -659,6 +659,213 @@ def check_roll(env):
             raise AssertionError(bad)
 
 
+def check_fair_roll(env):
+    contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))["fair_roll"]
+    f, limits = contract["fixture"], contract["limits"]
+    args, good = f["args"], f["proposal"].encode()
+    assert good == b"os1:00000008:COUNT_LT:7:ROLL:8"
+    assert f["counts"] == dict(A=[2, 0, 2], B=[2, 1, 1])
+    policies = ("direct", "rolling", "stride2")
+
+    def audit(row, pin, veto):
+        # Reconstruct release times, FIFO positions and wait independently of the ready counters.
+        releases = {j: [at for at, job, n in pin["arrivals"] if job == j for _ in range(n)]
+                    for j in "AB"}
+        seen, last, saved = dict(A=[], B=[]), dict(A=0, B=0), {}
+        turn, retry = "A", None
+        tick = peak = steps = loads = stores = clears = probes = decisions = 0
+        for grant in row["trace"]:
+            job = grant["job"]
+            peer = "B" if job == "A" else "A"
+            depth = {j: sum(t <= tick for t in releases[j]) - len(seen[j]) for j in "AB"}
+            assert depth[job] > 0 and (job == turn or not depth[turn])
+            assert grant["first"] == len(seen[job]) and grant["peer"] == depth[peer]
+            turn = peer
+            active = grant["state"] == "active"
+            cap = (4, 1, 2)[min(depth[peer], 2)] if active else (row["batch"] if not retry else 2)
+            assert 0 < len(grant["items"]) <= grant["grant"] == cap
+            assert grant["block"] == ("original" if retry else row["block"])
+            decisions += int(active)
+            for item in grant["items"]:
+                i = len(seen[job])
+                seq = pin["starts"][job]
+                start = seq[i]
+                assert releases[job][i] <= tick and item["start"] == start
+                assert item["value"] == row["counts"][job][i]
+                if (not retry and row["policies"][job] == "adaptive"
+                        and any(at == tick for at, _ in pin["controls"])):
+                    clears += len(saved)
+                    saved.clear()
+                assert item["previous"] == saved.get(job)
+                policy = row["policies"][job]
+                mode, calls = "direct", 8
+                if not retry and (active or policy in ("rolling", "stride2")):
+                    probes += 1
+                    limit = 1 if policy == "rolling" else 2
+                    if job in saved and start - saved[job] <= limit:
+                        mode, calls = "update", 2 * (start - saved[job])
+                    elif active:
+                        decisions += 1
+                        if i + 1 < len(seq) and seq[i + 1] - start <= 2:
+                            mode = "seed"
+                    else:
+                        mode = "seed"
+                assert (item["mode"], item["calls"]) == (mode, calls)
+                steps += 16 + calls * (2 if grant["block"] == "original" else 1)
+                loads += 8 + calls
+                if veto == f"{job}:{i}":
+                    assert not retry and grant["veto"] == i and item is grant["items"][-1]
+                    retry = dict(job=job, index=i, tick=tick, start=start, block="original",
+                                 previous=None, mode="direct", calls=8, value=item["value"])
+                    steps += 32
+                    loads += 16
+                    clears += len(saved)
+                    saved.clear()
+                elif mode != "direct":
+                    stores += 1
+                    saved[job] = start
+                elif job in saved:
+                    clears += 1
+                    del saved[job]
+                seen[job].append(item["value"])
+                tick += 1
+                last[job] = tick
+                if len(seen[peer]) < len(releases[peer]):
+                    since = max(last[peer], releases[peer][len(seen[peer])])
+                    peak = max(peak, tick - since)
+        assert seen == row["counts"] and retry == row["retry"]
+        assert row["max_wait"] == peak <= 2
+        c = row["costs"]
+        assert c["stores"] == stores and c["clears"] == clears + len(saved)
+        assert c["probes"] == probes and c["decisions"] == decisions
+        assert c["loads"] == c["arithmetic"] == loads and c["block_steps"] == steps
+        assert c["dispatch"] == c["yields"] == len(row["trace"])
+
+    def invoke(offer=None, *, pin=args, veto=None, reason=None):
+        source = BytesIO(b"ignored" if offer is None else offer)
+        flags = [] if offer is None else ["--proposal"]
+        if veto:
+            flags += ["--veto", veto]
+        report = app.run(pin + flags, source, env)
+        assert source.tell() == (0 if offer is None else min(len(offer), 34))
+        assert report["reason"] == reason and report["status"] == ("refused" if reason else "accepted")
+        assert report["matched"] == (None if offer is None else reason in (None, "rollback"))
+        samples = list(map(int, pin[3].split(",")))
+        counts = {}
+        for job, csv in zip("AB", pin[4:6]):
+            seq = list(range(len(samples) - 7)) if csv == "all" else list(map(int, csv.split(",")))
+            assert list(report["intent"]["starts"][job]) == seq
+            counts[job] = [sum(x < 7 for x in samples[i:i+8]) for i in seq]
+        total = sum(map(len, counts.values()))
+        rows = report["fixed"]
+        assert len(rows) == limits["max_fixed_rows"] == 72
+        assert [(r["block"], r["batch"], r["policies"]) for r in rows] == [
+            (b, q, dict(A=a, B=p)) for b in ("compact", "original")
+            for q in range(1, 5) for a in policies for p in policies]
+        selected, best = report["selected"], report["best_fixed"]
+        for row in [selected, best, *rows]:
+            c = row["costs"]
+            assert row["counts"] == counts and row["max_wait"] <= 2
+            assert not row["active"] and not row["occupied"]
+            assert c["polls"] == c["commits"] == total
+            assert c["recovery"] == int(veto is not None)
+            assert c["checks"] == row["attempts"] == total + c["recovery"]
+            assert c["lookup"] == c["dispatch"] + c["recovery"]
+            assert c["arrivals"] == len(report["intent"]["arrivals"])
+            assert c["lifecycle"] + c["recovery"] == len(row["events"])
+            assert c["admission"] == 1 + int(row is selected and offer is not None)
+            assert row["units"] == sum(c.values())
+            if veto:
+                retry = row["retry"]
+                assert f'{retry["job"]}:{retry["index"]}' == veto
+                assert retry["block"] == "original" and retry["calls"] == 8
+            if row is selected or row is best:
+                audit(row, report["intent"], veto)
+        assert {k: v for k, v in best.items() if k != "trace"} == min(rows, key=lambda r: r["units"])
+        assert report["delta_units"] == selected["units"] - best["units"]
+        return report
+
+    base = invoke()
+    assert base["plan"] == dict(f["plan"], policy="DIRECT", scheduler="FIXED", batch=2)
+    assert base["selected"]["units"] == 369
+    trial = invoke(good + b"\n")
+    row = trial["selected"]
+    assert trial["plan"] == f["plan"] and row["counts"] == f["counts"]
+    assert trial["fixed"] == base["fixed"] and trial["best_fixed"]["units"] == 329
+    assert row["events"] == [["add", 0], ["enable", 0], ["disable", 1], ["enable", 3], ["revert", 6]]
+    assert row["units"] == 382 and row["activations"] == 2
+    for reason, offer in f["refusals"].items():
+        refused = invoke(offer.encode(), reason=reason)
+        assert refused["plan"] == base["plan"] and refused["selected"]["events"] == []
+        assert refused["selected"]["trace"] == base["selected"]["trace"]
+    invoke(good * 2, reason="proposal_too_large")
+    for job in "AB":
+        for index in range(3):
+            veto = f"{job}:{index}"
+            failed = invoke(good, veto=veto, reason="rollback")
+            assert failed["plan"] == dict(base["plan"], block=dict(hex="930570003325b500", fuel=2))
+            if veto == f["veto"]:
+                recovered = failed["selected"]
+                assert recovered["retry"]["tick"] == f["retry_tick"] == 5
+                assert recovered["trace"][-1]["items"][-1]["mode"] == "update"
+                assert recovered["attempts"] == 7 and recovered["costs"]["stores"] == 2
+                assert recovered["units"] == 448 and failed["delta_units"] == 35
+    continuous = args[:-1] + ["0add,0enable,6revert"]
+    both = invoke(good, pin=continuous)["selected"]
+    assert both["units"] == 339 and both["costs"]["stores"] == 6
+    assert [i["previous"] for g in both["trace"] for i in g["items"]] == [None, 0, None, 2, 0, 1]
+    # Veto while both saved counts are live. B must lose its saved start too.
+    lost = invoke(good, pin=continuous, veto="A:2", reason="rollback")["selected"]
+    assert lost["retry"]["tick"] == 3 and lost["costs"]["clears"] == 2
+    assert lost["trace"][-1]["block"] == "original"
+    assert all(i["mode"] == "direct" and i["previous"] is None for i in lost["trace"][-1]["items"])
+    declined = invoke(b"bad", veto="B:1", reason="malformed_proposal")
+    assert declined["plan"]["block"]["fuel"] == 2 and not declined["selected"]["activations"]
+    for actions in ("3disable,3enable", "3revert,3add,3enable"):
+        reset = invoke(good, pin=args[:-1] + [f"0add,0enable,{actions},6revert"])["selected"]
+        assert reset["costs"]["clears"] == 3
+        assert [g["items"][0]["previous"] for g in reset["trace"]] == [None] * 4
+    uneven = contract["uneven"]
+    mixed = invoke(uneven["proposal"].encode(), pin=uneven["args"])
+    assert mixed["selected"]["guard_stops"] == 1 and mixed["selected"]["units"] == 595
+    assert mixed["best_fixed"]["policies"] == dict(A="direct", B="stride2")
+    assert mixed["best_fixed"]["units"] == 569
+    assert min(r["units"] for r in mixed["fixed"] if r["policies"]["A"] == r["policies"]["B"]) == 582
+
+    # Only A's last window uses position 11. Both the discarded update and retry must agree.
+    intent, _, _ = app.requirement(args)
+    blocks = app.checked_blocks(intent, None, env)
+    for key in ("compact_bits", "pair_bits"):
+        broken = dict(blocks)
+        broken[key] = blocks[key][:-1] + [0]
+        try:
+            app.fair_roll.replay(intent, broken, ("A", 2), dict(A="adaptive", B="adaptive"))
+        except ValueError as error:
+            assert str(error) == "inconsistent_replay"
+        else:
+            raise AssertionError(key)
+    full = invoke(good, pin=args[:3] + [",".join(["-2147483648", "2147483647"] * 32),
+                                        "all", "all", "0A57,0B57", "0add,0enable,114revert"],
+                  veto="B:56", reason="rollback")
+    assert full["selected"]["attempts"] == limits["max_attempts"] == 115
+    assert full["selected"]["costs"]["commits"] == limits["max_publications"] == 114
+    assert max(r["costs"]["block_steps"] for r in full["fixed"]) == limits["max_block_steps"] == 3680
+    for pos, value, reason in [
+        (2, "8", "unsupported_threshold"), (4, "1,1", "invalid_starts"), (5, "5", "invalid_starts"),
+        (6, "0A2,0B4", "invalid_arrivals"), (6, "0A3,4B3", "invalid_arrivals"),
+        (7, "0add,7revert", "invalid_controls"), (9, "A:3", "invalid_veto"),
+        (9, "B:4", "invalid_veto"), (9, "2", "invalid_veto"),
+    ]:
+        bad = args + ["--veto", "A:0"]
+        bad[pos] = value
+        try:
+            app.requirement(bad)
+        except ValueError as error:
+            assert str(error) == reason
+        else:
+            raise AssertionError(bad)
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
@@ -669,8 +876,10 @@ if __name__ == "__main__":
         check_app(env)
         check_fair(env)
         check_roll(env)
+        check_fair_roll(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
     print("PASS Sloprove OS — ROLL 8 creation, stride two, gaps, fixed crossover and private retry checked")
+    print("PASS Sloprove OS — FAIR 2 over ROLL 8, private caches, fixed pairs and rollback checked")
