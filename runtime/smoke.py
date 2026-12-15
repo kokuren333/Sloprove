@@ -9,6 +9,8 @@ import subprocess as sp
 import tempfile
 import sys
 
+import stack_test
+
 os.chdir(Path(__file__).resolve().parents[1])
 
 
@@ -82,6 +84,7 @@ def check_entries(data, image, syms, blocks):
         check(start % 4 == 0 and 0 <= start < stop <= len(image), f"invalid {name} address")
         check(image[start:stop] == expected, f"wrong bytes at {name}")
         check(text[start:stop] == expected, f"wrong ELF mapping at {name}")
+    return text
 
 
 def test_entry_binding(elf, image, syms, blocks):
@@ -119,7 +122,7 @@ def check_probe(trace):
     check(len(match) == 1 and int(match[0]) > 0, "missing signed register probe")
 
 
-def console_trace(cmd, cases, *, transitions=None):
+def console_trace(cmd, cases, *, transitions=None, observe=None):
     data = "".join(keys for keys, _, _ in cases) + "q"
     trace = sp.check_output(cmd, input=data.encode("ascii"), timeout=12).decode()
     print(trace, end="")
@@ -127,7 +130,10 @@ def console_trace(cmd, cases, *, transitions=None):
     check_probe(lines[0])
     check("PASS\n" in lines[0] and lines[-1] == "bye\n", "console did not exit")
     check(len(lines) == len(cases) + 2, "missing or extra command response")
-    return check_replies(lines[1:-1], cases, transitions)
+    costs = check_replies(lines[1:-1], cases, transitions)
+    if observe:
+        observe(data, trace)
+    return costs
 
 
 def check_replies(lines, cases, transitions=None):
@@ -157,7 +163,7 @@ def check_replies(lines, cases, transitions=None):
     return costs
 
 
-def replay_monitor(cmd):
+def replay_monitor(cmd, observe=None):
     # Operator-owned script. No proposal text or inherited stdin on UART.
     disabled, restored = (0, 1, 1), (1, 1, 0)
     costs = console_trace(cmd, [
@@ -165,7 +171,7 @@ def replay_monitor(cmd):
         ("+", "monitor on", (1, 1, 1)), ("-", "monitor off", disabled),
         ("a v1 COUNT_LT 6\n", "refused", disabled), ("!", "trial failed", disabled),
         ("r", "monitor on", restored), ("r", "refused", restored), ("f", None, restored),
-    ])
+    ], observe=observe)
     print("monitor replay controls", sum(costs[:-1]), "fixed", costs[-1], "total", sum(costs))
 
 
@@ -211,7 +217,7 @@ def test_replay_channels():
           " disabled fixed", int(extra[1]))
 
 
-def test_scratch_refusal(cmd):
+def test_scratch_refusal(cmd, observe):
     # Only this build expects a wrong upper word on re-enable. Check both
     # the reported state and actual publications before and after undo.
     disabled, restored = (0, 1, 1), (1, 1, 0)
@@ -220,7 +226,7 @@ def test_scratch_refusal(cmd):
         ("+", "monitor on", (1, 1, 1)), ("-", "monitor off", disabled),
         ("+", "trial failed", disabled), ("f", None, disabled),
         ("r", "monitor on", restored), ("r", "refused", restored), ("f", None, restored),
-    ])
+    ], observe=observe)
     print("scratch refusal", costs[3], "restore", costs[5], "total", sum(costs))
 
 
@@ -461,7 +467,7 @@ def check_retry_record(record, expected, buffer):
     return int(retired)
 
 
-def test_bad_retry(cmd, counts, fault):
+def test_bad_retry(cmd, counts, fault, observe):
     cases = retry_cases(counts, fault)
     keys = "".join(case[0] for case in cases) + "q"
     result = sp.run(cmd, input=keys.encode("ascii"), stdout=sp.PIPE, timeout=12)
@@ -505,6 +511,7 @@ def test_bad_retry(cmd, counts, fault):
     buffer = committed + old_log[len(committed):]
     record = lines[-1]
     retired = check_retry_record(record, expected, buffer)
+    observe(keys, output, result.returncode)
     print(fault, "double failure prior costs", setup, "through mismatch", retired,
           "commits", len(prefix), "credit", [16-n for n in done], "low", low, "scores", prior)
 
@@ -525,14 +532,14 @@ def test_bad_retry(cmd, counts, fault):
         print("refused", len(edits), "edited pz records")
 
 
-def compare_retry_costs(cmd, counts, learned):
+def compare_retry_costs(cmd, counts, learned, observe):
     # Same two workloads, monitor and P error. A fixed plan skips ROLL setup.
     monitor = retry_setup(False)
     fixed = {}
     for mode in FIXED + "ov":
         keys = ["m" + mode, "p" + FINAL_KEY[mode]]
         cases = [rolling_result(key, counts, (0, 0, 0)) for key in keys]
-        costs = console_trace(cmd, monitor + cases)
+        costs = console_trace(cmd, monitor + cases, observe=observe if mode == "e" else None)
         fixed[mode] = costs
         print("mixed then phases", keys, costs[2:], "setup", sum(costs[:2]),
               "total", sum(costs))
@@ -552,7 +559,7 @@ def compare_retry_costs(cmd, counts, learned):
               "P error extra", faulted[-1] - clean[-1])
 
 
-def test_rolling(cmd, counts):
+def test_rolling(cmd, counts, observe):
     empty, ready = (0, 0, 0), (0, 1, 0)
     enabled, disabled, restored = (1, 1, 1), (0, 1, 1), (1, 1, 0)
     add = "c v1 ROLL 8\n"
@@ -667,7 +674,7 @@ def test_rolling(cmd, counts):
         keys = (mode, digit, mode)
         edges = []
         costs = console_trace(cmd, setup + [work("l" + k, state) for k in keys],
-                              transitions=edges)
+                              transitions=edges, observe=observe if mode in "er" else None)
         check(costs[-3] == costs[-1] and edges[0] == edges[1] == edges[2],
               "unstable lifecycle replay")
         lifecycle[mode] = sum(costs)
@@ -795,7 +802,7 @@ def build_and_boot(blocks, counts, mode):
         syms = linked_symbols(elf)
         if mode in ("small", "suite"):
             test_entry_binding(elf, image, syms, blocks)
-        check_entries(elf.read_bytes(), image, syms, blocks)
+        text = check_entries(elf.read_bytes(), image, syms, blocks)
         print("checked v1 COUNT_LT 7", *(f"{name}={syms[name]:#x}" for name in ENTRIES))
         print("BSS", syms["bss_end"]-syms["bss_start"], "stack reservation",
               syms["stack_top"]-syms["bss_end"], "alignment", syms["bss_start"]-syms["image_end"],
@@ -804,31 +811,36 @@ def build_and_boot(blocks, counts, mode):
                "-accel", "tcg", "-icount", "shift=0,sleep=off", "-smp", "1",
                "-m", "32M", "-nodefaults", "-display", "none", "-monitor", "none",
                "-serial", "stdio", "-nic", "none", "-kernel", elf]
+
+        def observe(keys, output, status=0):
+            stack_test.observe(cmd, syms, text, keys, output, status)
+
         if mode == "--console":
             sp.run(cmd, check=True)
             return
         if mode == "bad_scratch":
-            test_scratch_refusal(cmd)
+            test_scratch_refusal(cmd, observe)
             return
         if mode == "bad_retry":
             for fault in ("g4", "pz"):
-                test_bad_retry(cmd, counts, fault)
+                test_bad_retry(cmd, counts, fault, observe)
             return
         if console:
-            replay_monitor(cmd)
+            replay_monitor(cmd, observe if mode == "suite" else None)
             if mode == "--replay":
                 return
             test_console(cmd)
             test_queues(cmd, [row[:16] for row in counts])
-            test_rolling(cmd, counts)
+            test_rolling(cmd, counts, observe)
             controls = {fault: retry_cases(counts, fault) for fault in ("g4", "pz")}
-            before = {key: console_trace(cmd, cases) for key, cases in controls.items()}
+            before = {key: console_trace(cmd, cases, observe=observe)
+                      for key, cases in controls.items()}
             build_and_boot(blocks, counts, "bad_retry")
             for key, cases in controls.items():
                 costs = console_trace(cmd, cases)
                 check(costs == before[key], "cold recovery costs changed")
                 print(key, "cold controls", sum(costs[:4]), "work", costs[4:], "total", sum(costs))
-            compare_retry_costs(cmd, counts, before["pz"])
+            compare_retry_costs(cmd, counts, before["pz"], observe)
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)
@@ -837,6 +849,7 @@ def build_and_boot(blocks, counts, mode):
             check("checksum=4320" in trace and trace.endswith("PASS\n"), "guest failed")
             base_cost, hot = map(int, re.search(r"base=(\d+) hot=(\d+)", trace).groups())
             check(0 < hot < base_cost, "no net guest instruction gain")
+        observe("", trace)
         print("image bytes", len(image))
 
 
@@ -847,6 +860,7 @@ if __name__ == "__main__":
     if sys.argv[1:] in (["--console"], ["--replay"]):
         test(policy, sys.argv[1])
     elif not sys.argv[1:]:
+        stack_test.test_observer()
         test(policy, "small")
         test(policy, "suite")
         test_replay_channels()

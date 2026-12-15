@@ -20,6 +20,30 @@
     "uart_source": "fixed operator script",
     "commands_before_quit": 8,
     "qemu_timeout_seconds": 12,
+    "empirical_stack": {
+      "observer": "runtime/stack_test.py",
+      "qemu_version": "10.2.1",
+      "trace": "TCG one-insn-per-tb=on, cpu,nochain, filtered to initialized entry, stack adjustments and successors, final store",
+      "bounds_symbols": ["bss_end", "stack_top"],
+      "alignment_bytes": 16,
+      "debug_max_bytes_per_boot": 4194304,
+      "uart_max_bytes_per_boot": {"input": 128, "output": 8192},
+      "compare_to_untraced": ["complete UART output", "QEMU exit code"],
+      "negative_controls": ["empty", "missing start", "missing stop", "missing successor", "missing sp", "wrong delta", "misaligned", "below stack", "above stack"],
+      "observations": [
+        {"image": "small", "reserved_bytes": 7232, "min_sp": "0x80001ba0", "depth_bytes": 160, "remaining_bytes": 3936, "adjustments": 59},
+        {"image": "console", "case": "monitor replay", "reserved_bytes": 15984, "min_sp": "0x80003c90", "depth_bytes": 480, "remaining_bytes": 3616, "adjustments": 233},
+        {"image": "console", "case": "le l4 le", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 221},
+        {"image": "console", "case": "lr l6 lr", "reserved_bytes": 15984, "min_sp": "0x80003b40", "depth_bytes": 816, "remaining_bytes": 3280, "adjustments": 257},
+        {"image": "console", "case": "g4", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 157},
+        {"image": "console", "case": "my pz", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 197},
+        {"image": "TEST_BAD_RETRY", "case": "g4", "reserved_bytes": 16320, "min_sp": "0x80003d40", "depth_bytes": 640, "remaining_bytes": 3456, "adjustments": 180},
+        {"image": "TEST_BAD_RETRY", "case": "my pz", "reserved_bytes": 16320, "min_sp": "0x80003d40", "depth_bytes": 640, "remaining_bytes": 3456, "adjustments": 216},
+        {"image": "console", "case": "me p4", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 171},
+        {"image": "TEST_BAD_SCRATCH", "case": "monitor refusal and undo", "reserved_bytes": 16032, "min_sp": "0x80003cc0", "depth_bytes": 480, "remaining_bytes": 3616, "adjustments": 219}
+      ],
+      "scope": "Sampled stack pointer displacement for these linked fixtures only. Assumes complete filtered logs. No memory access or worst case stack bound."
+    },
     "empirical_retry_refusal": {
       "suite_only_define": "TEST_BAD_RETRY",
       "diagnostic_image_bytes": 11943,
@@ -296,7 +320,7 @@
   "unproved": [
     "host launcher and ELF checks", "input routing and build authority",
     "C call targets and ABI", "assembly probe and return",
-    "production scratch liveness", "QEMU",
+    "production scratch liveness", "QEMU", "stack observation and worst case stack use",
     "guest", "linker", "monitor implementation", "hardware", "intent extraction",
     "UART parser", "guest lifecycle and recovery", "C scheduler and its refinement",
     "arrival handling", "C cache validity and selection", "performance"

@@ -407,12 +407,40 @@ is x ≤ 6. The build refuses `COUNT_LT 6` before boot. The optional host-only
 experiment `python3 -B runtime/hint.py LOCAL_MODEL.gguf` requires
 llama-completion on PATH. It benchmarks hints only.
 
+## Observe stack use during replay
+
+Run `python3 -B runtime/smoke.py` with QEMU 10.2.1. Look for ten
+`stack` lines. Each identifies the last line of operator keys or the
+small image, QEMU exit code, minimum observed stack pointer, depth and
+remaining stack in bytes, total linked reservation, observed adjustments
+and duplicate samples. Exit 1 is required on both double failures.
+`--console` and `--replay` keep their ordinary QEMU invocation.
+
+The [test observer](stack_test.py) reruns selected cold boots from the
+same ELF. It compares all UART bytes and exit status with the checked
+ordinary boot. Each replay has a 12 s deadline, at most 128 input and
+8192 output bytes on UART, and a 4 MiB streamed debug limit. No trace
+file, extra guest command or guest storage is needed.
+
+For this uncompressed RV64IM Zicsr build, the observer checks the two
+startup instructions that set `sp` and samples the next PC at `stack_top`.
+It scans executable words for writes to x2 and expects only
+`addi sp,sp,imm` after startup. It requests QEMU registers before each
+such adjustment, at its successor and at the final store before the halt
+loop. A missing successor, unexpected delta, misalignment or value outside
+the inclusive `bss_end` to `stack_top` interval fails the test. See the
+[measurements](EVIDENCE.md) for the separate fixed and adaptive costs.
+
 ## Boundaries
 
 The linker caps the image plus aligned BSS and a 4096-byte stack reservation
 at 16384 bytes. QEMU uses one hart and 32 MiB RAM. No allocator, isolation,
 persistent storage or reset recovery. The guest receives no model, keys
-or code updates. Stack high water and physical MCU fit are unknown.
+or code updates. Observed stack depth covers the selected paths only.
+The test assumes unchanged linked code, ordinary aligned control flow
+and complete QEMU logs at the selected PCs. It cannot detect every
+missing frame, memory access outside a frame or stack corruption.
+Worst-case stack requirements and physical MCU fit remain unknown.
 
 Emit.lean imports the existing Sloprove RV64 proof. The approved theorem
 covers signed i32 inputs in the block semantics at fresh entry with dead
