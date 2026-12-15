@@ -1,10 +1,22 @@
 {
-  "milestone": "Stride-two RV64 alert counts across suspension, reseeding and final-credit veto",
-  "commit_title": "Verify stride-two RV64 alert counts and final-credit recovery",
+  "milestone": "Staged FAIR 2 activation and rollback across live RV64 alert queues",
+  "commit_title": "Verify staged FAIR 2 changes across live RV64 alert queues",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "fair_add_checked": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.add_checked",
+    "fair_enable_checked": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.enable_checked",
+    "fair_control_preserves_pending": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.control_preserves_pending",
+    "fair_revert_preserves_pending": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.revert_preserves_pending",
+    "fair_unfinished_grant": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.unfinished_grant",
+    "fair_veto_single_publication": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.veto_single_publication",
+    "fair_lifecycle_refines_global": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle_refines_global",
+    "fair_lifecycle_wait": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle_wait",
+    "fair_lifecycle_resources": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle_resources",
+    "fair_lifecycle_validation": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle_validation",
+    "fair_lifecycle_wait_two": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle_wait_two",
+    "fair_lifecycle_no_gain": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle_no_gain",
     "stride_matches_iff": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.matches_iff",
     "stride_removal": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.removal",
     "stride_advance_eq_recount": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.advance_eq_recount",
@@ -677,6 +689,19 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_lifecycle_bounds": {
+    "scope": "limits.rv64_lifecycle. Same work actions and vetoes. Management events observed separately and charged to staged deployment.",
+    "peak_wait": {"scope": "Maximum intervening peer publications for a ready head across all admitted lifecycle histories", "U": 2, "L": 2, "gap": 0, "evidence": ["fair_lifecycle_wait", "fair_lifecycle_wait_two"]},
+    "metric": "Modeled units per cold application replay in RecompileRV64Lifecycle.md",
+    "search_budget": "Fixed 1, 2, 4, always FAIR 2 and one staged schedule per trace. Best found, no cost optimum proved.",
+    "short_clean": {"U": 432, "L": null, "gap": null, "best": ["fixed 2","fixed 4"], "staged": 462},
+    "short_veto": {"U": 630, "L": null, "gap": null, "best": ["fixed 2","fixed 4"], "staged": 660},
+    "full_clean": {"U": 1523, "L": null, "gap": null, "best": ["fixed 4"], "staged": 1621},
+    "full_veto": {"U": 1715, "L": null, "gap": null, "best": ["fixed 4"], "staged": 1813},
+    "break_even": "No gain from identical cold repetitions. Tested bills satisfy fair_lifecycle_no_gain against fixed four.",
+    "reproduce": "RecompileRV64Lifecycle.md and targeted_checks.passed",
+    "unknown": ["guest instructions", "image", "peak RAM", "time", "energy", "area", "lifetime costs"]
+  },
   "rv64_stride_bounds": {
     "scope": "limits.rv64_stride. Same samples, starts, one unfunded pause, final empty poll and veto placement per cold trace.",
     "metric": "Modeled total units per replay under RecompileRV64Stride.md, including discarded reports and recovery",
@@ -910,6 +935,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_lifecycle": {
+      "entry": ["Recompile.RV64.Adaptive.Schedule.Resume.Fair.liveTick", "Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle"],
+      "domain": "rv64_fair from empty Live with immutable authorized table, caller pin and credit. One two-byte FAIR 2 identifier [1,2]. Control writes preserve unfinished grants. Disable retains the slot, refusal and revert clear it. Fixed four resumes at fresh dispatch.",
+      "observation": "Separate management events and exact FIFO signed counts. One recovered publication after private veto. Global ready-head wait survives any finite sequence of control changes and work pauses.",
+      "phase_states": 3, "policy_offers_per_command_max": 1, "rolling_slots": 2, "windows_per_fifo_max": 16, "publications_max": 32,
+      "grant_max": 4, "remaining_max": 3, "peer_wait_max": 2, "block_validations_per_poll_max": 1, "reports_max": 512, "body_words_max": 1024,
+      "excluded": "No progress without funded returning polls. Serialized atomic installation only. Offline replay storage scales with commands. No physical memory, time, transport, crash or boot proof.",
+      "evidence": ["fair_add_checked", "fair_enable_checked", "fair_control_preserves_pending", "fair_revert_preserves_pending", "fair_unfinished_grant", "fair_veto_single_publication", "fair_lifecycle_refines_global", "fair_lifecycle_wait", "fair_lifecycle_resources", "fair_lifecycle_validation", "fair_lifecycle_wait_two", "fair_lifecycle_no_gain", "fair_local_refines_global", "rolling_execute_sound", "rv64_recompile_sound"]
+    },
     "rv64_stride": {
       "entry": ["Recompile.RV64.Adaptive.Rolling.Stride.poll", "Recompile.RV64.Adaptive.Rolling.Stride.serve", "Recompile.RV64.Adaptive.Rolling.Stride.run"],
       "domain": "rv64_rolling signed COUNT_LT 7. Match same stream, UInt16 start + 2 without wrap, six equal signed samples and current eligibility. Caller owns private cache and funds whole windows.",
@@ -1229,6 +1263,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Lifecycle.md, signed oracle and encoded VM. Modeled costs only.",
+      "bounded_cases": 20, "passed": 20, "model_runs": 0, "order": ["fixed 1","fixed 2","fixed 4","always FAIR 2","staged"],
+      "short_clean": [438,432,432,438,462], "short_veto": [636,630,630,636,660],
+      "full_clean": [1628,1532,1523,1567,1621], "full_veto": [1820,1724,1715,1759,1813],
+      "full_waits_at_two": [0,9,9,7,7], "full_max_age_a": [14,13,15,15,15], "full_max_age_b": [15,15,13,14,14],
+      "full_age_sum_each": 172, "staged_premium_over_fixed_four": {"short": 30, "full": 98}
+    },
+    {
       "fixture": "RecompileRV64Stride.md, Lean 4.36.0, signed oracle and encoded VM, modeled units only",
       "bounded_cases": 24, "passed": 24, "order": ["pair", "compact", "fixed rolling", "adaptive"],
       "clean": {"counts": [2,1], "words": [32,16,10,11], "total": [390,268,204,212]},
@@ -1404,6 +1446,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Lifecycle",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Lifecycle.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Lifecycle.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Lifecycle.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Lifecycle.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Stride",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Stride.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Stride.lean",
@@ -1604,9 +1651,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Stride-two semantics and final-credit recovery verified. Two hits repay a mismatch versus compact in the tariff. Adaptive lost every trace to a fixed policy. Move to guest evidence.",
+  "switch": "Live activation, disable and recovery preserve the tight head wait bound. Staged FAIR 2 cost more and worsened peak B age versus fixed four. Switch to guest service costs before further policy tuning.",
   "next": [
-    "Replay the six traces in isolated QEMU against fixed compact and fixed stride-two rolling. Measure all retired instructions, linked image, static placement and peak RAM separately.",
-    "Integrate funded stride-two requests into FAIR 2 and check per-job arrival to publication with identical external releases and vetoes."
+    "Replay staged transitions and vetoes in isolated QEMU against fixed 1, 2 and 4 with both caches. Record per-job release age, instructions, image, static placement and peak RAM.",
+    "Check whether discontinuous reuse can change service cost enough to repay selection. Retain the stride-two crossover and fixed compact controls."
   ]
 }

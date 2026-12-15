@@ -30,6 +30,7 @@ import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
 import AxiomLang.RecompileRV64Adaptive
 import AxiomLang.RecompileRV64Fair
+import AxiomLang.RecompileRV64Lifecycle
 import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileRV64Resume
 import AxiomLang.RecompileRV64Rolling
