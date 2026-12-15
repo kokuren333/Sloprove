@@ -10,6 +10,7 @@ import sys
 import tempfile
 from time import perf_counter_ns
 
+import rolling
 from build import (BLOCKS, LANE, REPEATED, ROOT, SNAPSHOT, Trial, boot, check,
                    hit_masks, image, prove, replay_model, verify)
 from plan import MAX_I64, MIN_I64, SOURCE, bounded_source, envelope, parse, stream, synthesize
@@ -333,11 +334,22 @@ def reuse_comparison(tmp, plan, setup_ns, cost):
         for row in REUSE_ROWS], "diagnostic Pareto gain", won)
 
 
+def window_comparison(tmp):
+    # Apply the unchanged all-objectives rule to the separate workload.
+    # A diagnostic win alone cannot change the pinned guest or v1 plan.
+    samples = rolling.benchmark(tmp)
+    candidate = samples.pop("synth")
+    won = bool(candidate and all(base and dominates(Measurement(*candidate), Measurement(*base))
+                                 for base in samples.values()))
+    print("window diagnostic Pareto gain", won, "baseline retained" if not won else "review only")
+
+
 def run(tmp, xs, proposal, source):
     overall = perf_counter_ns()
     controls()
     pinned(tmp)
     recovery(tmp)
+    window_comparison(tmp)
     try:
         replay_model(tmp, Trial("compact", (xs,), source=source, runs=1))
     except ValueError as err:

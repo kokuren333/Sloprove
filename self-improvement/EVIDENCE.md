@@ -1,124 +1,147 @@
-# Verify and benchmark single entry RV64 predicate reuse and recovery
+# Prove and replay synthesized RV64 rolling alerts with bounded recovery
 
-2026-12-15. Reviewed the supplied preliminary comparison, [local research](../spec/RecompileResearch.md),
-[RV64 contract](../spec/RecompileRV64.md), pinned runtime and sibling evidence.
-Independently checked both primary sources before editing.
+2026-12-16. Read the preliminary review, [local research](../spec/RecompileResearch.md),
+[RV64 contract](../spec/RecompileRV64.md), pinned runtime and supplied
+lane reports. Independently checked both primary sources before editing.
 
-- [PostgreSQL 18 ExecMemoize](https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/src/backend/executor/nodeMemoize.c)
-  lines 720–779 purge incomplete results, mark a stored single row
-  complete when `singlerow` holds and enter `MEMO_CACHE_BYPASS_MODE` on
-  storage failure. Here one Boolean completes a call. Set valid only
-  after checking the full result, and evict before replacing the key.
-- [SQLite sqlite3_get_auxdata and sqlite3_set_auxdata](https://sqlite.org/c3ref/get_auxdata.html)
-  associate auxiliary data with an argument. Even the next read may
-  return NULL after allocation failure. Argument changes and statement
-  reset can discard it. PostgreSQL caches completed query results.
-  SQLite permits optional helper state. Use exact input equality and
-  make every miss independently executable. Neither proves RV64 reuse.
+- [SQLite window functions §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  removes the oldest contribution with `xInverse`, adds with `xStep`
+  and reads without clearing via `xValue`. Its example removes 4 and
+  adds 8 to reach 16. Keep the last committed count separate while
+  subtracting departures and adding arrivals in private.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  allows `minvfunc` to return null to recompute the frame. The inverse
+  must reconstruct state exactly, which floating point can violate.
+  SQLite supplies a callback sequence. PostgreSQL also specifies a
+  fallback. Use exact Boolean sums, rescan on a missing seed or stride
+  mismatch and check the whole count before publication. Neither source
+  covers RV64 equivalence or failed retries.
 
-## One entry in the disposable guest
+## Decision and integration
 
-**Partial integration. Keep fixed compact.** Reuse lost 6279 to 5312
-guest instructions. Even 64 warm hits cost 916 against 788. Keep the
-existing v1 alphabet and acceptance workloads frozen. This experiment
-is a fixed internal control, separate from the synthesized period.
-Reject multi-entry LRU for this predicate since even perfect hits lost.
-The reported sibling memo proofs were absent here.
+**Partial loop. Keep the baseline.** The synthesized schedule cost
+4457 guest instructions including training versus 3327 for fixed
+one- and two-step rolling. Even removing all 725 training instructions
+leaves 3732. Dispatch and mismatched predictions outweighed savings.
+Full compact rescan won on gaps. The original CLI retained compact.
+No update qualified, no model ran and no persistent state changed.
 
-[Memo](Memo.lean) uses the existing Sloprove single on misses and tests
-every result against signed intent. [Proof](Proof.lean) establishes
-`Memo.scan_exact` for arbitrary scratch, streams and valid initial
-entries. It gives the filter length, [adjacent equality mask](Intent.lean)
-and a valid final entry with the last key, unchanged on empty input.
-`evicted` covers the old key after replacement. `bad_hit` rejects a wrong
-matching result at the head. `retry_exact` and `retry_refused` establish
-the abstract publication decision and invalidation on a full pair retry
-or missing or incorrect retry. They assume a veto and do not verify
-the assembly control flow, register integrity or delivery of effects.
+[Runtime Schedule](../runtime/Schedule.lean) has `slide_exact`,
+`slideTwo_exact`, block and reseeding lemmas. Its slide block lemmas
+require signed byte inputs and assume a shared middle. This lane
+instead derives that overlap from offsets in one immutable signed
+RV64 stream. The pinned [console](../runtime/kernel.c) has preset
+ROLL 8 policies. It cannot stage the generated period. Only the
+disposable caller ran it, with the pinned boot code, linker and emitter.
+The sibling reports informed the tests. No sibling revision was imported.
 
-[Replay](Replay.lean) compares cold and warm counts with typed intent
-and emits both masks for independent host checks. [Guest](guest.py)
-keeps validity, full key and result in a2 through a4 within one bound
-image and row. This depends on the exact linked blocks preserving those
-registers and t1. A hit skips the block but still pays for the caller's
-SLTI oracle, comparison and branches. A miss invalidates the old key,
-executes compact and stores only a checked result. Reset clears valid.
-No added stack bytes. No reuse across boots or change of predicate.
+[Host synthesis](rolling.py) observed full-scan guest positions
+`0 1 3 11 12 14 23`. It inferred the shortest repeating sequence with
+at least two observations of every phase. The result `[1,2,0]` asks for
+a one-step slide, a two-step slide and a rescan, repeating from the
+first transition. A second profile gave `[2,1]`. An inconsistent short
+profile fell back to `[0]`. This composes a fresh order of block calls.
+Fixed and adaptive controls are predefined. Rejected enlarging the
+single-key cache because even perfect hits previously lost.
 
-Both [commands below](#result-and-reproduction) passed. After training,
-two independent timed builds and boots per mode agreed on all guest
-metrics. A separate audit checked every hit position. The four rows
-were held out of synthesis. Counts and cold/warm hits were as follows.
+The period is internal data. The host accepts 1–4 stride bytes 0–2,
+with a length and zero padding to five bytes. Up to seven observed
+transitions permit inferring at most three phases. Each of 1–4 rows
+has 8–64 signed samples, 1–8 starts in range and fixed test flags.
+Reset and fault settings stay outside the proposal. A row occupies
+528 read-only bytes. The caller checks every scheduled symbol, frame
+bounds and actual displacement. A new row or reset has no seed.
+A zero or mismatched prediction runs all eight compact blocks.
+A slide calls two or four. A mismatch against eight signed comparisons
+triggers one full original-pair retry costing 16 predicate words.
+Only a checked result seeds the next window. The caller reserves
+544 stack bytes including the trace within the 4096-byte reservation.
+No stack peak was measured.
 
-| Row | Count | Cold hits | Warm hits |
-|---|---:|---:|---:|
-| 6 6 7 7 6 6 | 4 | 3 | 4 |
-| 6 7 6 7 6 7 | 3 | 0 | 0 |
-| min min 0 max −1 −1 max max | 5 | 3 | 3 |
-| 64 copies of 6 | 64 | 63 | 64 |
+## Proof and replay
 
-The extrema row includes max and −1 with equal low words and opposite
-results. On the first row the first 6 after the pair of sevens misses
-because 7 displaced 6. The diagnostic comparison used the same Pareto
-test over all 16 phases, totals, image, reservation and two host samples.
-The timed third batch flips the private sum equally for all modes and
-charges the full retry. Generated includes training once. Host times
-below are from the explicit CLI run and include Lean replay, building,
-binding, boot and validation. See [coverage](coverage.json) for phases.
+[Intent](Intent.lean) fixes the eight-sample slice and signed filter.
+[Roll](Roll.lean) uses the existing Sloprove `run` over the emitted
+blocks. [RollProof](RollProof.lean) proves the outgoing sum fits the
+old count, subtraction and addition give the next count at most eight,
+and every valid or empty seed gives the full result. `sweep_exact`
+covers arbitrary clean sequences of positions, hints and resets.
+`commit_exact`, `retry_exact` and `terminal` cover one abstract
+publication, valid reseeding and preservation of any prior list with
+invalidation on a second failure. These statements concern the model.
+The loop stopping at refusal, assembly, caller registers, host expansion
+of hints, build tools, binding, loader and timing are tested or assumed.
 
-| Mode | Image B | Reserved B | Guest total | Host ms |
-|---|---:|---:|---:|---|
-| Reference | 2568 | 6672 | 5648 | 914, 820 |
-| Compact | 2576 | 6672 | 5312 | 869, 892 |
-| Hot | 2600 | 6704 | 6236 | 898, 961 |
-| Generated | 2713 | 6816 | 8321 | 1760, 1788 |
-| One entry | 2680 | 6784 | 6279 | 908, 927 |
+[Lean replay](RollReplay.lean) rechecks the typed predicate and both
+block encodings, evaluates the clean schedule and then processes faults.
+Python independently calculates every signed count and expected event.
+[Guest](roll_guest.py) reports offset, actual stride, both sides of
+each private pass, publication or absence and instruction delta.
+The host checks the linked bytes and data, then rechecks the ELF hash
+and binding to the runtime pin, policy, source, intent, scratch, fuel,
+mode, rows and period before every boot. This assumes trusted local
+tools and a private build directory through file open.
 
-Six separate UART boots tested the first row in 2929 ms including
-builds and checks. Reset before batch four returned the hit mask from
-43 to 42. Flipping key 6's retained bit from 1 to 0 before batch three
-caused veto on index zero. The guest cleared valid, finished the oracle
-and retried all six through the pair. The correct retry gave four
-commits totaling 16 with reuse disabled. Changing retry 4 to 5 instead
-gave exit 1 with exactly two commits totaling 8 and no third publication.
-Both fault images used 1696 B and reserved 5792 B. Rebooting the bound
-clean ELF reproduced the original trace. These specific corruption
-probes include UART and are excluded from timed comparisons.
+For `[6,7,6,7,6,7,6,7,7,6,6]` at starts `[0,1,3]`, both boots of
+each case agreed. Faults targeted the second window. Zero denotes
+a full rescan in the used column. The retry after one fault supplied
+the checked seed for the final two-step slide.
 
-Smoke also rejected the v1 symbol `memo`, six invalid fixture settings
-and both crossed fault bindings. A separate host test rejected eight
-altered trace or exit cases and three wrong hit masks. No model ran.
-No persistent update, hardware speedup or OS security result follows.
+| Case | Used | Private | Retry | Published | Exit |
+|---|---|---|---|---|---:|
+| Clean | 0 1 2 | unchanged | none | 4 3 4 | 0 |
+| Single | 0 1 2 | 3 → 2 | 3 → 3 | 4 3 4 | 0 |
+| Compound | 0 1 | 3 → 2 | 3 → 2 | 4 | 1 |
+| Reset before third | 0 1 0 | unchanged | none | 4 3 4 | 0 |
 
-## Earlier generated plan recovery
+The fault and reset images measured 1645 bytes and reserved 5744.
+Thirteen malformed, stale or mismatched updates were refused. Rebooting
+the bound clean ELF after all probes gave the identical trace.
+A separate host check rejected 21 altered compound records or exits,
+including an extra publication, missing field and false success.
 
-2026-12-15. The previous fault design drew on two sources.
+## Held out measurements
 
-[SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html) adds
-failures during recovery. [Linux 5.15 fail-nth](https://docs.kernel.org/5.15/fault-injection/fault-injection.html)
-distinguishes pending from fired faults. Record both sides of the private
-sum changes on batch three and its sole retry. No kernel injection.
+The [smoke test](smoke.py) froze the schedule before comparing four
+eight-window rows. Each corrupted window five and paid one retry.
+Both builds per mode agreed on all guest metrics. Fixed adjacent
+uses stride one only. Fixed both handles strides one and two. Adaptive
+suspends after two consecutive gaps until row end. These are local
+comparators with identical checks. The strongest fixed total here
+does not establish optimality across other algorithms or guest modes.
 
-[Smoke](smoke.py) freezes the generated plan before replay in the
-disposable guest. Three audit images repeat `[min, 6, 7, max]` up to
-four times. Only the first four compact slots are reached here.
-Longer rows also exercise reference slots. The fixed probe mode is
-bound to the checked request and ELF. A v1 proposal naming a probe
-and both crossed single and compound bindings were refused.
+| Mode | Image B | Reserved B | Adjacent | Twos | Mixed | Gaps | Total | Host ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Full | 2984 | 7088 | 893 | 893 | 893 | 893 | 3572 | 1184, 1158 |
+| Adjacent | 3072 | 7168 | 717 | 962 | 857 | 962 | 3498 | 1122, 1196 |
+| Both | 3152 | 7248 | 717 | 815 | 819 | 976 | 3327 | 1157, 1138 |
+| Adaptive | 3184 | 7280 | 756 | 854 | 858 | 985 | 3453 | 1152, 1226 |
+| Synthesized | 3229 | 7328 | 903 | 963 | 867 | 999 | 4457 | 2285, 2155 |
 
-| Probe | Private candidate | Private retry | Retries | Commits | Total | Refused | QEMU exit |
-|---|---|---|---:|---:|---:|---|---:|
-| Clean | Unmodified | None | 0 | 4 | 8 | No | 0 |
-| Single | 2 → 3 | 2 → 2 | 1 | 4 | 8 | No | 0 |
-| Compound | 2 → 3 | 2 → 3 | 1 | 2 | 4 | Yes | 1 |
+The unchanged Pareto rule requires stable guest costs, no increase on
+any of 32 windows, aggregate instructions, peak image or reservation,
+one strict gain and both host samples below both samples of each control.
+Generated totals add one profile, 1400 B image and 5504 B reserved,
+with sequential peak memory. Host samples from the default run include
+Lean replay, build, binding, boot and checks. Generated adds 1026 ms
+setup including the repeat profile boot. Common proofs, emitter and
+separate fault audits are outside the per-mode samples. Guest intervals
+include activation, dispatch, oracle, retry, publication and trace
+stores. Boot, UART and final reporting are outside. No latency
+distribution, physical performance or OS security claim follows.
 
-Mismatch disables the plan and retries all four inputs through the
-pair. Single recovery used reference for batch four. Only the exact
-compound UART trace plus exit 1 passes that check. Both fault images
-measured 1585 B with 5696 B reserved. Two boots per case agreed,
-including the clean ELF rechecked after both faults. Earlier host
-checks refused six invalid configurations and nine trace or exit
-changes. Timed and audit bindings are recorded separately.
+Both commands below passed, including 18 Lean import modules with warnings
+as errors. The pinned small kernel repeated checksum 4320, 32 commits
+and one veto. The default run took 74833 ms inside `run`, including
+19520 ms for common proofs and emitter. See [coverage](coverage.json)
+for pins and limits. The full verification gate remains external.
+
+**Runtime handoff.** Add a private, bounded staging slot for the five
+schedule bytes and one signed row with checked starts. Bind them to a
+fresh job, clear the seed on reset, retain the previous selection until
+validation succeeds and expose committed counts, retries and terminal
+refusal. Replay the compound case above before another optimization.
+Keep host v1 separate. Do not promote this period.
 
 ## Result and reproduction
 
@@ -153,130 +176,51 @@ not measure token savings or held-out model success.
   The pinned guest receives neither envelope. Invalid offers retain the
   fixed app and compact selection. Tool failures abort selection.
 
-## Checked path and refusal
+QEMU virt uses one TCG hart, icount shift zero with sleep off, 32 MiB
+RAM, no NIC or BIOS and a 12 s timeout per boot. Other tools have 60 s
+per call. Each image plus alignment, BSS and stack must fit 16384 bytes.
+The [counter specification](https://docs.riscv.org/reference/isa/v20260120/unpriv/counters.html)
+and [QEMU CSR code](https://github.com/qemu/qemu/blob/v10.2.1/target/riscv/csr.c#L1161-L1190)
+motivated repeated per-hart instruction deltas.
 
-The earlier [CEL phases](https://cel.dev/overview/cel-overview) comparison
-informed the fixed type environment and repeated evaluation.
-[in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
-matches subjects by digest. Check intent separately since an intact ELF
-can encode the wrong comparison. Local binding supplies no authentication
-or protection against replay of the identical request.
+## Earlier results retained
 
-[Intent](Intent.lean) independently filters signed registers below seven.
-[Stream](Stream.lean) builds AxiomLang.Raw.lt of variable zero and a literal,
-calls infer in the single integer context and requires a Boolean via expect.
-It extracts the cutoff from the inferred expression's erasure, checks seven
-and constructs a Mask. [Proof](Proof.lean) proves the inferred shape and
-the exact expression and mask on every success. It proves acceptance and
-refusal given decoding to seven and eight respectively. Literal parser
-examples are executable checks. No general parser correctness claim.
+2026-12-15. [PostgreSQL ExecMemoize](https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/src/backend/executor/nodeMemoize.c)
+marks completed entries. [SQLite auxiliary data](https://sqlite.org/c3ref/get_auxdata.html)
+can disappear before reuse. [Memo](Memo.lean) stores one fully checked
+key and bit in volatile registers. [Proof](Proof.lean) covers cold and
+warm scans, validity, hit masks, eviction and the abstract retry decision.
+Across four held-out rows memo lost 6279 to 5312 for compact. Even 64
+warm hits lost 916 to 788. Reset changed mask 43 to 42. A bad retained
+bit caused one pair retry. A bad retry left two publications totaling 8.
+The clean image replayed unchanged. No cross-boot reuse.
 
-The upstream Meets result assumes sign-extended i32. Here typed_block
-uses the two exact little-endian blocks on every signed 64-bit register
-with arbitrary incoming a1. The pair writes seven to a1 and the single
-preserves it. Replacement requires fresh calls with a1 dead and source
-fuel two, reduced to one. typed_count connects the inferred predicate to
-the periodic run for every stream, starting position and scratch sequence.
-Predicate fuel is n to 2n words for n calls, excluding return and caller.
-See [coverage](coverage.json) for the proof inventory and limits.
+2026-12-15. [SQLite fault testing](https://www.sqlite.org/testing.html)
+and [Linux fail-nth](https://docs.kernel.org/5.15/fault-injection/fault-injection.html)
+informed private sum probes on batch three. The synthesized periodic
+plan recovered 2 → 3 with one pair retry to four commits totaling 8.
+Another 2 → 3 on retry stopped at two totaling 4. The clean replay
+matched. The host rejected nine changed bindings including a changed
+SLTI immediate, live scratch, short fuel and stale policy.
 
-[Build](build.py) compiled 16 import modules with warnings as errors and
-ran the read-only [emitter](../runtime/Emit.lean) with its malformed,
-liveness, cutoff and fuel checks. [Replay](Replay.lean) recomputes the
-pair and rewrite from the inferred mask and compares the stream result
-with both the typed filter and fixed intent. Python checks those results
-and the block bytes 930570003325b500 and 13257500 against independent
-constants. The linker checks cover symbols, return instructions, rows,
-slot IDs and memory reservation. Before every boot the host checks the
-ELF SHA-256 and context binding, including snapshot, fixed task, threshold,
-policy, original source, exact plan bytes, liveness, fuel, rows and mode
-including fault and audit settings. This assumes a trusted local build
-directory and tools through QEMU's file open.
+2026-12-15. [CEL phases](https://cel.dev/overview/cel-overview) and
+[in-toto Statement](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+informed independent type, intent and digest checks. [Stream](Stream.lean)
+uses AxiomLang.Raw, infer and expect, checks erasure and builds the Mask.
+[Replay](Replay.lean) compares typed and fixed counts. The proofs cover
+the exact encodings 930570003325b500 and 13257500 for signed RV64 a0,
+arbitrary dead a1 and fresh calls. The pair writes seven to a1 and
+uses two predicate words. The single preserves a1 and uses one.
+The upstream Meets theorem assumes signed i32. CLI, JSON, synthesis,
+compiler tools, effects, security and deployed systems remain outside
+the proof. Well-typed eight and malformed inputs were refused.
 
-[Smoke](smoke.py) retained 20 earlier plan and context refusals including a
-180-level array, nine unsupported source strings and six invalid requirements.
-On the two-slot audit image it refused nine updates covering a changed
-SLTI immediate (seven to six), stale policy, live a1, short fuel, wrong
-plan threshold, reversed slots, changed samples, changed app and fault
-setting. The original image replayed with identical output. Lean separately
-refused the well-typed eight. An explicit app with cutoff eight and a valid
-plan fell back to compact on 6,7,8 with count 1 once. Duplicate app, plan
-and requirement options and explicit threshold eight each exited 2.
-
-A separate one-batch fault image flipped the low bit of the completed
-private sum. The guest discarded it, retried via the reference pair once
-and published 2 once. These controls test
-specific faults. CLI parsing, synthesis, binding, compilation and linking
-tools, dispatcher, recovery, OS security and timing remain outside Lean.
-
-## Measurements
-
-The former lane C fixture failed the file policy. [Guest](guest.py)
-now generates a fixed RV64IM caller with counter reads for temporary
-assembly alongside the existing block wrappers. No C fixture is needed.
-The pinned boot and linker are unchanged. Two original small-kernel boots
-agreed on checksum 4320, 32 commits and one veto. Reference, hot, rollback
-and fixed cost 66504, 59380, 64283 and 58314. The full console suite and
-repository verification gate remain external.
-
-Training rows of lengths 3, 5 and 8 produced visits 3,3,3,2,2,1,1,1.
-[Synthesis](plan.py) takes the last occupied position as the period end
-and specializes positions seen twice or more. It produced five compact
-then three reference slots. This composes existing blocks in a new order.
-The hot baseline only switches after a batch. The two-slot offer is
-supplied data. Neither baseline selection nor that offer counts as synthesis.
-
-The explicit CLI run froze plans before benchmarking 4, 17 and 64 items.
-Each row starts cold, reuses state, faults on batch three and runs again.
-Each produced four commits with exactly one retry and correct cumulative
-counts. Instrumented builds checked per-item dispatch and the return to
-reference for periodic and hot modes on batch four. Timed builds omit
-mask tracing. The hot control uses reference as the Lean count oracle.
-
-| Mode | Image B | Reserved B | Guest total | 64 cold | Warm | Fault | After fault | Host ms |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Reference | 2048 | 6144 | 5622 | 855 | 852 | 1562 | 852 | 843, 896 |
-| Compact | 2056 | 6160 | 5282 | 791 | 788 | 1498 | 788 | 917, 935 |
-| Hot | 2080 | 6176 | 6217 | 983 | 980 | 1690 | 916 | 896, 947 |
-| Generated | 2193 | 6304 | 8253 | 1434 | 1364 | 2074 | 916 | 1780, 1816 |
-| Compact then reference | 2193 | 6304 | 7840 | 1398 | 1364 | 2074 | 916 | 952, 928 |
-
-Require repeated identical guest measurements, no increase in any of
-twelve phases, total including training, image or reservation, at least
-one strict gain and both host samples below both control samples. Compare
-with all fixed and hot controls. Offers also face the zero-model generator.
-Synthetic gain, regression, overlap and tie tests passed. Neither periodic
-plan qualified. Dispatch and checking outweighed the available savings.
-
-Guest totals include activation, dispatch, checking, reuse, retry and
-commit. Generated adds one 305-instruction profile (1944 B image, 6048 B
-reserved). Boot and serial reporting are outside the counter intervals.
-Reservation includes image, alignment, BSS and 4096 B stack, capped at
-16384 B. The caller reserves a 160 B frame. No measured stack peak.
-QEMU virt uses one TCG hart, 32 MiB RAM, no BIOS or NIC, a 12 s timeout
-per boot and 60 s per other tool call. Host samples include typed Lean
-replay for each mode, build, binding, boot and validation. Generated adds
-profile setup including repeat boot. The explicit run took 56.661 s
-inside run including 18.487 s common proof and emitter work, controls,
-audits and final boot. Two samples give no reliable latency distribution.
-
-## Prior result and handoff
-
-2026-12-15. The earlier C caller measured generated 10062 versus compact
-5330 and a three-slot offer 9688. Keep these historical figures separate
-because the caller changed. [Zicntr §6.1](https://docs.riscv.org/reference/isa/v20260120/unpriv/counters.html)
-defines per-hart deltas. [QEMU 10.2.1 CSR implementation](https://github.com/qemu/qemu/blob/v10.2.1/target/riscv/csr.c#L1161-L1190)
-uses raw instruction counts under icount. Retain shift=0,sleep=off and
-repeat boots. No physical speed, energy or MCU result follows.
-
-Runtime should stage one bounded ID vector and a signed row at a fresh
-boundary, reset slot position per stream, preserve the previous selection
-through private validation and expose retry and publication counts.
-On a second mismatch return the committed prefix and refusal together
-before accepting more work. Replay the two-fault row above against that hook.
-Keep JSON on the server. The pinned console still lacks that staging hook.
-Do not promote reuse for this comparison. Before a second workload,
-research should connect the reported rolling count proofs to a full
-signed window rescan after veto and reset. Check the pinned tree for
-that transform before use.
-No sibling change is assumed present. No deployment or persistent update.
+Positions visited 3,3,3,2,2,1,1,1 times produced five compact followed
+by three reference slots. On lengths 4, 17 and 64 with four batches
+each, generated cost 8253 including 305 training instructions, supplied
+two-slot plan 7840, hot 6217, reference 5622 and compact 5282. Both
+proposals lost. The earlier C fixture was retired for file policy.
+Its 10062 versus 5330 comparison used a different caller. The current
+[guest](guest.py) uses a fixed temporary assembly harness with a 160 B
+stack frame. No code from external sources or proposals enters either
+caller. All guest tests use disposable emulator fixtures.

@@ -165,13 +165,19 @@ def caller(mode, rows, runs, audit, inject, probe=""):
         "print:", "call number", "bnez s3,report",
         *([] if mode == "profile" else
           [f"addi s0,s0,{ROWS_BYTES}", "addi s1,s1,-1", "bnez s1,row"]),
+        *console(128),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def console(buffer):
+    return [
         "li t0,0x5555", "j finish", "fail:", "li t0,0x13333",
         "finish:", "li t1,0x100000", "sw t0,0(t1)", "j finish",
-        "number:", "addi t0,sp,128", "sb a1,0(t0)", "mv t1,t0", "li t2,10",
+        "number:", f"addi t0,sp,{buffer}", "sb a1,0(t0)", "mv t1,t0", "li t2,10",
         "digit:", "remu t3,a0,t2", "divu a0,a0,t2", "addi t3,t3,48",
         "addi t1,t1,1", "sb t3,0(t1)", "bnez a0,digit",
         "li t2,0x10000000",
         "ready:", "lbu t3,5(t2)", "andi t3,t3,32", "beqz t3,ready",
         "lbu t3,0(t1)", "sb t3,0(t2)", "addi t1,t1,-1", "bgeu t1,t0,ready", "ret",
     ]
-    return "\n".join(lines) + "\n"

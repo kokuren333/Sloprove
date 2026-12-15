@@ -110,7 +110,7 @@ def prove(tmp):
         lean("-R", source_root, "-o", out, source)
         built.add(name)
 
-    compile_module("Proof")
+    compile_module("RollProof")
     emitted = lean("--run", "runtime/Emit.lean", "COUNT_LT 7")
     match = re.fullmatch(r"BLOCKS (\[[0-9, ]+\]) (\[[0-9, ]+\])\n", emitted)
     check(match, "bad emitter response")
@@ -162,6 +162,10 @@ def image(tmp, trial=None):
             data["plan"] = struct.pack("<B8s", len(slots), slots)
         if mode in ("reference", "profile"):
             del ops["compact"]
+    return link(tmp, source, ops, data, trial)
+
+
+def link(tmp, source, ops, data, trial=None):
     sources = [ROOT / "runtime/boot.S", source, *(tmp / (k + ".S") for k in ops)]
     if data:
         asm = tmp / "fixtures.S"

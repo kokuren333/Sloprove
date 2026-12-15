@@ -13,3 +13,7 @@ def hitMask (prev : Option Recompile.RV64.Reg) : List Recompile.RV64.Reg → Nat
   | x :: xs => (if prev = some x then 1 else 0) + 2 * hitMask (some x) xs
 
 end Alerts
+
+/-- Width and signed cutoff are independent of the proposed schedule. -/
+def Alerts.frame (xs : List Recompile.RV64.Reg) (p : Nat) :=
+  (xs.drop p).take 8
