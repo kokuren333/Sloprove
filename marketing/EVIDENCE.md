@@ -1,65 +1,73 @@
-# Check Lean cold publication and distinguish initialization markers for PR 24
+# Check Lean allocation charges and boxed heartbeat reads for PR 28
 
-2026-12-15 · [日本語の判定書](pr/publication.ja.md) · [Independent test](pr/publication.py)
+2026-12-15 · [日本語の判定書](pr/allocation.ja.md) · [Offline test](pr/allocation.py)
 
-Reviewed the preliminary comparison and local research notes before editing.
-Two primary references changed the test design.
+Reviewed the preliminary comparison, local research and RV64 contract.
+Independently checked the shipping versions before editing.
 
-- [Lean 4.36.0 object.cpp](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/object.cpp)
-  locks and rereads state in `lean_usize_once_cold` and `lean_obj_once_cold`.
-  The latter marks the result persistent before publishing state 1. Call
-  the cold functions twice directly to exercise the already published case.
-  A second call via the inline wrapper could skip this path entirely.
-- [C++ draft §32.6.7.2](https://eel.is/c%2B%2Bdraft/thread.once.callonce)
-  orders active calls and permits exceptional executions before the sole
-  returning active call. Passive executions observe its completion. Count
-  callbacks even for equal results. This contract supplies no retry rule for
-  a Lean module returning an IO error. Test the module entry separately.
-- [Lean 4.36.0 EmitC](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/Lean/Compiler/LCNF/EmitC.lean)
-  emits `lean_io_mark_end_initialization` before the first result check.
-  Track end, success test and actual dispatch as distinct events.
+- [Lean 4.36.0 mimalloc.cpp](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/mimalloc.cpp)
+  lines 32–44 increment the thread counter before the size assertion and
+  store the aligned request in `m_cs_sz`. Check that field and the charge.
+  Reject the idea of calling the core outside its preconditions to infer
+  a recoverable error or zero charge.
+- [mimalloc 3.4.5 header](https://raw.githubusercontent.com/microsoft/mimalloc/v3.4.5/include/mimalloc.h)
+  lines 112–113 bound small requests at 128 pointers. Its
+  [allocation path](https://raw.githubusercontent.com/microsoft/mimalloc/v3.4.5/src/alloc.c)
+  asserts the inclusive limit and routes larger ordinary requests separately.
+  Use 1024 and 1025 on LP64. The installed header and `mi_version()` both
+  report 30405, so the preliminary 2.2.4 comparison was insufficient.
+  mimalloc does not specify Lean heartbeat accounting.
+- [Lean IO](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/io.cpp)
+  lines 904–911 convert a sampled count to Nat and consume a setter argument
+  via UInt64. Measure the raw counter before and after each read, then
+  compare the retained Nats after both snapshots to avoid observer charges.
 
-## PR 24 remains open
+## PR 28 remains open
 
-Public head `8582fab2beec6e7cccde46a5456be878c78b0bd6` retained all 485
-lines of `tests/SessionRV64Boundary.lean` from base
-`0660c88cf34e251d14f93e3826314a8765c17309`. The 45 appended lines match
-the earlier submission. Conflict cleanup is confirmed. The runtime link
-is still missing. In draft #1 at `58046ee2e38b46b333ffb008da48e09724dffb9f`,
-`kernel/rv64/limited.c` requires state zero on cold entry. A second cold
-call would halt. In `boot.c` the normal path checks success before marking
-end and the LIMITED build omits the marker. These are source observations.
+Draft head `6b52271c71ba58d313945661bf9d9a9075ba3ec7` against
+`0660c88cf34e251d14f93e3826314a8765c17309` adds one 45-line test.
+The existing heartbeat trace is unchanged. Both match the public test
+driver glob. No reported merge conflict. The arithmetic alone leaves the
+linked session allocator and its rejection behavior open.
 
-- `timeout 60s python3 -I -B marketing/pr/publication.py` passed on Linux
-  x86_64 with the pinned Lean shared library, Python 3.14.4 and Clang 23.1.1.
-  Both APIs called the initializer once with state 0 and lock 1. Each return
-  showed state 1, lock 0 and word 7. Four split-token controls forced duplicate
-  callbacks. Two escaped return-only comparison. These controls lose the
-  first publication by consulting a fresh cell. No lock implementation
-  was modified. The second internal load and concurrent contention were
-  not observed.
-- Clang folded the actual C main emitted for our RV64 fixture with two
-  injected result values. Both paths marked end before testing success.
-  Only success reached the body. The failure branch returned 1. This was
-  static inspection with stand-ins, without executing a guest or PR code.
-- `python3 -I -B marketing/rv64-evaluation.py` passed all 21 independent
-  QEMU cases again. The [release assessment](os-evaluation.ja.md) now
-  separates those runs from published Runtime `6306d11` and Product
-  `44bbb40`. Summing Runtime's four cost rows gives 541,256 adaptive versus
-  531,662 fixed compact. Hold release. No sibling code run, model evaluation,
-  full gate or publication.
-- `git diff --check -- marketing`, the title format, whitespace in the new
-  files and 20 local documentation links passed.
+- `timeout 60s python3 -I -B marketing/pr/allocation.py` passed seven
+  isolated cases on Linux x86_64 with the pinned Lean library. Clang
+  23.1.1 folded eight RV64 wrapper calls. Nine bytes reached core size
+  16, while 1025 and 1032 reached ordinary allocation at 1032. Six raw
+  sizes failed the local guard. The four distinct valid core sizes cost
+  one heartbeat each on the host. The 520-byte header accompanied 640
+  usable bytes. Neither RV64 wrapper execution nor invalid native calls
+  were tested.
+- With B = 2^63 and M = 2^64 − 1, consecutive returns were (B−1, B−1),
+  (B, B+1) and (M, 0). Four wrong expectations failed, including two
+  missing charges invisible on the first return. Two high-word setters
+  followed by allocation gave 8 and 0. Replaying the existing third-read
+  example returned B+1 and left B+2.
+- `timeout 60s python3 -I -B marketing/pr/publication.py` passed again.
+  `timeout 60s python3 -I -B marketing/rv64-evaluation.py` passed 21
+  cases. At 17 calls after profiling, cold zero-model cost 232 versus
+  233 for the pair. At 48 the fault path lost 565 to 543. This gives
+  no advantage over static best. Published Runtime `fa6adb4` still reports
+  541952 adaptive versus 532362 fixed compact for the monitor. Product
+  `7998739` describes stride-two recovery. Neither sibling was run here.
+  Hold OS release. No PR execution, model run, full gate or publication.
 
-**Runtime handoff.** Pin the linked target and entry flags. For a shared
-cell capture both callers' lock, post-lock read, publication and release
-with an equal-value missing-recheck control. Record marker and dispatch
-on fresh failed and successful boots separately. #28 at
-`6b52271c71ba58d313945661bf9d9a9075ba3ec7` on the same base now adds
-`tests/SessionRV64Allocation.lean` separately. Actual invalid allocation
-and boxed heartbeat comparisons remain pending.
+**Runtime handoff.** Identify the exact linked session implementation.
+In draft #1 at `58046ee2e38b46b333ffb008da48e09724dffb9f` against
+`6799cb662e3c7ceb512a73f80b574d3d643e701b`, the limited core delegates
+to a pool with an 8–4096 size check and no visible heartbeat increment.
+Direct 9 and 1032 pass that check. Capture admission, charge and stop
+behavior at the caller boundary. Compare both boxed reads and the third
+read above on the target, separating header size from pool consumption.
 
 ## Earlier evaluations retained
+
+2026-12-15 · [PR 24](pr/publication.ja.md) at `8582fab2` on the same
+base as #28 retained 485 lines and added 45. Conflict cleanup confirmed.
+The [host test](pr/publication.py) saw one initializer per shared cell.
+Two of four split-cell controls escaped return-only comparison. Generated
+C marked end before testing success. Only success dispatched. The linked
+guest, lock contention and post-lock reread remain unobserved.
 
 2026-12-15 · [RV64](os-evaluation.ja.md) at `744b7d6` used
 [typed Mask, VM and RV64](RV64Evaluation.lean) with signed inputs, live
