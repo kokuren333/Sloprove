@@ -57,6 +57,13 @@ def attempt(kind, before, values, single):
 
 
 def replay(rows, plan, policy, single):
+    return replay_rows(rows, plan, single, "" if policy == "full" else "AB",
+                       "AB" if policy.endswith("_swap") else "",
+                       allow_bypass=policy.startswith("trial"))
+
+
+def replay_rows(rows, plan, single, cached, corrupt, *, allow_bypass=False):
+    """Start with empty windows. Policy and fault targets come from the caller."""
     rv.require(type(rows) is list and len(rows) == len(plan), "frame count")
     states = {"A": None, "B": None}
     counts = {"A": [], "B": []}
@@ -64,19 +71,18 @@ def replay(rows, plan, policy, single):
     for i, (row, (job, end, window, incoming)) in enumerate(zip(rows, plan)):
         rv.fields(row, "job before attempts veto commit")
         rv.expect(row["job"], job, "job order")
-        if i == 2 and policy.endswith("_swap"):
-            # Intervene once, after BOTH seeds. Only the two history bytes move.
-            a, b = states["A"], states["B"]
-            a[1], b[1] = b[1], a[1]
         before = states[job]
+        if i in (2, 3) and job in corrupt:
+            # Substitute the opposite seed byte, even for a single cached job.
+            before[1] = oracle(plan[3 - i][2])[0]
         rv.expect(row["before"], before, "prior job state")
         attempts = row["attempts"]
         rv.require(type(attempts) is list and 1 <= len(attempts) <= 2 and
                    type(attempts[0]) is list and len(attempts[0]) == 4, "attempt shape")
         kind = attempts[0][0]
-        if policy == "full" or i < 2:
+        if job not in cached or i < 2:
             rv.expect(kind, "full", "full recount")
-        elif policy.startswith("rolling") or i < 4:
+        elif not allow_bypass or i < 4:
             rv.expect(kind, "slide", "required slide")
         else:
             rv.require(kind in ("slide", "full"), "trial choice")
@@ -93,7 +99,7 @@ def replay(rows, plan, policy, single):
         final = expected[-1]
         rv.expect(final[2:], list(oracle(window)), "signed recount")
         rv.expect(row["commit"], [[job, end, final[0], *final[2:]]], "publication")
-        if policy != "full":
+        if job in cached:
             states[job] = [end, *final[2:]]
         counts[job].append(final[3])
         body += sum(len(entry[1]) for entry in expected)
@@ -103,15 +109,19 @@ def replay(rows, plan, policy, single):
     return dict(counts=counts, publications=len(rows), slides=slides, retries=retries, body=body)
 
 
-def check_run(run, plan, policy, doc, single, reserved, monitored):
-    rv.fields(run, "call rows peak_ram snapshots instructions")
+def check_boundary(run, doc, reserved):
     rv.expect(run["call"], [doc["single"], False, 2], "fresh single contract")
-    result = replay(run["rows"], plan, policy, single)
     peak = run["peak_ram"]
     rv.require(peak is None or rv.integer(peak, reserved, doc["sram"]["size"]), "peak RAM")
     snapshots = run["snapshots"]
     rv.require(type(snapshots) is list and len(snapshots) == len(doc["stacks"]), "snapshot count")
-    stacks = [fp.stack_observation(s, obs) for s, obs in zip(doc["stacks"], snapshots)]
+    return [fp.stack_observation(s, obs) for s, obs in zip(doc["stacks"], snapshots)]
+
+
+def check_run(run, plan, policy, doc, single, reserved, monitored):
+    rv.fields(run, "call rows peak_ram snapshots instructions")
+    stacks = check_boundary(run, doc, reserved)
+    result = replay(run["rows"], plan, policy, single)
     cost = run["instructions"]
     if cost is not None:
         rv.fields(cost, "total startup " + " ".join(fp.CHARGES))
@@ -123,17 +133,22 @@ def check_run(run, plan, policy, doc, single, reserved, monitored):
         rv.require((cost["monitor"] > 0) == monitored, "monitor charge")
         rv.require((cost["recovery"] > 0) == bool(result["retries"]), "recovery charge")
         rv.require((cost["reuse"] > 0) == (policy != "full"), "reuse charge")
-    return dict(result, peak_ram=peak, stacks=stacks, total=None if cost is None else cost["total"])
+    return dict(result, peak_ram=run["peak_ram"], stacks=stacks, total=None if cost is None else cost["total"])
+
+
+def memory(doc, blocks, allocations):
+    layout, loads = mcu.memory(doc, blocks, allocations)
+    for key, (size, alignment) in allocations.items():
+        start, end = doc[key]
+        rv.require(start % alignment == 0 and end - start >= size, key + " allocation")
+    return layout, loads
 
 
 def audit(doc, blocks):
     rv.fields(doc, "format unit elf pair single flash sram copies zeros stacks reuse stage "
                    "windows other loads work")
     rv.require(doc["format"] == FORMAT and doc["unit"] == "bytes", "rolling format or unit")
-    layout, loads = mcu.memory(doc, blocks, ALLOCATIONS)
-    for key, (size, alignment) in ALLOCATIONS.items():
-        start, end = doc[key]
-        rv.require(start % alignment == 0 and end - start >= size, key + " allocation")
+    layout, loads = memory(doc, blocks, ALLOCATIONS)
     plan = list(frames(doc["work"]))
     for mode, load in loads.items():
         evidence = doc["loads"][mode]["runs"]

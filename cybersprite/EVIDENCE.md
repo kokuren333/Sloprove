@@ -1,73 +1,87 @@
-# Check interleaved RV64 rolling alert recovery and MCU memory budgets
+# Audit RV64 rolling preferences and SRAM costs across reset
 
-2026-12-15 · Reviewed the preliminary comparison, [research notes](../spec/RecompileResearch.md)
-and [RV64 contract](../spec/RecompileRV64.md). Checked both primary
-sources before editing the [ROLL 8 audit](rv64/README.md#audit-two-interleaved-roll-8-jobs).
+2026-12-15 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and [RV64 contract](../spec/RecompileRV64.md). Independently checked
+both primary sources before editing the [retention audit](rv64/README.md#check-per-job-retention-and-reset).
 
-- [SQLite §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
-  gives the departing row to `xInverse`. Its `sumint` example removes
-  4 before adding 8, changing 12 to 16. `xValue` preserves the context.
-  Here each job must retain the order itself. Check the oldest bit
-  first and preserve a separate position and history for each job.
-- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
-  requires exact state reconstruction. A null inverse result makes the
-  executor recompute the frame. Its floating point example loses a
-  unit after subtracting a large value. Our bits are exact integers,
-  but stale state can still invalidate the operation. Require a private
-  recount from the pinned window on veto, then a single publication.
-  Neither source supplies an MCU allocation bound or a recovery proof.
+- [SQLite sqlite3_stmt_status](https://www.sqlite.org/c3ref/stmt_status.html)
+  returns the current value before clearing a requested counter.
+  [RUN and MEMUSED](https://www.sqlite.org/c3ref/c_stmtstatus_counter.html)
+  distinguish a first step per execution cycle from an approximate
+  heap size that ignores reset. Record both prior preference bytes
+  before clearing them. Keep the SRAM reservation through reset.
+  VM operation counters cannot price the RV64 path.
+- [PostgreSQL 18 §F.32.1 and §F.32.4](https://www.postgresql.org/docs/18/pgstatstatements.html)
+  count successful phases separately. Failed execution can leave
+  only a plan counted, and cached execution can skip planning.
+  Planning statistics can add overhead. Loaded shared storage scales
+  with the entry limit even when tracking is off. Check selection,
+  reuse and publication separately, including discarded attempts
+  and recovery. Compare both monitor loads. Only the separately mapped
+  monitor buffer and its placement gap disappear in our off fixture.
 
-Rejected validation by count alone. A and B both seed at one, with
-history bytes 1 and 2. Swapping them and appending 7 gave wrong staged
-counts 1 and 0. The two private recounts published 0 and 1. With two
-sevens both stages already gave the correct byte and count of zero.
-Even checking the successor byte missed that swap. Checking the prior
-byte caught both stale inputs in both cases.
+Keep two one-byte preferences across invocations. Discard window state
+on every entry. The trial chooses from the previous strides, rolls
+when cold and switches one invocation after the reversal. Rejected a
+shared preference and restarting the cost comparison after the switch.
+Even uniform fixed baselines miss the first prefix winner. Rolling A
+and recounting B costs 92 with monitoring off. Both uniform policies cost 96.
 
 ## Local checks and limits
 
-- `python3 -B cybersprite/smoke.py RollingMCUChecks` passed 9 tests.
-  `python3 -B cybersprite/smoke.py` passed all 53. The sample pipeline
-  in the linked instructions exited 0. The Lean probe produced
-  `930570003325b500` and `13257500`. The audit checked both linked
-  blocks and replayed signed single calls at fresh boundaries. It
-  refused live scratch, low fuel, malformed and stale words, reordered
-  bits, altered retry inputs, duplicate effects and omitted costs.
-  The 512-call full run passed. A 516-call recovery path failed.
-- The fixture charged 144 flash bytes. SRAM included 16 initialized,
-  8 for both slots, 8 for staging, 16 other, 256 physical stack and
-  64 for both signed input buffers. Monitoring added 32. Off failed
-  at 367 and fit at 368. On failed at 399 and fit at 400. A supplied
-  peak of 401 vetoed admission at 400. Eight bytes of extra window
-  allocation and an eight-byte gap raised monitored SRAM to 416.
-- All ten mixed-stride runs published A `[1,0,1,2]` and B `[1,1,0,1]`.
-  The trial bypassed one slide on A. Totals include assigned startup,
-  dispatch, checking, recovery, reuse, monitoring and remaining work.
+- `python3 -B cybersprite/smoke.py RollingMCUChecks RollingRetentionChecks`
+  passed 17 tests. `python3 -B cybersprite/smoke.py` passed all 61.
+  The linked sample pipeline exited 0. The local Lean probe emitted
+  `930570003325b500` and `13257500`. Each run checked 60 publications
+  over ten invocations within 512 predicate calls. On invocation 3
+  the trial discarded a one and published zero once for A's first
+  append. Reset on invocation 9 cleared
+  `[2,1]`. The two replayed invocations reproduced the first two logs
+  of window operations. Swapped preferences, early selection, stale
+  reset state, missing recovery or reset charges, duplicate effects
+  and restarted totals failed.
+- The padded ELF reserved 144 flash bytes. Adding two preference bytes
+  raised SRAM to 370 bytes with monitoring off. A two-byte gap and
+  32-byte monitor raised that to 404. Budgets of 369 and 403 respectively
+  failed. A supplied peak of 405 exceeded the monitored budget of 404.
+  The sample peak is unknown.
 
-| Synthetic policy | Predicate instructions | Total off | Total on |
+| Policy for A then B | Predicate instructions | Assigned total off | Assigned total on |
 | --- | ---: | ---: | ---: |
-| Fixed full | 64 | 124 | 132 |
-| Fixed rolling | 24 | 100 | 108 |
-| Trial | 30 | 114 | 122 |
-| Fixed rolling with swap | 40 | 124 | 132 |
-| Trial with swap | 46 | 138 | 146 |
+| Full full | 480 | 853 | 913 |
+| Full rolling | 352 | 861 | 921 |
+| Rolling full | 356 | 857 | 917 |
+| Rolling rolling | 228 | 865 | 925 |
+| Trial | 326 | 863 | 923 |
 
-**The trial lost 14 instructions to the best fixed option in both
-conditions.** Recovery erased the fixed rolling lead over full. These
-are accounting fixtures in a shared padded image. No guest boot,
-measured instruction totals, peak RAM, timing, model trial or net
-advantage. Lean covers the restricted block contract. The replay,
-allocation map and trace provenance remain outside that proof. Full
-repository verification and commits are external.
+**The trial lost ten assigned instructions to full recount in both modes.**
+With monitoring off it cost 82 versus 84 on invocation eight alone,
+yet trailed 692 to 684 cumulatively. Fixed FF and FR tied there.
+Trial overhead was 12 startup, 60 dispatch, 60 checking, 20 selection, 138 reuse,
+4 recovery, 3 reset and 240 other. Monitoring added 60. These are
+assigned costs on a shared layout. No guest execution, peak measurement,
+timing, model run or net advantage. Lean covers restricted threshold
+semantics. Trace provenance, policy, recovery and memory bounds remain
+outside the proof. Full verification and commits are external.
 
-**Runtime handoff.** The supplied runtime evidence at `42a3279` describes
-bit zero as oldest. Its checkout was unavailable here. Export the
-[run records](rv64/README.md#run-records) from the two alternating jobs,
-including the prior byte before either shift, both private completions,
-publication producer, physical buffers and cold through shutdown
-counters. Compare both strides with matching fixed rolling faults
-and a cache-free full run. Repeat on dedicated images to price the
-storage saved by dropping recovery. No new transform required.
+**Runtime handoff.** Supplied evidence at `1a7932b` reports per-job
+learning. Its precise rule and trace were unavailable here. The stride
+rule is a proposed fixture. Export the actual decision table, reset
+boundary, per-job bytes, linked reservations and cumulative instruction
+counters through shutdown for all four fixed assignments and trial.
+Include both monitor modes and the stale A retry. Check agreement before
+using this profile for guest results. No new transform required.
+
+## Earlier interleaved RV64 audit
+
+2026-12-15 · [SQLite window callbacks](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+and [PostgreSQL 18 inverse aggregation](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+guided prior-byte checks and a private recount. Equal counts and even
+equal successors could hide swapped history bytes. All 53 tests passed.
+The 512-call case passed and 516 failed. Flash was 144 bytes and SRAM
+368 or 400. Trial lost 14 assigned instructions to fixed rolling.
+The two retries erased the fixed rolling lead over full. Actual runtime
+maps and dedicated image comparisons remain open.
 
 ## Earlier RV64 MCU audit
 

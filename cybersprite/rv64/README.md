@@ -3,8 +3,9 @@
 For a linked COUNT_LT 7 image and monitor comparisons see the
 [ELF audit](#audit-a-shared-count_lt-7-elf),
 [stack evidence](#compare-stack-evidence-under-changing-load),
-[MCU budgets](#audit-flash-and-sram-separately) and
-[two interleaved ROLL 8 jobs](#audit-two-interleaved-roll-8-jobs).
+[MCU budgets](#audit-flash-and-sram-separately),
+[two interleaved ROLL 8 jobs](#audit-two-interleaved-roll-8-jobs) and
+[preferences across calls](#check-per-job-retention-and-reset).
 
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
 the matching prebuilt `AxiomLang.RecompileRV64` modules in the normal
@@ -419,3 +420,80 @@ They cannot establish execution, fault containment, scheduling fairness,
 peak usage, savings on dedicated images or timing. Lean covers the
 threshold block only. Run `python3 -B cybersprite/smoke.py RollingMCUChecks`
 for the focused tests.
+
+## Check per job retention and reset
+
+Run from the repository root with the same prebuilt Lean modules.
+
+```sh
+python3 -B cybersprite/rv64/retention.py --sample | python3 -B cybersprite/rv64/retention.py
+```
+
+The [audit](retention.py) compares five policies on the same ten
+invocations with monitoring off and on. The sample trial loses ten
+assigned instructions to the best fixed policy in either mode.
+This is an offline test of a proposed rule. Runtime compatibility,
+guest execution, actual instruction totals and peak RAM remain open.
+
+### Fixed workload and decision rule
+
+Use format `rv64-roll8-retention-v1` and the sample's exact fields.
+The audit pins the complete `work` array independently of the input.
+Each invocation starts with the [two ROLL 8 seeds](#work-and-reservations)
+and fresh windows, then takes two append rounds, A before B. Both
+rounds use the same stride per job. Append sevens first. Then append
+the corresponding prefix of `[-2147483648,7]` for A and
+`[2147483647,-1]` for B.
+
+| Invocation | A stride | B stride | Trial path for A then B | Event |
+| --- | ---: | ---: | --- | --- |
+| 1 | 1 | 2 | RR | Cold start |
+| 2–4 | 1 | 2 | RF | Stale A history on 3 if A rolls |
+| 5 | 2 | 1 | RF | First reversed input |
+| 6–8 | 2 | 1 | FR | Retain reversed preferences |
+| 9 | 1 | 2 | RR | Clear preferences before selection |
+| 10 | 1 | 2 | RF | Replay the second input |
+
+`F` recounts every window without a cache. `R` seeds by recount and
+slides on both appends. Run all four fixed assignments `FF FR RF RR`
+and `trial` separately from cold. The trial selects once per invocation
+from two saved bytes in A,B order. Zero means cold. Zero or one
+selects R and two selects F. After both jobs finish, store their last
+append lengths. Fixed runs keep both bytes zero. On invocation 3,
+replace rolling A's seed history with B's seed byte before A's first
+slide, even if B uses F. Require a private retry and one publication.
+A full recount has no cached history to corrupt.
+
+### Trace and budgets
+
+- Use the [MCU map](#mcu-input-for-runtime) and [rolling intervals](#work-and-reservations)
+  plus `preferences`, a half-open reservation of at least two bytes
+  starting on a two-byte boundary. Charge it throughout the session
+  on the shared image. Allow at most 59 `other` intervals. Sample
+  flash is 144 bytes. SRAM is 370 bytes off and 404 on, including
+  two placement bytes before the 32-byte monitor. Keep physical stacks
+  fully reserved. Report unknown peak allocated RAM as null.
+- Use one UTF-8 JSON document up to 2 MiB, unique keys, ELF up to
+  256 KiB, up to eight stacks totaling at most 16 KiB and one local
+  Lean probe per process with a 30 second timeout. Each run has
+  `call`, `peak_ram`, `snapshots` and ten `steps`. Each step has a
+  consecutive `id` from one, `reset` (saved bytes immediately before
+  clearing on 9, otherwise null), `before` (after any reset), `selected`,
+  `after`, six [rows](#run-records) and `instructions`. Limit each
+  run to 512 single calls across all steps, including retries.
+- Set `basis` to `assigned` for synthetic costs or `reported` for
+  supplied counters. Neither label authenticates a trace. This profile
+  requires unsigned 64-bit costs throughout. Supply positive `dispatch`,
+  `check` and `other` (including publication and any shutdown) on every
+  step. Charge `startup` only on 1, `reset` only on 9 including fixed
+  command handling, `selection` only for trial, `monitor` only when on,
+  `reuse` only with slides and `recovery` only on retry. Each applicable
+  charge must be positive and all others zero. Include the independently
+  recounted predicate body exactly once in `total`. Give the running
+  sum from cold in `cumulative`, including reset.
+- Each trial step lists all `best_fixed` ties and `minus_best` against
+  the lowest fixed cumulative cost over that same prefix. A negative
+  difference favors trial. Exit 0 requires both modes to fit, 1 returns
+  a shortfall report and 2 rejects the input without a report.
+  Run `python3 -B cybersprite/smoke.py RollingMCUChecks RollingRetentionChecks`
+  for the focused tests.

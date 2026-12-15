@@ -15,6 +15,7 @@ import export
 from rv64 import compare as rv
 from rv64 import footprint
 from rv64 import mcu
+from rv64 import retention
 from rv64 import rolling
 
 
@@ -1170,6 +1171,163 @@ class RollingMCUChecks(unittest.TestCase):
         result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"publication", result.stderr)
+
+
+class RollingRetentionChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blocks = rv.lean_blocks()
+
+    def setUp(self):
+        self.doc = retention.sample(self.blocks)
+        self.runs = self.doc["loads"]["off"]["runs"]
+        self.steps = self.runs["trial"]["steps"]
+
+    def audit(self):
+        return retention.audit(self.doc, self.blocks)
+
+    def reject(self, record, key, replacement, reason):
+        original = record[key]
+        record[key] = replacement
+        try:
+            with self.subTest(key=key, reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.audit()
+        finally:
+            record[key] = original
+
+    def test_retention_and_fresh_windows(self):
+        report = self.audit()
+        self.assertEqual(report["basis"], "assigned")
+        self.assertEqual(self.steps[8]["reset"], [2, 1])
+        for mode in ("off", "on"):
+            runs = report["loads"][mode]["runs"]
+            steps = runs["trial"]["steps"]
+            self.assertEqual([s["selected"] for s in steps], "RR RF RF RF RF FR FR FR RR RF".split())
+            self.assertEqual([s["after"] for s in steps], [[1, 2]] * 4 + [[2, 1]] * 4 + [[1, 2]] * 2)
+            self.assertEqual(steps[8]["before"], [0, 0])
+            for name, body, retries, total in (("FF", 480, 0, 853), ("FR", 352, 0, 861),
+                                               ("RF", 356, 1, 857), ("RR", 228, 1, 865),
+                                               ("trial", 326, 1, 863)):
+                run = runs[name]
+                self.assertEqual((run["body"], run["retries"], run["publications"]),
+                                 (body, retries, 60))
+                self.assertEqual(run["total"], total + (60 if mode == "on" else 0))
+                self.assertEqual(run["total"], body + sum(run["charges"].values()))
+                self.assertEqual(run["charges"]["reset"], 3 if name == "trial" else 1)
+                self.assertIsNone(run["peak_ram"])
+                if mode == "on":
+                    self.assertEqual(run["minus_off"], 60)
+                for i, step in enumerate(run["steps"]):
+                    self.assertEqual(step["counts"], steps[i]["counts"])
+            self.assertEqual(steps[0]["counts"], dict(A=[1, 0, 1], B=[1, 0, 1]))
+            self.assertEqual(steps[4]["counts"], dict(A=[1, 0, 1], B=[1, 1, 0]))
+        for original, replay in zip(self.steps[:2], self.steps[8:]):
+            self.assertEqual(original["rows"], replay["rows"])
+        self.reject(self.steps[1]["rows"][0], "before", [10, 128, 1], "prior job state")
+
+    def test_no_shared_slot_lookahead_or_stale_reset(self):
+        self.reject(self.steps[1], "before", [2, 1], "prior preferences")
+        self.reject(self.steps[1], "after", [2, 2], "next preferences")
+        self.reject(self.steps[4], "selected", "FR", "selection")
+        self.reject(self.steps[4], "rows", self.runs["FR"]["steps"][4]["rows"], "prior job state")
+        self.reject(self.steps[7], "reset", [2, 1], "reset event")
+        self.reject(self.steps[8], "reset", None, "reset event")
+        self.reject(self.steps[8], "reset", [1, 2], "reset event")
+        self.reject(self.steps[8], "before", [2, 1], "prior preferences")
+        self.reject(self.steps[8], "selected", "FR", "selection")
+        self.reject(self.steps[9], "before", [True, 2], "prior preferences")
+        self.reject(self.runs["RF"]["steps"][1], "after", [1, 2], "next preferences")
+
+    def test_pinned_session_and_block_contract(self):
+        self.reject(self.doc, "basis", "proved", "cost basis")
+        self.reject(self.doc, "work", self.doc["work"][::-1], "pinned workload")
+        self.reject(self.runs["trial"], "steps", self.steps[:-1], "invocation count")
+        self.reject(self.steps[1], "id", 1, "invocation id")
+        self.reject(self.steps[0], "id", True, "invocation id")
+        for live, fuel in ((True, 2), (False, 1)):
+            self.reject(self.runs["trial"], "call", [self.doc["single"], live, fuel], "fresh single")
+        elf = bytearray.fromhex(self.doc["elf"])
+        elf[186] = 133
+        self.reject(self.doc, "elf", elf.hex(), "stale threshold")
+        self.doc["work"][0][1][0][0] += 1
+        with self.assertRaisesRegex(ValueError, "pinned workload"):
+            self.audit()
+
+    def test_veto_and_single_publication(self):
+        row = self.steps[2]["rows"][2]
+        self.assertEqual(row["before"], [8, 2, 1])
+        self.assertEqual([a[3] for a in row["attempts"]], [1, 0])
+        self.reject(row, "commit", row["commit"] * 2, "publication")
+        self.reject(row, "veto", False, "stale veto")
+        self.reject(row, "attempts", row["attempts"][:1], "private attempts")
+        self.reject(row, "commit", [["A", 9, "slide", 0, 0]], "publication")
+        row["attempts"][1][1][-1][0] = 8
+        with self.assertRaisesRegex(ValueError, "private attempts"):
+            self.audit()
+
+    def test_charges_cannot_disappear_at_reset_or_retry(self):
+        for i, key in ((0, "startup"), (1, "selection"), (2, "recovery"), (5, "reuse"),
+                       (8, "reset"), (9, "dispatch"), (9, "check")):
+            cost = self.steps[i]["instructions"]
+            changed = dict(cost, **{key: 0}, other=cost["other"] + cost[key])
+            self.reject(self.steps[i], "instructions", changed, key + " charge")
+        cost = self.steps[2]["instructions"]
+        self.reject(cost, "total", cost["total"] - 8, "instruction total")
+        self.reject(cost, "recovery", True, "recovery")
+        self.reject(self.steps[8]["instructions"], "cumulative", 89, "instruction prefix")
+        self.reject(self.steps[0]["instructions"], "monitor", 1, "monitor charge")
+        self.reject(self.doc["loads"]["on"]["runs"]["RR"]["steps"][9]["instructions"],
+                    "monitor", 0, "monitor charge")
+
+    def test_best_fixed_over_whole_prefix(self):
+        runs = self.audit()["loads"]["off"]["runs"]
+        trial = runs["trial"]["steps"]
+        self.assertEqual([s["minus_best"] for s in trial], [6, 8, 10, 12, 14, 12, 10, 8, 12, 10])
+        self.assertEqual(trial[0]["best_fixed"], ["RF"])
+        self.assertEqual(trial[2]["best_fixed"], ["FF", "RF"])
+        self.assertEqual(trial[7]["best_fixed"], ["FF", "FR"])
+        self.assertEqual(trial[7]["total"] - runs["FF"]["steps"][7]["total"], -2)
+        # Change one assigned overhead. Preserve ties and negative differences.
+        for saving in (10, 1):
+            cost = self.steps[-1]["instructions"]
+            for key in ("other", "total", "cumulative"):
+                cost[key] -= saving
+            self.assertEqual(self.audit()["loads"]["off"]["runs"]["trial"]["minus_best"],
+                             0 if saving == 10 else -1)
+
+    def test_persistent_bytes_alignment_and_shortfall(self):
+        for budget in (369, 370, 403, 404):
+            self.doc["sram"]["budget"] = budget
+            report = self.audit()
+            self.assertEqual(report["layout"]["flash_reserved"], 144)
+            for mode, reserved, gaps in (("off", 370, 0), ("on", 404, 2)):
+                load = report["loads"][mode]
+                self.assertEqual((load["preferences"], load["gaps"], load["reserved"]), (2, gaps, reserved))
+                self.assertEqual((load["remaining"], load["fits"]), (budget - reserved, budget >= reserved))
+        base = self.doc["windows"][1]
+        self.reject(self.doc, "preferences", [base, base + 1], "preferences allocation")
+        self.reject(self.doc, "preferences", [base + 1, base + 3], "preferences allocation")
+        self.reject(self.doc, "preferences", [base - 2, base], "overlapping")
+        self.reject(self.doc, "preferences", [base + 4, base + 6], "overlapping")
+        self.doc["loads"]["on"]["runs"]["RF"]["peak_ram"] = 405
+        self.assertFalse(self.audit()["loads"]["on"]["fits"])
+        self.doc["flash"]["budget"] = 143
+        self.assertFalse(self.audit()["loads"]["off"]["fits"])
+
+    def test_retention_cli(self):
+        cmd = [sys.executable, "-B", retention.__file__]
+        sample = subprocess.run([*cmd, "--sample"], capture_output=True, timeout=35, check=True)
+        self.assertLess(len(sample.stdout), footprint.MAX_INPUT)
+        result = subprocess.run(cmd, input=sample.stdout, capture_output=True, timeout=35, check=True)
+        self.assertEqual(json.loads(result.stdout), self.audit())
+        self.doc["sram"]["budget"] -= 1
+        result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), self.audit())
+        self.steps[8]["before"] = [2, 1]
+        result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"prior preferences", result.stderr)
 
 
 if __name__ == "__main__":
