@@ -1,10 +1,16 @@
 {
-  "milestone": "Minimum three-byte Wasm literals for every admitted closed sum",
-  "commit_title": "Prove Wasm sum folding fits three signed bytes and preserves prior outputs",
+  "milestone": "Independent hosted selection of supplied Wasm modules and VM fuel",
+  "commit_title": "Validate supplied Wasm bytes and fuel with proved fallback and minimum size",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wide_monitor_sound": "AxiomProofs.Recompile.Wasm.Wide.monitor_sound",
+    "wide_accepts_spec": "AxiomProofs.Recompile.Wasm.Wide.accepts_spec",
+    "wide_accepts_iff": "AxiomProofs.Recompile.Wasm.Wide.accepts_iff",
+    "wide_select_preserves": "AxiomProofs.Recompile.Wasm.Wide.select_preserves",
+    "wide_select_recompile": "AxiomProofs.Recompile.Wasm.Wide.select_recompile",
+    "wide_select_minimum": "AxiomProofs.Recompile.Wasm.Wide.select_minimum",
     "wide_sum_bound": "AxiomProofs.Recompile.Wasm.Wide.sum_bound",
     "wide_read_triple": "AxiomProofs.Recompile.Wasm.Wide.read_triple",
     "wide_encode_feasible": "AxiomProofs.Recompile.Wasm.Wide.encode_feasible",
@@ -87,6 +93,18 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "selection_bounds": {
+    "scope": "Fix c with permission and unobserved steps and a reference with Wide.monitor c ref = some (v,k). Compare every (module, VM fuel) with the same successful monitor result under c.",
+    "metric": "complete module bytes",
+    "U": "34 if -64 <= v <= 63 else 35 if -8192 <= v <= 8191 else 36",
+    "L": "34 if -64 <= v <= 63 else 35 if -8192 <= v <= 8191 else 36",
+    "gap": 0, "status": "proved unique feasible optimum for the incumbent proposal, including ties",
+    "witness": "Wide.recompile output with k + 1 VM fuel, passed through Wide.select",
+    "search_budget": "One supplied candidate, at most two bounded lifts and two VM replays for selection. Structural lower bound.",
+    "evidence": ["wide_select_minimum", "wide_select_recompile", "wide_accepts_iff", "wide_encode_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileWasmSelect.md",
+    "unknown": ["engine correctness", "host validation time", "memory", "energy", "area"]
+  },
   "wide_wasm_bounds": {
     "scope": "All modules with Recompile.Wasm.Wide.run b = some v for fixed v in [-1048576,1048575]. Same envelope as wasm_bounds plus canonical standalone three-byte immediates.",
     "metric": "complete module bytes",
@@ -122,6 +140,16 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "selection": {
+      "entry": "Recompile.Wasm.Wide.select",
+      "monitor": "Recompile.Wasm.Wide.monitor",
+      "format": "wide_wasm, fresh entry only, original review replay unchanged",
+      "max_reference_bytes": 155, "max_candidate_bytes": 36,
+      "acceptance": "Permission, unobserved steps, strict byte decrease and two successful replays with identical signed value and spare VM fuel.",
+      "resources": "Same stack and magnitude checks at every VM boundary. Source fuel 2 * adds + 1 + k, accepted fuel 1 + k. No engine fuel claim.",
+      "fallback": "Keep reference bytes and fuel on any refusal. Monitor refusal still blocks execution. Arbitrary proposals need not reach minimum.",
+      "evidence": ["wide_monitor_sound", "wide_accepts_spec", "wide_accepts_iff", "wide_select_preserves"]
+    },
     "review": {
       "entry": "Recompile.Review.scan",
       "version": 1, "inputs": "Finite synthetic batches only, in delivery order. Start empty and retain immutable context and batch boundaries.",
@@ -179,6 +207,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileWasmSelect.md, two orders and both signs, Node v26.13.1", "caps": [99,100,127,149,150], "slots": [1,2,3], "fuel": [4,5,8], "offered": [0,1,3,4,5], "bounded_cases": 900, "passed": 900, "value_only_accepts": 900, "selected": 40, "reference_refusals": 700, "fuel_mismatches_after_reference_success": 160, "before_bytes": 42, "selected_bytes": 35},
     {"fixture": "RecompileWasmWide.md, Node v26.13.1", "sources": 244, "passed": 244, "retained": 208, "newly_folded": 36, "input_bytes": 10139, "output_bytes": 8501, "newly_folded_input_bytes": 1496, "newly_folded_output_bytes": 1296, "additional_chain_results": [-253952,253921], "literal_controls": 11, "valid_outside_subset": 4, "invalid": 6},
     {"fixture": "Synthetic replay oracle, 6 event variants, length 4, 5 cuts", "bounded_cases": 6480, "passed": 6480},
     {"fixture": "RecompileReplay.md, 7 rounds, Node v26.13.1", "unique_events": 7, "full_json_bytes": 3542, "open_detail_json_bytes": 1632, "all_detail_json_bytes": 2077, "cold_open_extra_bytes": 58, "fallback_rounds": 1, "wasm_probe_success": [false,true,false]},
@@ -194,6 +223,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmSelect",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmSelect.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmSelect.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmSelect.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasmSelect.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasmSelect.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmWide",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmWide.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmWide.lean",
@@ -224,7 +258,7 @@
     ]
   },
   "next": [
-    "Check supplied Wasm output bytes and translated fuel independently, with reference fallback for a wrong result, permission, budget or peak. Keep review replay pinned.",
+    "Bound hosted validation work for Wide.select in decoded instructions and operand-stack inspections. Keep review replay pinned.",
     "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]
