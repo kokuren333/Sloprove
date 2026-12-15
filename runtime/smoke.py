@@ -19,6 +19,70 @@ def check(ok, why):
         raise RuntimeError(why)
 
 
+def console_trace(cmd, cases):
+    data = "".join(keys for keys, _, _ in cases) + "q"
+    trace = sp.check_output(cmd, input=data.encode("ascii"), timeout=12).decode()
+    print(trace, end="")
+    lines = trace.split("> ")
+    check("PASS\n" in lines[0] and lines[-1] == "bye\n", "console did not exit")
+    check(len(lines) == len(cases) + 2, "missing or extra command response")
+    costs = []
+    for line, (keys, result, state) in zip(lines[1:-1], cases):
+        active, staged, undo = state
+        if result is None:
+            vetoes = int(keys in ("v", "V"))
+            result = f"{keys} checksum=4320 vetoes={vetoes} low={12*active} commits=32"
+        expected = f"{result} active={active} staged={staged} undo={undo}"
+        reply, _, retired = line.rstrip("\n").partition(" retired=")
+        check(reply == expected and retired.isdecimal() and int(retired) > 0,
+              f"after {keys!r} expected {expected!r}, got {line!r}")
+        costs.append(int(retired))
+    return costs
+
+
+def test_console(cmd):
+    empty, ready = (0, 0, 0), (0, 1, 0)
+    enabled, disabled, restored = (1, 1, 1), (0, 1, 1), (1, 1, 0)
+    add = "a v1 COUNT_LT 7\n"
+    wrong = "a v1 COUNT_LT 6\n"
+    controls = [
+        ("?", "unknown", empty), ("+", "refused", empty), ("r", "refused", empty),
+        (wrong, "refused", empty), ("a v2 COUNT_LT 7\n", "refused", empty),
+        ("a v1 COUNT_LE 7\n", "refused", empty), ("a v1 COUNT_LT\n", "refused", empty),
+        (add[:-1] + "\0\n", "refused", empty),
+        (add[:-1] + "x"*256 + "+hq\n", "refused", empty),
+        ("b", None, empty), (add.replace("\n", "\r"), "staged", ready),
+        ("+", "monitor on", enabled), ("+", "refused", enabled), ("h", None, enabled),
+        ("-", "monitor off", disabled), ("-", "refused", disabled), ("v", None, disabled),
+        (wrong, "refused", disabled),
+        ("r", "monitor on", restored), ("r", "refused", restored),
+        ("-", "monitor off", disabled), ("+", "monitor on", enabled),
+        ("r", "monitor off", ready), ("h", None, ready),
+    ]
+    costs = console_trace(cmd, controls)
+    by_case = dict(zip(controls, costs))
+    check(by_case["h", None, enabled] < by_case["b", None, empty], "console cost regression")
+
+    # Replay the same work from cold boot, including a failed probe with
+    # an undo point, reuse after rejection, and a veto in the alert window.
+    totals = []
+    for run_key, retry_key in (("h", "v"), ("f", "V")):
+        cases = [
+            (run_key, None, empty), (add, "staged", ready), (run_key, None, ready),
+            ("+", "monitor on", enabled), (run_key, None, enabled),
+            ("-", "monitor off", disabled), (run_key, None, disabled),
+            ("!", "trial failed", disabled), (run_key, None, disabled),
+            ("r", "monitor on", restored), (run_key, None, restored),
+            (wrong, "refused", restored), (run_key, None, restored),
+            (retry_key, None, restored), (run_key, None, restored),
+        ]
+        costs = console_trace(cmd, cases)
+        overhead = sum(cost for (_, result, _), cost in zip(cases, costs) if result is not None)
+        totals.append(sum(costs))
+        print(run_key, "lifecycle controls", overhead, "total", totals[-1])
+    print("adaptive minus fixed", totals[0] - totals[1])
+
+
 def test(console=False, interactive=False):
     if not Path(".lake/build/lib/lean/AxiomProofs/RecompileRV64.olean").exists():
         run("lake", "build", "AxiomProofs.RecompileRV64", timeout=480)
@@ -29,7 +93,7 @@ def test(console=False, interactive=False):
     check(m, report)
     blocks = [bytes(ast.literal_eval(group)) for group in m.groups()]
     check(blocks == [bytes.fromhex("930570003325b500"), bytes.fromhex("13257500")], "unexpected plan")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir="runtime") as tmp:
         base = Path(tmp)
         asm, elf, flat = [base / s for s in ("ops.S", "guest.elf", "image.bin")]
         asm.write_text(".text\n" + "".join(
@@ -62,12 +126,7 @@ def test(console=False, interactive=False):
             sp.run(cmd, check=True)
             return
         if console:
-            trace = sp.check_output(cmd, input=b"?b+h-vq", timeout=12).decode()
-            print(trace, end="")
-            check("unknown" in trace and trace.endswith("bye\n"), "console did not exit")
-            rows = re.findall(r"> ([bhv]) retired=(\d+) checksum=4320 vetoes=(\d) low=(\d+)", trace)
-            check([(c,v,n) for c,_,v,n in rows] == [("b","0","0"),("h","0","12"),("v","1","0")], "console mismatch")
-            check(int(rows[1][1]) < int(rows[0][1]), "console cost regression")
+            test_console(cmd)
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)

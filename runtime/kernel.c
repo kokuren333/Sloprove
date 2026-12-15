@@ -1,5 +1,5 @@
-/* Single hart, fixed trusted tasks. Only an index into an immutable plan
-   table may change. No writable code, loader, allocator or guest network. */
+/* Single hart, fixed trusted tasks. Plans select only linked functions.
+   No loader, allocator or guest network. */
 typedef unsigned long U;
 typedef long (*Op)(long);
 extern long original(long), compact(long);
@@ -43,6 +43,14 @@ static void init(Job *j) {
 static int eligible(unsigned hint, unsigned live, unsigned fuel) {
     return hint==1 && !live && fuel>=2;
 }
+#ifdef CONSOLE
+/* The only nonzero monitor ID denotes the checked COUNT_LT 7 block.
+   Zero is also a valid undo target, so keep a separate validity bit. */
+static struct {
+    unsigned char staged, active, previous, can_revert;
+} monitor;
+static unsigned low_events;
+#endif
 static void turn(Job *j, unsigned hint, int veto) {
     if(j->visits<3) ++j->visits;
     if(j->visits==3 && j->op==original && eligible(hint,0,2) && !j->vetoes) {
@@ -55,36 +63,42 @@ static void turn(Job *j, unsigned hint, int veto) {
     /* Private staging; discard before committing a vetoed batch. */
     if(veto || total!=135) {
         require(f==compact);
+#ifdef CONSOLE
+        if(veto) require(16-j->commits==(monitor.active ? 1u : 11u));
+#endif
         ++j->vetoes;
         j->op=original;
         total=0;
         for(long x=-128;x<128;++x) total+=original(x);
         require(total==135);
     }
+#ifdef CONSOLE
+    /* Only the accepted attempt observes the pre-commit credit. */
+    if(monitor.active) low_events+=compact(16-j->commits);
+#endif
     j->checksum+=total;
     ++j->commits;
 }
 static Job jobs[2];
-#ifdef CONSOLE
-static Op low_credit;
-static unsigned low_events;
-#endif
 __attribute__((noinline)) static U run(unsigned hint, int rollback) {
     U t=counter();
     for(unsigned i=0;i<2;i++) {
         init(&jobs[i]);
         if(hint==3) jobs[i].op=compact; /* fixed best from the start */
     }
+    unsigned veto_turn=10;
 #ifdef CONSOLE
     low_events=0;
+    /* Veto at credit 1 while monitoring so a duplicate effect is visible. */
+    if(monitor.active) veto_turn=30;
 #endif
     for(unsigned i=0;i<32;i++) {
-#ifdef CONSOLE
-        if(low_credit) low_events+=low_credit(16-jobs[i&1].commits);
-#endif
-        turn(&jobs[i&1],hint,rollback && i==10);
+        turn(&jobs[i&1],hint,rollback && i==veto_turn);
     }
     U elapsed=counter()-t;
+#ifdef CONSOLE
+    require(low_events==(monitor.active ? 12u : 0u));
+#endif
     for(unsigned i=0;i<2;i++) {
         Job *j=&jobs[i];
         require(j->commits==16 && j->checksum==2160);
@@ -95,26 +109,91 @@ __attribute__((noinline)) static U run(unsigned hint, int rollback) {
     return elapsed;
 }
 #ifdef CONSOLE
-/* Local diagnostic console only. No shell, memory addresses or code upload.
-   Every command triggers at most one fixed test batch. */
-static void console(void) {
+/* Only called between runs. Trial calls have no scheduler effects.
+   A failed trial leaves both the active and undo slots untouched. */
+static const char *change_monitor(unsigned char cmd) {
+    unsigned char next;
+    if(cmd=='r') {
+        if(!monitor.can_revert) return "refused";
+        next=monitor.previous;
+    } else if(cmd=='-') {
+        next=0;
+    } else {
+        if(!monitor.staged) return "refused";
+        next=monitor.staged;
+    }
+    if(next==monitor.active) return "refused";
+    if(next) {
+        if(!eligible(next,0,2)) return "refused";
+        long below=compact(6), edge=compact(7);
+        if(cmd=='!') edge=1; /* simulate a failed activation probe */
+        if(below!=1 || edge!=0) return "trial failed";
+    }
+    monitor.previous=monitor.active;
+    monitor.can_revert=cmd!='r';
+    monitor.active=next;
+    return next ? "monitor on" : "monitor off";
+}
+
+/* Charge command handling, excluding the wait for each UART byte. */
+static unsigned char receive(void) {
     volatile unsigned char *uart=(void *)0x10000000;
-    say("b base / h hot / v veto / + monitor on / - off / q quit\n");
+    while (!(uart[5] & 1)) {}
+    return uart[0];
+}
+static const char *stage_monitor(U *start) {
+    static const char suffix[]=" v1 COUNT_LT 7";
+    unsigned pos=0;
+    for(;;) {
+        U wait=counter();
+        unsigned char c=receive();
+        *start+=counter()-wait;
+        if(c=='\r' || c=='\n') {
+            int valid=pos==sizeof suffix-1;
+            if(valid) monitor.staged=1;
+            return valid ? "staged" : "refused";
+        }
+        /* Saturate on mismatch and consume the whole line, including
+           command-looking suffixes. No proposal bytes are retained. */
+        if(pos<sizeof suffix-1 && c==suffix[pos]) ++pos;
+        else pos=sizeof suffix;
+    }
+}
+static void console(void) {
+    say("b base / h hot / f fixed / v,V veto hot,fixed / q quit\n"
+        "a v1 COUNT_LT 7 + Enter / + enable / - disable / r revert / ! fail trial\n");
     for (;;) {
         say("> ");
-        while (!(uart[5] & 1)) {}
-        unsigned char cmd=uart[0];
+        unsigned char cmd=receive();
+        U start=counter();
+        const char *result=0;
         if (cmd=='q') { say("bye\n"); finish(0x5555); }
-        else if (cmd=='+') { low_credit=compact; say("monitor on\n"); }
-        else if (cmd=='-') { low_credit=0; say("monitor off\n"); }
-        else if (cmd=='b'  || cmd=='h' || cmd=='v') {
-            U retired=run(cmd!='b',cmd=='v');
-            put(cmd); say(" retired="); num(retired);
+        if(cmd=='\r' || cmd=='\n') continue;
+        if(cmd=='a') {
+            result=stage_monitor(&start);
+        } else if(cmd=='+' || cmd=='-' || cmd=='r' || cmd=='!') {
+            result=change_monitor(cmd);
+        } else if(cmd=='b' || cmd=='h' || cmd=='v' || cmd=='f' || cmd=='V') {
+            unsigned plan=cmd=='b' ? 0 : (cmd=='f' || cmd=='V' ? 3 : 1);
+            run(plan,cmd=='v' || cmd=='V');
+        } else {
+            result="unknown";
+        }
+        U cost=counter()-start;
+        if(result) {
+            say(result);
+        } else {
+            put(cmd);
             say(" checksum="); num(jobs[0].checksum+jobs[1].checksum);
             say(" vetoes="); num(jobs[0].vetoes);
             say(" low="); num(low_events);
-            put('\n');
-        } else say("unknown\n");
+            say(" commits="); num(jobs[0].commits+jobs[1].commits);
+        }
+        say(" active="); num(monitor.active);
+        say(" staged="); num(monitor.staged);
+        say(" undo="); num(monitor.can_revert);
+        say(" retired="); num(cost);
+        put('\n');
     }
 }
 #endif
