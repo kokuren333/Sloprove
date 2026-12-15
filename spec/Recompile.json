@@ -1,10 +1,29 @@
 {
-  "milestone": "Reuse verified hosted admission with exact invalidation, fresh rollback and tight payload bounds",
-  "commit_title": "Verify hosted preflight reuse and the tight 458-bit payload ceiling",
+  "milestone": "Lift signed clamps and minimize Wasm bytes under exact operand ceilings",
+  "commit_title": "Verify signed clamp lifting and stack-constrained Wasm reordering",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "clamp_value_eq": "AxiomProofs.Recompile.Clamp.value_eq",
+    "clamp_compile_source": "AxiomProofs.Recompile.Clamp.compile_source",
+    "clamp_execute_vm": "AxiomProofs.Recompile.Clamp.execute_vm",
+    "clamp_run_bits": "AxiomProofs.Recompile.Clamp.run_bits",
+    "clamp_bits_size": "AxiomProofs.Recompile.Clamp.bits_size",
+    "clamp_fromBits_iff": "AxiomProofs.Recompile.Clamp.fromBits_iff",
+    "clamp_costs": "AxiomProofs.Recompile.Clamp.costs",
+    "clamp_lift_emit": "AxiomProofs.Recompile.Clamp.lift_emit",
+    "clamp_lift_iff": "AxiomProofs.Recompile.Clamp.lift_iff",
+    "clamp_eval_tree": "AxiomProofs.Recompile.Clamp.eval_tree",
+    "clamp_depth_sufficient": "AxiomProofs.Recompile.Clamp.depth_sufficient",
+    "clamp_execute_iff": "AxiomProofs.Recompile.Clamp.execute_iff",
+    "clamp_run_emit": "AxiomProofs.Recompile.Clamp.run_emit",
+    "clamp_identify": "AxiomProofs.Recompile.Clamp.identify",
+    "clamp_check_iff": "AxiomProofs.Recompile.Clamp.check_iff",
+    "clamp_recompile_iff": "AxiomProofs.Recompile.Clamp.recompile_iff",
+    "clamp_minimum": "AxiomProofs.Recompile.Clamp.minimum",
+    "clamp_recompile_sound": "AxiomProofs.Recompile.Clamp.recompile_sound",
+    "clamp_on_frontier": "AxiomProofs.Recompile.Clamp.on_frontier",
     "reuse_cold_eq": "AxiomProofs.Recompile.Hosted.Reuse.cold_eq",
     "reuse_entry_spec": "AxiomProofs.Recompile.Hosted.Reuse.entry_spec",
     "reuse_hit_iff": "AxiomProofs.Recompile.Hosted.Reuse.hit_iff",
@@ -242,6 +261,19 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "clamp_bounds": {
+    "scope": "Each fixed signed clamp, all equivalent canonical nested, eager and reordered modules at the same operand cap",
+    "metric": "Complete Wasm bytes minimized, then peak operand slots on ties",
+    "status": "Proved optimum within three schedules for eligible sources",
+    "cap_0_1": "infeasible",
+    "cap_2_3": {"U": 57, "L": 57, "gap": 0, "slots": 2},
+    "cap_at_least_4": {"U": 51, "L": 51, "gap": 0, "slots": 4},
+    "baseline": "Nested 57 bytes / 2 slots, eager 51 / 5, reordered 51 / 4",
+    "search_budget": "One bounded lift, closed-form choice across three schedules, exact reserialization",
+    "evidence": ["clamp_costs", "clamp_execute_iff", "clamp_identify", "clamp_minimum", "clamp_on_frontier"],
+    "reproduce": "targeted_checks.passed and RecompileClamp.md",
+    "unknown": ["unrestricted Wasm minimum", "VM minimum", "physical memory", "latency", "energy", "area"]
+  },
   "reuse_bounds": {
     "scope": "One in-memory hosted Entry, all accepted Neural twin and merged v0 jobs",
     "metric": "Least uniform ceiling on the sum of retained artifact lengths in encoded bits",
@@ -477,6 +509,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "clamp": {
+      "entry": "Recompile.Clamp.recompile",
+      "inputs": "Owned f(i32) -> i32 modules up to 57 bytes. Strict -64 <= lo < hi <= 63. Reject over-cap source, unsupported bytes and out-of-range host calls.",
+      "vm": "Canonical v0 up to 309 bits. Fresh empty stack, one Int input, maxStack >= 5, 11+k fuel, k spare. No engine fuel translation.",
+      "observation": "Exact signed result on all i32 inputs. Pure total arms only. Lifted tree semantics, no timing, step trace, engine proof or execution authority.",
+      "evidence": ["clamp_fromBits_iff", "clamp_lift_iff", "clamp_check_iff", "clamp_recompile_iff", "clamp_recompile_sound"]
+    },
     "reuse": {
       "entry": "Recompile.Hosted.Reuse.run",
       "inputs": "Hosted exact twins only. Match policy, integer input, both v0 streams and fuel. Keep only an internally certified replacement. Fallback and refusal clear the slot.",
@@ -647,6 +686,12 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileClamp.md, Node v26.13.1, 21 intervals x 260 signed inputs",
+      "bounded_cases": 5460, "passed": 5460, "engine_calls_against_oracle": 16380,
+      "nested_bytes": 1197, "reordered_bytes": 1071, "wrapping_subtraction_errors": 30,
+      "vm_rejected": 7, "wasm_rejected": 11, "engine_valid_outside_grammar": 5
+    },
+    {
       "fixture": "RecompileReuse.md, Node v26.13.1, four owned streams x 18 changes x five calls",
       "bounded_cases": 360, "passed": 360, "hits": 149, "refused": 58, "reference": 68, "committed": 153, "retried": 81,
       "fresh": {"decoder_attempts": 6720, "simulated_steps": 8862},
@@ -707,6 +752,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileClamp",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileClamp.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileClamp.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileClamp.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileClamp.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileClamp.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileReuse",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileReuse.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileReuse.lean",
@@ -811,10 +861,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Hosted reuse matches fresh dispatch and the payload bounds meet. Lookup costs remain unknown. Rotate to portable branching with final-byte replay.",
+  "switch": "Clamp byte bounds meet under each feasible slot cap and all three schedules passed engine replay. Rotate to offline harness quality and cost.",
   "next": [
-    "Lift and optimize a bounded two-threshold integer clamp through shared IR and Wasm. Check signed endpoints, eager intermediate peaks, wrong branches and actual engine outputs.",
-    "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
+    "Compare full and compact review on held-out synthetic cases with rare edits, detail failures and ambiguity. Track actual tokens if available, latency, quality and lifecycle break-even separately.",
+    "Then rotate to a synthetic Neural transformation with a finite-precision boundary and a hosted rollback check.",
     "Revisit hosted reuse only with whole-call measurements including lookup, validation, fallback, veto frequency and churn."
   ]
 }
