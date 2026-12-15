@@ -1,24 +1,75 @@
-# Measure RV64 cold and warm instruction costs with rollback in isolated QEMU
+# Check Lean cold publication and distinguish initialization markers for PR 24
 
-2026-12-15 · [日本語の判定書](os-evaluation.ja.md) · [Lean fixture](RV64Evaluation.lean) · [Offline replay](rv64-evaluation.py)
+2026-12-15 · [日本語の判定書](pr/publication.ja.md) · [Independent test](pr/publication.py)
 
-Reviewed the preliminary comparison, the local research notes and the RV64 contract before editing. Independently checked the following primary sources.
+Reviewed the preliminary comparison and local research notes before editing.
+Two primary references changed the test design.
 
-- [RISC-V Integer ISA v2.1 §§1.1.4.1–2](https://docs.riscv.org/reference/isa/unpriv/rv32.html) defines signed SLT and SLTI, including sign extension of the immediate. [RV64I §3.1.2](https://docs.riscv.org/reference/isa/unpriv/rv64.html) specifies the sign-extended i32 register convention. Load inputs with LW and compare both 64-bit registers. At x=7 a valid SLTI with immediate 8 produces 1. Reject it by regenerating the entire offer from the original pair.
-- [QEMU TCG plugins, Instructions](https://www.qemu.org/docs/master/devel/tcg-plugins.html) describes callbacks before completion and translations that may never run. The ISA determines values while these events alone cannot establish completion. Reject translation counts. Compare the guest's final records, cursor and minstret deltas with independent expectations. [TCG icount](https://www.qemu.org/docs/master/devel/tcg-icount.html) counts instructions without cycle accuracy. Keep elapsed host costs separate.
+- [Lean 4.36.0 object.cpp](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/runtime/object.cpp)
+  locks and rereads state in `lean_usize_once_cold` and `lean_obj_once_cold`.
+  The latter marks the result persistent before publishing state 1. Call
+  the cold functions twice directly to exercise the already published case.
+  A second call via the inline wrapper could skip this path entirely.
+- [C++ draft §32.6.7.2](https://eel.is/c%2B%2Bdraft/thread.once.callonce)
+  orders active calls and permits exceptional executions before the sole
+  returning active call. Passive executions observe its completion. Count
+  callbacks even for equal results. This contract supplies no retry rule for
+  a Lean module returning an IO error. Test the module entry separately.
+- [Lean 4.36.0 EmitC](https://raw.githubusercontent.com/leanprover/lean4/v4.36.0/src/Lean/Compiler/LCNF/EmitC.lean)
+  emits `lean_io_mark_end_initialization` before the first result check.
+  Track end, success test and actual dispatch as distinct events.
 
-## Release decision and experiment
+## PR 24 remains open
 
-Hold both OS releases. Public branch lookup found no `runtime/sloprove`. The supplied `c42b5d6` is unconfirmed. Checked public `product/sloprove` at `ae953187c1630d59941ff18e5390d70be3257842`, its evidence and seven commits since `784b88f`. The RV64 source blob matches Marketing `aa411ae`. No OS boot and recovery result was established there. These tests use the independent Marketing checkout.
+Public head `8582fab2beec6e7cccde46a5456be878c78b0bd6` retained all 485
+lines of `tests/SessionRV64Boundary.lean` from base
+`0660c88cf34e251d14f93e3826314a8765c17309`. The 45 appended lines match
+the earlier submission. Conflict cleanup is confirmed. The runtime link
+is still missing. In draft #1 at `58046ee2e38b46b333ffb008da48e09724dffb9f`,
+`kernel/rv64/limited.c` requires state zero on cold entry. A second cold
+call would halt. In `boot.c` the normal path checks success before marking
+end and the LIMITED build omits the marker. These are source observations.
 
-- `LEAN_PATH=.lake/build/lib/lean lean -DwarningAsError=true --run marketing/RV64Evaluation.lean` passed on Lean 4.36.0. Typed Mask through VM encoding and lifting gave the exact 8-byte pair and 4-byte single with budgets 2 and 1. Six signed inputs agreed. Only proposal 3 of 6 matched. Live scratch kept the pair, low fuel and malformed input refused execution, unknown and wrong offers fell back to deterministic selection. Both length controls failed admission as expected.
-- `python3 -I -B marketing/rv64-evaluation.py` passed twice with Python 3.14.4 and QEMU 10.2.1 after correcting a backward JAL encoding that caused an initial timeout. Across 42 boots all 1,740 committed records, final cursors and counter intervals matched. Fourteen injected failures recovered from the original input before committing, with the pair retained on the warm pass.
-- After six profiling calls the zero-model path tied at 16 further calls (223 instructions each), then used 232 versus 233 at 17. Warm reuse used 11 versus 12 at one call. At 48 the fault path used 565 versus 543 cold and tied warm. Dispatch, checks, recording and retries are included in the guest interval. Code grew from 200 to 296 bytes at 48. The largest record area used 1,664 bytes within 32 MiB guest RAM. The two shared Lean and validation runs took 593,980 and 618,831 microseconds. Replay including startup and readback ranged from 34,158 to 48,745 microseconds. No end-to-end speed conclusion.
-- A separate repeat matched all 21 rows and code sizes in the Japanese report. `git diff --check -- marketing`, relative links and the title check passed. Existing proofs concern the restricted block semantics. Fixed guest code, caller, host glue, counters and single-slot recovery are empirical. No OS scheduler, persisted cache, general fault handling, LLM run, full verification gate or publication. The Wasm demo is unchanged.
+- `timeout 60s python3 -I -B marketing/pr/publication.py` passed on Linux
+  x86_64 with the pinned Lean shared library, Python 3.14.4 and Clang 23.1.1.
+  Both APIs called the initializer once with state 0 and lock 1. Each return
+  showed state 1, lock 0 and word 7. Four split-token controls forced duplicate
+  callbacks. Two escaped return-only comparison. These controls lose the
+  first publication by consulting a fresh cell. No lock implementation
+  was modified. The second internal load and concurrent contention were
+  not observed.
+- Clang folded the actual C main emitted for our RV64 fixture with two
+  injected result values. Both paths marked end before testing success.
+  Only success reached the body. The failure branch returned 1. This was
+  static inspection with stand-ins, without executing a guest or PR code.
+- `python3 -I -B marketing/rv64-evaluation.py` passed all 21 independent
+  QEMU cases again. The [release assessment](os-evaluation.ja.md) now
+  separates those runs from published Runtime `6306d11` and Product
+  `44bbb40`. Summing Runtime's four cost rows gives 541,256 adaptive versus
+  531,662 fixed compact. Hold release. No sibling code run, model evaluation,
+  full gate or publication.
+- `git diff --check -- marketing`, the title format, whitespace in the new
+  files and 20 local documentation links passed.
 
-**Runtime handoff.** Replay the six inputs at 16, 17 and 48 additional calls in a published isolated boot with bounded cooperative scheduling. Record selected entry, actual completed calls, one commit per input, invalidation after a veto, peak RAM and full baseline versus optimized costs. Product should pin that revision and include image size and host checks in its launcher report. After integration, use the existing RV64.Link caller contract for a second workload.
+**Runtime handoff.** Pin the linked target and entry flags. For a shared
+cell capture both callers' lock, post-lock read, publication and release
+with an equal-value missing-recheck control. Record marker and dispatch
+on fresh failed and successful boots separately. #28 at
+`6b52271c71ba58d313945661bf9d9a9075ba3ec7` on the same base now adds
+`tests/SessionRV64Allocation.lean` separately. Actual invalid allocation
+and boxed heartbeat comparisons remain pending.
 
 ## Earlier evaluations retained
+
+2026-12-15 · [RV64](os-evaluation.ja.md) at `744b7d6` used
+[typed Mask, VM and RV64](RV64Evaluation.lean) with signed inputs, live
+scratch, low fuel and malformed or wrong offers. One of six offers matched.
+The [offline replay](rv64-evaluation.py) matched 1,740 records over 42
+boots with 14 recoveries. Against the pair, six profiling calls plus 16
+more tied cold, 17 won by one instruction. Warm reuse saved one per call.
+At 48 the fault path cost 565 versus 543 cold and tied warm. The proof
+covers restricted block semantics. The caller, emulator, recovery and
+timing remain empirical. The [Wasm demo](wasm-evaluation.sh) is unchanged.
 
 2026-12-15 · [Crossing](retro-harness-evaluation.ja.md) at `aa411ae` used a fourth move to distinguish three revisions. Pairwise agreement missed 5 of 35 stale pairs, expected positions missed none. The earlier saved-route check found 13 walls breaking a route to cell 63 without changing distance. The rule replay appendix retains the 484-case sweep. No engine or human trial.
 
