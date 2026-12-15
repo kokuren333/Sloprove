@@ -13,6 +13,7 @@ import zlib
 import bridge
 import export
 from rv64 import compare as rv
+from rv64 import footprint
 
 
 # Transparent white, red, green and blue. Preserve the RGB under alpha zero.
@@ -485,6 +486,162 @@ class ThresholdChecks(unittest.TestCase):
         for raw in (b'{"base":0,"base":1}', b" " * (rv.MAX_BYTES + 1),
                     sample.stdout.replace(b'"hit":true', b'"hit":false', 1)):
             result = subprocess.run(cmd, input=raw, capture_output=True, timeout=35)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+
+class FootprintChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blocks = rv.lean_blocks()
+
+    def test_resident_boundary(self):
+        doc = dict(footprint.sample(self.blocks), budget=32, loads=None)
+        report = footprint.audit(doc, self.blocks)
+        self.assertIsNone(report["loads"])
+        self.assertEqual(report["layout"], dict(
+            elf_bytes=132, base=0x80000000, initialized=12, zero_fill=20, writable_zero=0,
+            gaps=0, resident=32, remaining=0, pair_file=120, single_file=128))
+        with self.assertRaisesRegex(ValueError, "resident budget"):
+            footprint.audit(dict(doc, budget=31), self.blocks)
+        elf = bytes.fromhex(doc["elf"])
+        padded = elf.ljust(footprint.MAX_ELF, b"\0")
+        layout = footprint.audit(dict(doc, elf=padded.hex()), self.blocks)["layout"]
+        self.assertEqual(layout, dict(report["layout"], elf_bytes=262144))
+        with self.assertRaisesRegex(ValueError, "ELF hex length"):
+            footprint.audit(dict(doc, elf=padded.hex() + "00"), self.blocks)
+
+    def test_reject_bad_placement_and_bytes(self):
+        doc = footprint.sample(self.blocks)
+        elf = bytes.fromhex(doc["elf"])
+        for offset, fmt, value, error in (
+            (4, "B", 1, "header"), (5, "B", 2, "header"), (18, "H", 62, "header"),
+            (48, "I", 1, "header"), (56, "H", 33, "table"), (32, "Q", 80, "table"),
+            (64, "I", 2, "unsupported"), (68, "I", 4, "executable"),
+            (88, "Q", 0, "unsupported"), (96, "Q", 11, "executable"),
+            (104, "Q", 11, "bounds"), (104, "Q", (1 << 64) - 1, "bounds"),
+            (112, "Q", 3, "segment alignment"), (112, "Q", 16, "segment alignment"),
+            (122, "B", 128, "stale threshold"), (130, "B", 133, "stale threshold"),
+        ):
+            changed = bytearray(elf)
+            struct.pack_into("<" + fmt, changed, offset, value)
+            with self.subTest(offset=offset, value=value), self.assertRaisesRegex(ValueError, error):
+                footprint.audit(dict(doc, elf=changed.hex()), self.blocks)
+        for change, error in (
+            (dict(elf=elf[:-1].hex()), "segment bounds"),
+            (dict(single=doc["single"] + 2), "instruction alignment"),
+            (dict(pair=doc["pair"] + 4), "ADDI"),
+            (dict(single=doc["single"] + 4), "executable"),
+            (dict(pair=False), "address"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                footprint.audit(dict(doc, **change), self.blocks)
+
+    def test_split_layout_and_stack(self):
+        # Separate executable loads and a writable stack. File data is in reverse PC order.
+        start = 0x1000
+        header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 243, 1,
+                             start, 64, 0, 0, 64, 56, 3, 0, 0, 0)
+
+        def segment(pc, offset, length, size, flags):
+            return struct.pack("<IIQQQQQQ", 1, flags, offset, pc, pc, length, size, 4)
+
+        first = segment(start, 236, 8, 8, 5)
+        second = segment(start + 16, 232, 4, 4, 5)
+        stack = segment(start + 32, 244, 0, 16, 6)
+        code = self.blocks[1] + self.blocks[0]
+        doc = dict(footprint.sample(self.blocks), pair=start, single=start + 16, budget=56,
+                   elf=(header + first + second + stack + code).hex())
+        for load in doc["loads"].values():
+            load.update(stack_in_elf=16, stack_extra=0)
+        report = footprint.audit(doc, self.blocks)
+        self.assertEqual(report["layout"], dict(
+            elf_bytes=244, base=start, initialized=12, zero_fill=16, writable_zero=16,
+            gaps=20, resident=48, remaining=8, pair_file=236, single_file=232))
+        self.assertEqual(report["loads"]["on"]["remaining"], 0)
+        with self.assertRaisesRegex(ValueError, "on reservation"):
+            footprint.audit(dict(doc, budget=55), self.blocks)
+        for bad, error in ((first, "overlap"), (segment(start + 16, 232, 4, 4, 4), "executable")):
+            with self.assertRaisesRegex(ValueError, error):
+                footprint.audit(dict(doc, elf=(header + first + bad + stack + code).hex()), self.blocks)
+
+    def test_linker_padding(self):
+        # Replay the program header sizes from LLD with the property note
+        # after or before a 64-byte BSS. No linker or saved ELF required.
+        doc = dict(footprint.sample(self.blocks), loads=None, budget=112)
+        base = doc["pair"]
+        header = bytearray.fromhex(doc["elf"][:128])
+        struct.pack_into("<H", header, 56, 2)
+        for file_size, initialized, zero in ((5160, 108, 0), (5096, 44, 64)):
+            elf = header.ljust(file_size, b"\0")
+            struct.pack_into("<II6Q", elf, 64, 1, 5, 4096, base, base, 12, 12, 4096)
+            struct.pack_into("<II6Q", elf, 120, 1, 6, 4112, base + 16, base + 16,
+                             96 - zero, 96, 4096)
+            elf[4096:4108] = b"".join(self.blocks)
+            layout = footprint.audit(dict(doc, elf=elf.hex()), self.blocks)["layout"]
+            self.assertEqual((layout["initialized"], layout["zero_fill"]), (initialized, zero))
+            self.assertEqual((layout["resident"], layout["gaps"]), (112, 4))
+
+    def test_monitor_and_unknowns(self):
+        doc = footprint.sample(self.blocks)
+        runs = doc["loads"]["on"]["runs"]
+        runs["adaptive"].update(stack_used=16, peak_ram=61)
+        loads = footprint.audit(doc, self.blocks)["loads"]
+        self.assertEqual([loads[m]["remaining"] for m in ("off", "on")], [16, 8])
+        for policy, body, total in (("reference", 16, 56), ("fixed", 8, 48),
+                                    ("adaptive", 9, 54), ("veto", 11, 60)):
+            off, on = (loads[m]["runs"][policy] for m in ("off", "on"))
+            self.assertEqual((off["alerts"], off["body"], off["total"]), (3, body, total))
+            self.assertEqual((on["minus_off"], on["minus_fixed"]), (8, total - 48))
+            self.assertIsNone(off["peak_ram"])
+            self.assertIsNone(off["stack_used"])
+        self.assertEqual(loads["on"]["runs"]["adaptive"]["remaining_at_peak"], 3)
+        runs["fixed"]["instructions"] = None
+        report = footprint.audit(doc, self.blocks)["loads"]["on"]["runs"]
+        self.assertIsNone(report["fixed"]["minus_off"])
+        self.assertIsNone(report["adaptive"]["minus_fixed"])
+
+    def test_reject_bad_load_evidence(self):
+        for key, bad, error in (
+            ("stack_used", 17, "stack high"), ("peak_ram", 55, "peak RAM"),
+            ("peak_ram", 65, "peak RAM"), ("peak_ram", True, "peak RAM"),
+        ):
+            doc = footprint.sample(self.blocks)
+            doc["loads"]["on"]["runs"]["adaptive"][key] = bad
+            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, error):
+                footprint.audit(doc, self.blocks)
+        for reason in ("embedded stack", "different stream", "committed effects", "instruction total",
+                       "monitor charge", "fixed compact", "veto count", "changed with monitor"):
+            doc = footprint.sample(self.blocks)
+            load = doc["loads"]["on"]
+            runs = load["runs"]
+            if reason == "embedded stack":
+                load["stack_in_elf"] = 1
+            elif reason == "different stream":
+                runs["adaptive"]["calls"][0]["in"][0] = 0
+            elif reason == "committed effects":
+                runs["veto"]["calls"][-1]["commit"] *= 2
+            elif reason == "instruction total":
+                runs["veto"]["instructions"]["total"] -= 2
+            elif reason == "monitor charge":
+                runs["reference"]["instructions"].update(monitor=0, other=40)
+            elif reason == "fixed compact":
+                runs["fixed"]["calls"][0] = runs["reference"]["calls"][0]
+            elif reason == "veto count":
+                runs["veto"] = runs["adaptive"]
+            else:
+                runs["adaptive"]["calls"][0]["offer"] = "unknown"
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                footprint.audit(doc, self.blocks)
+
+    def test_footprint_cli(self):
+        cmd = [sys.executable, "-B", footprint.__file__]
+        sample = subprocess.run([*cmd, "--sample"], capture_output=True, timeout=35, check=True)
+        raw = sample.stdout.ljust(footprint.MAX_INPUT)
+        result = subprocess.run(cmd, input=raw, capture_output=True, timeout=35, check=True)
+        self.assertEqual(json.loads(result.stdout)["layout"]["resident"], 32)
+        for bad in (raw + b" ", b'{"elf":0,"elf":1}', sample.stdout.replace(b"13257500", b"13258500", 1)):
+            result = subprocess.run(cmd, input=bad, capture_output=True, timeout=35)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, b"")
 

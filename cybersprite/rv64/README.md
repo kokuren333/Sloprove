@@ -1,5 +1,8 @@
 # Compare signed RV64 threshold traces
 
+For a linked COUNT_LT 7 image and monitor comparisons see the
+[ELF audit](#audit-a-shared-count_lt-7-elf).
+
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
 the matching prebuilt `AxiomLang.RecompileRV64` modules in the normal
 Lake build tree. Each command runs [Threshold.lean](Threshold.lean)
@@ -88,3 +91,85 @@ The caller supplies liveness, fresh entry and complete, truthful logs.
 The tool cannot establish those facts, the origin of counters, hidden
 effects, partial execution after a trap, OS behavior or speed. The
 trace policy and accounting have no Lean proof.
+
+## Audit a shared COUNT_LT 7 ELF
+
+Use the same prebuilt Lean modules and Python environment as above.
+From the repository root, generate one synthetic input and audit it in memory.
+
+```sh
+python3 -B cybersprite/rv64/footprint.py --sample | python3 -B cybersprite/rv64/footprint.py
+```
+
+The example packs the current Lean pair and single into one 132-byte ELF.
+Its 32-byte load span includes 20 bytes of zero-fill. The eight synthetic
+runs count three alerts apiece. Monitor off and on leave 16 and 8 bytes
+of the 64-byte budget after reservations. Actual peak RAM stays unknown.
+This fixture has no boot or return code. The tool never executes ELF bytes.
+
+### Input for runtime
+
+Replace the first command with a producer of one UTF-8 JSON object, at most
+2 MiB. Use the sample's exact keys once each. Errors exit 2 with empty
+stdout. Each invocation runs the local probe once with a 30 second timeout.
+
+| Field | Meaning |
+| --- | --- |
+| `format` | `rv64-count-lt7-elf-v1` |
+| `elf` | Entire local ELF as lowercase contiguous hex, at most 256 KiB decoded |
+| `pair`, `single` | Absolute addresses from the linker map, in that same image |
+| `budget` | Available bytes for the contiguous image and extra allocations |
+| `loads` | Null for layout alone or both `off` and `on` observations |
+
+Use unsigned 64-bit integers for addresses, byte counts and counters.
+The bare-metal profile accepts System V ELF64 little-endian RISC-V
+executables with zero flags, a 64-byte header and 1–32 program headers
+of 56 bytes. Use ordered, nonempty, disjoint, identity-mapped PT_LOAD
+segments with standard permission bits. For alignment above one, supply
+a power of two with congruent address and file offset. No page mapping
+is assumed. NULL, NOTE, PHDR, GNU_STACK and RISC-V attributes are ignored.
+Other segment types are refused. Section headers are outside the audit.
+
+The entry word and each whole block must be four-byte aligned inside
+executable file data. The audit checks both the decoded fields and exact
+Lean bytes at the declared addresses. It reports file offsets and charges
+the span from the lowest load address to the last memory end, including
+all placement gaps. `initialized` counts file-backed bytes per load,
+including padding. `zero_fill` counts only the extra memory tails.
+`writable_zero` is the writable subset. This assumes one RAM region.
+Separate flash and RAM, loader behavior and physical fit remain open.
+
+### Matched load comparison
+
+Each mode declares `stack_in_elf` bytes already in writable zero-fill,
+`stack_extra` bytes reserved outside the image and `other_extra` bytes
+for all remaining external reservations, including monitoring. These are
+disjoint totals across tasks. The embedded stack must fit the aggregate
+capacity. Actual stack placement and non-overlap need independent evidence.
+The reservation charges the resident span plus both external amounts.
+
+Each mode's `runs` holds `reference`, `fixed`, `adaptive` and `veto`.
+Every run has these four fields.
+
+- `calls` uses the trace rows above on one identical stream with dead a1,
+  fuel 2 and reserve 3. Use 2–512 calls per run. Each policy must repeat
+  its exact rows with the monitor on. Reference uses only pairs. Fixed
+  always selects the single with no reuse slot. Adaptive and veto each
+  select both forms and use the trace slot rule. Only veto discards one
+  staged result and retries. Count alerts from committed a0 values only.
+- `stack_used` is the observed stack high water within the combined
+  stack reservation, or null.
+- `peak_ram` is the peak allocated RAM including reservations and any
+  transient storage, or null. It must fit the budget. Remaining bytes
+  after reservations and remaining bytes at peak are reported separately.
+- `instructions` is null or an independent whole-run `total` and the
+  five overhead categories above plus a separate `monitor` charge
+  (positive only when enabled). Use identical cold entry through shutdown
+  boundaries. The sum including completed blocks must match the total.
+  `minus_fixed` and `minus_off` are differences in total instructions.
+  Positive means more work. Missing totals propagate as null.
+
+This compares policies within one shared binary. A dedicated compact build
+could have a different footprint. Logs, high-water observations and counters
+are supplied evidence. The audit cannot establish their provenance, the
+actual control flow, or execution of the surrounding counting loop.

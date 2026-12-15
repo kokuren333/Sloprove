@@ -1,61 +1,77 @@
-# Check Lean RV64 threshold bytes and compare paired runtime traces
+# Audit RV64 threshold ELF bytes and RAM budgets across monitor loads
 
-2026-12-15 · Reviewed the preliminary comparison and the local
-[RV64 contract](../spec/RecompileRV64.md) before editing. Rechecked
-these primary sources for the [offline comparator](rv64/README.md).
+2026-12-15 · Reviewed the preliminary comparison, [research notes](../spec/RecompileResearch.md)
+and [RV64 contract](../spec/RecompileRV64.md). Checked these primary sources
+before implementing the [offline audit](rv64/README.md#audit-a-shared-count_lt-7-elf).
 
-- [RISC-V Opcodes rv_i](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv_i)
-  gives ADDI and SLTI opcode 0x13 with funct3 0 and 2. SLT requires
-  0x33, funct3 2 and funct7 0. Decode the little-endian fields and
-  check every register. The table permits many operands outside this
-  contract. [ISA 20260120 §§1.1.4.1–2](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
-  defines the signed immediate and signed comparisons. Check negative
-  inputs and both destination registers independently of Lean.
-- [QEMU TCG plugins, Instructions](https://www.qemu.org/docs/master/devel/tcg-plugins.html)
-  describes callbacks before execution and suggests observing the next
-  instruction to confirm completion. Static decoding constrains what
-  could run. A dispatch count still leaves completion and publication
-  unknown. Require ordered fallthrough observations and a separate
-  commit list. Reject result-only comparison because a vetoed attempt
-  and its retry agree on a0 even when both publish.
+- [System V ELF gABI 4.2 §§7.1–7.4](https://gabi.xinuos.com/v42/elf/07-pheader.html)
+  maps the first `p_filesz` bytes of PT_LOAD and zeroes the remaining
+  `p_memsz` tail. PF_X is bit 0. Check file bounds, alignment congruence
+  and executable coverage at the supplied PCs. Identity mapping and
+  charging all gaps are explicit assumptions for one flat RAM region.
+- [RISC-V psABI v1.0 §§8.1.1, 8.1.7](https://docs.riscv.org/reference/abi/v1.0/riscv-elf-object-files.html)
+  assigns EM_RISCV 243 and permits halfword alignment under EF_RISCV_RVC.
+  Require ELFCLASS64, little endian, zero flags and four-byte block alignment.
+  Ignore PT_RISCV_ATTRIBUTES metadata. Headers alone cannot identify the
+  intended comparison, so decode both blocks and match current Lean output.
+- [Zephyr thread analyzer](https://docs.zephyrproject.org/latest/services/debugging/thread-analyzer.html)
+  observes thread usage at runtime. Its QEMU x86 example shows 284 then
+  376 bytes of 1024 for one thread and 504 of 512 for the analyzer.
+  ELF gives static reservations only. Keep monitoring costs, stack usage
+  and peak allocation separate. Reject using file length or machine RAM
+  as a peak estimate. The x86 observations supply no RV64 bound.
 
-## Decision and local results
+## Checks and results
 
-Use the existing Mask compiler, VM encoding and lift, then RV64 emission
-and recompilation with original fuel 2. Reserve three body instructions
-before a trial so a late veto can retry the pair. The one-slot policy
-clears on veto. These are offline trace conventions inspired by
-[Hosted](../spec/RecompileHosted.md) and [Reuse](../spec/RecompileReuse.md).
-Their Neural proofs do not cover these traces.
+- `python3 -B cybersprite/smoke.py ThresholdChecks FootprintChecks` passed
+  13 tests. `python3 -B cybersprite/smoke.py` passed all 28. The sample
+  pipeline exited 0. The 132-byte ELF loaded 12 initialized bytes and
+  20 zero-fill bytes, accepted at 32 and refused at 31. A split layout
+  charged 20 gap bytes within 48 resident bytes. Controls rejected stale
+  cutoffs, misalignment, short or non-executable ranges, overlaps, overflow,
+  mismatched streams, double publication and undercounted recovery.
+- Local Clang lacked an RV64 target. Linked Lean bytes in memory with
+  LLD 23.1.1 using `-m elf64lriscv`, an RX load at 0x80000000 and a
+  writable load with 64 bytes of 16-aligned BSS. Checked both with
+  `llvm-readobj --program-headers`. A 32-byte property note following
+  BSS made the entire writable load file-backed. Placing the note and
+  data before BSS reduced ELF length from 5160 to 5096 and initialized
+  bytes from 108 to 44. **Neither layout saved RAM.** Both charged
+  112 bytes including a four-byte gap, failing at 80 and 111. The smoke
+  test replays those program header sizes without a linker dependency.
+- All eight synthetic runs committed three alerts over eight inputs.
+  The 64-byte budget left 16 bytes off and 8 on after reservations.
+  Off totals were 56 reference, 48 fixed compact, 54 adaptive and
+  60 with veto. Monitoring added eight instructions per path by construction.
+  Adaptive lost six to fixed. These are arithmetic controls only.
+  Separately, published runtime evidence at `5900ae2` reports 59380
+  adaptive versus 58314 fixed, a 1066-instruction loss. That revision
+  is absent here and its measurements remain unreproduced.
 
-- `LEAN_PATH=.lake/build/lib/lean lean -DwarningAsError=true --run cybersprite/rv64/Threshold.lean`
-  exited 0 with Lean 4.36.0. The emitted pair `930570003325b500` and
-  single `13257500` used two and one instructions. At i32 extrema,
-  −1, 6, 7 and 8 both matched VM results, with a1 respectively 7
-  and 100. Live scratch retained the pair. A valid rewrite for cutoff 8
-  returned 1 at x = 7 where the requested rewrite returned 0.
-- `python3 -B cybersprite/smoke.py` exited 0 with 15 tests before
-  and 21 after. All 96 individual bit flips failed decoding. Tests
-  covered low fuel, retry reserve, malformed and unknown offers,
-  stale source and reuse, wrong scratch, missing retry, duplicate
-  publication and layout errors. A 512-call trace padded to 262144
-  bytes passed. One extra call or byte failed.
-- The [sample pipeline](rv64/README.md) exited 0. Eight paired calls,
-  two hits and one injected veto yielded eight commits and 16 versus
-  10 body instructions. Six additional overhead instructions break
-  even. Synthetic counter tests at five, six and seven extra gave
-  +1, 0 and −1 instructions saved. Keeping both blocks needs at least
-  12 aligned bytes against 8 for a pair alone.
+No guest execution, measured peak RAM, MCU fit, speed claim, model run
+or full verification gate. The gate runs externally. Lean covers the
+restricted blocks. The ELF reader, observations and accounting are empirical.
 
-No guest boot, runtime instrumentation, actual peak RAM, full-path gain,
-model run or full verification gate here. CLI, counter integrity and
-rollback are outside the block proof. The full gate is external.
+**Runtime handoff** — supply a shared ELF and map addresses from the
+same build. Replay one 256-sample batch per policy with monitoring off
+and on, including a veto at x = 7. Record stack reservations, observed
+high water, peak allocation and cold through shutdown instruction totals.
+Keep writable zero-fill last and compare both file and resident sizes.
+No new transform requested.
 
-**Runtime lane recommendation** — emit the paired trace from cold,
-network-free runs with actual post-block registers, one veto at x = 7,
-publication provenance, linker offsets, RAM high-water mark and
-independent instruction totals. Compare identical inputs with reuse
-offered on consecutive calls. No new transform is required.
+## Earlier RV64 trace comparison
+
+2026-12-15 · [Opcode table](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv_i),
+[signed ISA semantics](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+and [QEMU callback limits](https://www.qemu.org/docs/master/devel/tcg-plugins.html)
+motivated checking both registers at fallthrough and each publication.
+Lean 4.36.0 produced `930570003325b500` and `13257500` through Mask,
+VM lift and RV64 recompilation at fuel 2. Six signed cases agreed.
+Live a1 kept the pair. All 96 bit changes failed the decoder. The
+21-test suite covered refusal, reuse, veto, retry and 512-call limits.
+Eight synthetic commits with two hits and one veto used 16 versus 10
+body instructions. Six extra overhead instructions erased the savings.
+The earlier request for measured paired runtime traces remains open.
 
 ## Earlier indexed PNG recovery
 
