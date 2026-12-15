@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; base-uri 'none'; form-action 'none'">
+  <title>NES cartridge inspector · Sloprove</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="inspect.js"></script>
+  <script defer src="page.js"></script>
+</head>
+<body>
+  <main>
+    <header>Sloprove <span>Offline tools</span></header>
+    <h1>NES cartridge inspector</h1>
+    <p>Check the layout of a <strong>.nes</strong> file you own. Only its size and
+      first 16 bytes are read. Nothing is uploaded, executed or saved.</p>
+
+    <fieldset disabled>
+      <legend>Local file</legend>
+      <label for="rom">Choose an uncompressed iNES 1.0 cartridge</label>
+      <input id="rom" type="file" accept=".nes" aria-describedby="limits">
+      <p id="limits">Mapper 0 only · 16 or 32 KiB PRG · 0 or 8 KiB CHR · 40,976 bytes maximum</p>
+      <div class="examples">
+        Try a generated example
+        <button id="complete">Complete</button>
+        <button id="short">One byte short</button>
+      </div>
+    </fieldset>
+
+    <section aria-live="polite" aria-atomic="true">
+      <h2 id="status">Loading inspector…</h2>
+      <p id="message"></p>
+      <table hidden>
+        <caption>File layout in bytes · end offsets are exclusive</caption>
+        <thead><tr><th>Segment</th><th>Start</th><th>End</th><th>Length</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <details hidden>
+      <summary>JSON report</summary>
+      <pre></pre>
+    </details>
+    <p class="note">Layout checks cannot confirm that a game works or that its contents
+      are intact. This profile excludes trainers, four-screen layouts, extended
+      headers, extra data and NES 2.0.</p>
+    <noscript>Enable JavaScript to inspect files locally.</noscript>
+  </main>
+</body>
+</html>
