@@ -1,10 +1,23 @@
 {
-  "milestone": "Tight leaf and construction bounds for Wasm lifting including malformed prefixes",
-  "commit_title": "Bound Wasm lifting at 81 nodes and eliminate repeated sum range checks",
+  "milestone": "Validated Pareto fronts with strict coverage and separate Wasm replacement policy",
+  "commit_title": "Prove Pareto coverage for validated candidates and replay Wasm cost tradeoffs",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "pareto_dominates_iff": "AxiomProofs.Recompile.Pareto.dominates_iff",
+    "pareto_validated_iff": "AxiomProofs.Recompile.Pareto.validated_iff",
+    "pareto_frontier_iff": "AxiomProofs.Recompile.Pareto.frontier_iff",
+    "pareto_infeasible": "AxiomProofs.Recompile.Pareto.infeasible",
+    "pareto_first_sound": "AxiomProofs.Recompile.Pareto.first_sound",
+    "pareto_discarded_covered": "AxiomProofs.Recompile.Pareto.discarded_covered",
+    "pareto_first_none_iff": "AxiomProofs.Recompile.Pareto.first_none_iff",
+    "pareto_lower_iff": "AxiomProofs.Recompile.Pareto.lower_iff",
+    "pareto_offline_iff": "AxiomProofs.Recompile.Pareto.offline_iff",
+    "pareto_offline_sound": "AxiomProofs.Recompile.Pareto.offline_sound",
+    "pareto_first_replacement_iff": "AxiomProofs.Recompile.Pareto.first_replacement_iff",
+    "pareto_trade_front": "RecompileParetoTests.trade_front",
+    "pareto_trade_bounds": "RecompileParetoTests.trade_bounds",
     "scan_read_iff": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_iff",
     "scan_read_bound": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_bound",
     "scan_read_bytes": "AxiomProofs.Recompile.Wasm.Wide.Scan.read_bytes",
@@ -117,6 +130,17 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "pareto_bounds": {
+    "scope": "Offline Wide closed sums, RecompileParetoTests.proposals 1 (9 offers), reference -75 at 52 bytes and 16 VM fuel, stack 2, magnitude 127, spare 3, permission and unobserved steps.",
+    "search_budget": "One frontier over 9 supplied offers, complete within this list only. One check per offer, at most m squared comparisons for m successes.",
+    "status": "Proved coordinate optima over this feasible pool. Different witnesses. No joint minimum.",
+    "front_bytes_fuel": [[47,10],[46,12],[47,10]],
+    "bytes": {"metric": "complete module bytes", "U": 46, "L": 46, "gap": 0, "witness": "compact"},
+    "fuel": {"metric": "assigned AxiomVM fuel", "U": 10, "L": 10, "gap": 0, "witness": "trade"},
+    "evidence": ["pareto_trade_front", "pareto_trade_bounds", "pareto_lower_iff", "pareto_discarded_covered", "pareto_offline_iff", "pareto_offline_sound"],
+    "reproduce": "targeted_checks.passed and RecompilePareto.md",
+    "unknown": ["engine fuel", "host latency", "peak memory", "energy", "tokens", "area", "best search algorithm"]
+  },
   "scan_bounds": {
     "scope": "Fixed Scan.lift over all byte lists including refusals. Preserve Wide.lift exactly.",
     "metric": "Worst number of constructed IntSum nodes per lift, including a successful wide literal",
@@ -195,6 +219,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "pareto": {
+      "entry": "Recompile.Pareto.frontier",
+      "choice": "Recompile.Pareto.first?",
+      "scope": "Finite explored list, one checker fixing target, contract and complete integer cost coordinates. Minimize each, negate maximized scores. No imputation. Checker must refuse any unknown required metric or unmet obligation.",
+      "offline": "Recompile.Pareto.offline compares strictly smaller Wide modules at no greater VM fuel. Require permission, hidden steps and successful monitors with identical signed value and spare fuel. No execution authority.",
+      "replacement": "Recompile.Pareto.replacement retains Wide.accepts including 36-byte cap. First eligible frontier member or none. No automatic fallback.",
+      "evidence": ["pareto_dominates_iff", "pareto_validated_iff", "pareto_frontier_iff", "pareto_infeasible", "pareto_first_sound", "pareto_first_none_iff", "pareto_first_replacement_iff"]
+    },
     "scan": {
       "entry": "Recompile.Wasm.Wide.Scan.recompile",
       "reader": "Recompile.Wasm.Wide.Scan.lift",
@@ -278,6 +310,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompilePareto.md, both signs, 1-2 slots, caps 24/75/119/120/127/149/150, fuel 15/16, pools 9/10, Node v26.13.1", "bounded_cases": 112, "passed": 112, "offers": 1064, "value_only": 840, "offline_eligible": 136, "survivors": 60, "lost_by_size_only": 12, "pools_with_replacement": 36, "engine_valid": 20, "engine_invalid": 2},
     {"fixture": "RecompileWasmScan.md, Node v26.13.1, 84 VM fuel, 41 slots, cap 8192", "bounded_cases": 1377, "passed": 1377, "engine_valid": 45, "local_success": 43, "grid_cases": 1364, "grid_quota62_nodes": 64412, "grid_quota41_nodes": 55802, "grid_reduced": 420, "extra_controls": 13},
     {"fixture": "RecompileWasmMeter.md, Node v26.13.1, both signs and associations, 1 to 41 unit literals, exact fuel, 41 slots and cap 41", "bounded_pairs": 164, "passed": 164, "baseline_magnitude_checks": 52808, "metered_magnitude_checks": 6888, "extra_engine_controls": 7, "negative_control": "1 + 1 at fuel one refuses in both, checks increase from 0 to 1"},
     {"fixture": "RecompileWasmSelect.md, two orders and both signs, Node v26.13.1", "caps": [99,100,127,149,150], "slots": [1,2,3], "fuel": [4,5,8], "offered": [0,1,3,4,5], "bounded_cases": 900, "passed": 900, "value_only_accepts": 900, "selected": 40, "reference_refusals": 700, "fuel_mismatches_after_reference_success": 160, "before_bytes": 42, "selected_bytes": 35},
@@ -296,6 +329,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePareto",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePareto.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePareto.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePareto.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompilePareto.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompilePareto.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmScan",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmScan.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmScan.lean",
@@ -340,7 +378,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
+  "switch": "The Wasm scan bound is tight and validated fronts now have coverage, boundary tests and independent replay. Move beyond closed sums. Defer printer work until copying is a measured bottleneck.",
   "next": [
+    "Add a bounded input-dependent branch in shared IR, prove preservation on both paths and compare emitted artifacts against an independent oracle including invalid inputs.",
+    "Then evaluate offline harness quality and break-even, exact neural merging with a rounding boundary, and isolated runtime admission and rollback.",
     "Bound list copying during Wasm reserialization and prove a linear accumulator printer preserves frame equality on both associations. Keep review replay pinned.",
     "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."

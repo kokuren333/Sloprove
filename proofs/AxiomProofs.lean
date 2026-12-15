@@ -48,6 +48,7 @@ import AxiomProofs.ReceiverRecompile
 import AxiomProofs.ReceiverSourceCompare
 import AxiomProofs.Recompile
 import AxiomProofs.RecompileAdmission
+import AxiomProofs.RecompilePareto
 import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileSweep
