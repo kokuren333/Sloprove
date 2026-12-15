@@ -31,7 +31,8 @@ def controls():
                good.replace(b'"v":1', b'"v":2'), good.replace(b'7', b'7.0'),
                good.replace(b':1', b':true'), good.replace(b'count_lt', b'count_le'),
                good.replace(b'compact', b'other'), good.replace(b'"compact"', b'{}'),
-               good[:-1] + b',"eligible":true}', good[:-1], good + good, b'\xff',
+               good[:-1] + b',"eligible":true}', good[:-1] + b',"probe":"compound"}',
+               good[:-1], good + good, b'\xff',
                b'[]', envelope([]), envelope([1] * 9), b'x' * 513,
                good.replace(b'["compact"]', b'['*180 + b'"compact"' + b']'*180)]
     for data, live, fuel in ([(bad, False, 2) for bad in invalid] +
@@ -172,6 +173,66 @@ def recovery(tmp):
     print("private fault, retries 1 commits 1 count 2, prior output preserved")
 
 
+def probe_boot(artifact, trial):
+    # Only this diagnostic expects a failing virt test exit. A generic
+    # failure, a missing event or an extra commit must still fail smoke.
+    try:
+        report = boot(artifact, trial)
+        status = 0
+    except subprocess.CalledProcessError as err:
+        if trial.probe != "compound" or err.returncode != 1:
+            raise
+        report, status = err.output, err.returncode
+    slots = trial.slots()
+    mask = sum(slots[i % len(slots)] << i for i in range(len(SAMPLE)))
+    # Commit records carry publications, sum, retries, disabled and mask.
+    # Private records carry the prior publication index, completed item
+    # count, candidate mask (first pass only) and both sides of the flip.
+    expected = [(3, 1, 2, 0, 0, mask), (3, 2, 4, 0, 0, mask)]
+    failed = trial.probe == "compound"
+    fault = int(trial.probe != "clean")
+    if fault:
+        expected.extend([(1, 2, 4, mask, 2, 3), (2, 2, 4, 2, 3 if failed else 2)])
+    if failed:
+        expected.append((5, 2, 4, 1, 1))
+    else:
+        expected.extend([(3, 3, 6, fault, fault, mask),
+                         (3, 4, 8, fault, fault, 0 if fault else mask),
+                         (4, 4, 8, fault, fault)])
+    check(status == int(failed) and
+          report == "".join(" ".join(map(str, row)) + "\n" for row in expected),
+          f"unexpected {trial.probe} recovery trace or exit")
+    return report
+
+
+def compound_recovery(tmp, plan):
+    start = perf_counter_ns()
+    clean = Trial("periodic", (SAMPLE,), plan, audit=True, probe="clean")
+    prior, _, _ = image(tmp, clean)
+    prior = replace(prior, path=prior.path.rename(tmp / "clean.elf"))
+    before = probe_boot(prior, clean)
+    for probe, other in (("single", "compound"), ("compound", "single")):
+        trial = replace(clean, probe=probe)
+        artifact, size, reserved = image(tmp, trial)
+        try:
+            verify(artifact, replace(trial, probe=other))
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("fault setting not bound")
+        report = probe_boot(artifact, trial)
+        check(probe_boot(artifact, trial) == report, "recovery replay unstable")
+        events = [tuple(map(int, line.split())) for line in report.splitlines()]
+        changes = [(r[-2], r[-1]) for r in events if r[0] in (1, 2) and r[-2] != r[-1]]
+        tag, commits, total, retries, disabled = events[-1]
+        print("generated", probe, "batch 3 injections", len(changes), changes, "retries", retries,
+              "commits", commits, "count", total, "disabled", disabled, "refused", tag == 5,
+              "image", size, "reserved", reserved, "binding", artifact.binding)
+    check(probe_boot(prior, clean) == before, "faults changed clean replay")
+    print("generated clean replay unchanged, recovery controls ms",
+          (perf_counter_ns() - start) // 1000000)
+
+
 @dataclass(frozen=True)
 class Measurement:
     # Every individual phase on every held-out row is a separate objective.
@@ -198,13 +259,13 @@ def measure(tmp, label, mode, plan=b"", setup_ns=0, train_cost=0, source=SOURCE)
         measures.append((size, reserved, sum(phases) + train_cost, *phases))
     # Independent trace build. Never include per-item tracing in timed code.
     audit = replace(trial, audit=True)
-    elf, _, _ = image(tmp, audit)
-    validate(boot(elf, audit), audit)
+    audit_elf, _, _ = image(tmp, audit)
+    validate(boot(audit_elf, audit), audit)
     print(label, "image reserved total", *measures[0][:3], "cold/warm/fault/post",
           [phases[i:i+4] for i in range(0, len(phases), 4)],
           "host ms", [t // 1000000 for t in elapsed])
     if plan:
-        print(label, "timed binding", elf.binding)
+        print(label, "timed binding", elf.binding, "audit binding", audit_elf.binding)
     if measures[0] != measures[1]:
         print(label, "unstable measurements, no promotion")
         return None
@@ -242,6 +303,7 @@ def run(tmp, xs, proposal, source):
             candidates[requested] = (offered, perf_counter_ns() - start, 0)
 
     # Freeze candidates before looking at any held-out results.
+    compound_recovery(tmp, raw)
     baselines = [measure(tmp, mode, mode) for mode in BASES]
     selected = b""
     zero_model = None
@@ -254,7 +316,7 @@ def run(tmp, xs, proposal, source):
         print(label, "eligible" if won else "no Pareto gain")
         if won and label == requested and not refused:
             selected = plan
-    print("checked one retry per injected fault, four commits per row, unchanged counts")
+    print("benchmark rows each had one retry, four commits and unchanged counts")
 
     # A fresh boot runs the user's requirement once with the retained choice.
     mode = "periodic" if selected else "compact"

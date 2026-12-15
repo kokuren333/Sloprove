@@ -28,11 +28,16 @@ class Trial:
     policy: int = 1
     live: bool = False
     fuel: int = 2
+    probe: str = ""
 
     def slots(self):
         bounded_source(self.source)
         if type(self.policy) is not int or self.policy != 1:
             raise ValueError("stale application policy")
+        if self.probe not in ("", "clean", "single", "compound") or (
+                self.probe and (self.mode != "periodic" or len(self.rows) != 1 or
+                                self.runs != 4 or not self.audit or self.inject)):
+            raise ValueError("invalid recovery probe")
         if (not 1 <= len(self.rows) <= 4 or
                 any(not 1 <= len(row) <= 64 or
                     any(type(x) is not int or not MIN_I64 <= x <= MAX_I64 for x in row)
@@ -61,6 +66,8 @@ def bind(digest, trial):
     if trial is not None:
         fields.extend([trial.policy, trial.source, trial.mode, trial.plan.hex(),
                        trial.live, trial.fuel, trial.rows, trial.runs, trial.audit, trial.inject])
+        if trial.probe:
+            fields.append(trial.probe)
     return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
@@ -133,7 +140,7 @@ def image(tmp, trial=None):
         slots = replay_model(tmp, trial)
         mode, rows = trial.mode, trial.rows
         source = tmp / "caller.S"
-        source.write_text(caller(mode, len(rows), trial.runs, trial.audit, trial.inject))
+        source.write_text(caller(mode, len(rows), trial.runs, trial.audit, trial.inject, trial.probe))
         data["rows"] = b"".join(struct.pack("<Q64q", len(row), *row, *([0]*(64-len(row))))
                                 for row in rows)
         if mode == "periodic":

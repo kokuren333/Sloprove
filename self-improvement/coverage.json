@@ -1,7 +1,7 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Bind typed AxiomLang predicates to checked RV64 guest replay",
+  "milestone": "Check RV64 refusal when a generated plan and its retry both fail",
   "date": "2026-12-15",
   "status": {
     "integration": "partial",
@@ -9,6 +9,8 @@
     "profile_to_synthesis_to_private_guest_replay": true,
     "typed_predicate_to_disposable_guest": true,
     "binding_rechecked_before_boot": true,
+    "compound_recovery_in_disposable_guest": true,
+    "persistent_activation": false,
     "pareto_improvement": false,
     "retained": "compact",
     "model_evaluated": false,
@@ -73,7 +75,7 @@
   "empirical": {
     "guest": "disposable RV64IM plus Zicsr caller with pinned boot and linker",
     "pinned_guest": {"commits": 32, "checksum": 4320, "vetoes": 1},
-    "controls": {"plan_and_context_refusals": 19, "source_syntax_refusals": 9, "invalid_requirements": 6},
+    "controls": {"plan_and_context_refusals": 20, "source_syntax_refusals": 9, "invalid_requirements": 6},
     "recovery": {
       "plan": ["compact", "reference"],
       "samples": ["i64_min", 6, 7, "i64_max"],
@@ -86,12 +88,38 @@
       "fault_commits": 1,
       "fault_count": 2
     },
+    "generated_recovery": {
+      "plan_field": "generated_ids",
+      "samples": ["i64_min", 6, 7, "i64_max"],
+      "batches_requested": 4,
+      "fault_batch_one_based": 3,
+      "fault": "flip low bit of private sum after four items",
+      "boots_per_case": 2,
+      "repeated_traces_identical": true,
+      "cross_mode_bindings_refused": 2,
+      "clean_artifact_rechecked_after_faults": true,
+      "included_in_pareto_phases": false,
+      "clean": {"injections": 0, "retries": 0, "commits": 4, "total": 8, "refused": false, "exit": 0},
+      "single": {
+        "injections": 1, "candidate_before_after": [2, 3], "retry_before_after": [2, 2],
+        "retries": 1, "commits": 4, "total": 8, "refused": false, "exit": 0,
+        "image_bytes": 1585, "reserved_bytes": 5696,
+        "binding_sha256": "5db6d9d80e394d3b366310d9dc512e183e857db26460861ec2e23d68533801d9"
+      },
+      "compound": {
+        "injections": 2, "candidate_before_after": [2, 3], "retry_before_after": [2, 3],
+        "retries": 1, "commits": 2, "total": 4, "refused": true, "exit": 1,
+        "image_bytes": 1585, "reserved_bytes": 5696,
+        "binding_sha256": "26bed8f3474848744ccf58d5a308337f76861a402ee3d6fe04f2cc8963d15ce1"
+      }
+    },
     "training_visits": [3, 3, 3, 2, 2, 1, 1, 1],
     "generated_ids": [1, 1, 1, 1, 1, 0, 0, 0],
     "held_out_lengths": [4, 17, 64],
     "phase_order": ["cold", "warm", "fault", "after_fault"],
     "training_instructions": 305,
-    "generated_timed_binding_sha256": "283e537f5bd00fec0aefb1328e6925be02ebcd17a075e3ae4c9512880aaf8c67",
+    "generated_timed_binding_sha256": "05640aef099cb2324c95d9f2e7be170a40fada8f10e4270a03229a952fe76690",
+    "generated_audit_binding_sha256": "283e537f5bd00fec0aefb1328e6925be02ebcd17a075e3ae4c9512880aaf8c67",
     "metrics": ["image_bytes", "reserved_bytes_including_image", "phase_sum_plus_training_instructions"],
     "reference": [2048, 6144, 5622],
     "compact": [2056, 6160, 5282],

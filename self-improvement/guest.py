@@ -54,11 +54,47 @@ def dispatch(mode, audit):
             "pair:", "call original", "counted:"]
 
 
-def batches(mode, runs, audit, fault):
+def event(tag, *registers):
+    # Diagnostic UART only. number clobbers a0, a1 and t0..t3.
+    lines = [f"li a0,{tag}", "li a1,32", "call number"]
+    for i, reg in enumerate(registers, 1):
+        separator = 10 if i == len(registers) else 32
+        lines.extend([f"mv a0,{reg}", f"li a1,{separator}", "call number"])
+    return lines
+
+
+def batches(mode, runs, audit, fault, probe):
     # s0/s1 row pointer and rows left, s2 length. s3..s6 persist across
     # batches (commits, disabled, retries, total). s7 starts the interval.
     # s8..s11 private result, independent oracle, audit mask and index.
     load = ["slli t0,s11,3", "add t0,s0,t0", "ld a0,8(t0)"]
+    corrupt = "xori s8,s8,1"
+    candidate = [f"li t0,{fault}", "bne s3,t0,compare", corrupt]
+    retry = []
+    mismatch = "fail"
+    committed = []
+    done = [
+        "mv a0,s3", "li a1,32", "call number",
+        "mv a0,s4", "li a1,32", "call number",
+        f"li s3,{4*runs}", "mv s4,sp",
+    ]
+    if probe:
+        # Record completed private passes before comparing, including the
+        # unmodified retry in the single-fault control. Probe timings
+        # include UART and are never exported as benchmark measurements.
+        candidate = [] if probe == "clean" else [
+            f"li t0,{fault}", "bne s3,t0,compare", "mv t4,s8", corrupt,
+            *event(1, "s3", "s11", "s10", "t4", "s8"),
+        ]
+        retry = [
+            "mv t4,s8", *([corrupt] if probe == "compound" else []),
+            *event(2, "s3", "s11", "t4", "s8"),
+        ]
+        mismatch = "refused"
+        state = ("s3", "s6", "s5", "s4")
+        committed = event(3, *state, "s10")
+        done = [*event(4, *state), "li t0,0x5555", "j finish",
+                "refused:", *event(5, *state), "j fail"]
     return [
         "row:", "rdinstret s7",
         "ld s2,0(s0)", "addi t0,s2,-1", "li t1,64", "bgeu t0,t1,fail",
@@ -70,25 +106,22 @@ def batches(mode, runs, audit, fault):
         "addi s11,s11,1", "bltu s11,s2,item",
         # The benchmark faults on batch three. A single-shot control
         # faults on its only batch. Never publish the corrupted sum.
-        f"li t0,{fault}", "bne s3,t0,compare", "xori s8,s8,1",
+        *candidate,
         "compare:", "beq s8,s9,commit",
         "addi s5,s5,1", "li s4,1", "li s8,0", "li s11,0",
         "retry:", *load, "call original", "add s8,s8,a0",
-        "addi s11,s11,1", "bltu s11,s2,retry", "bne s8,s9,fail",
+        "addi s11,s11,1", "bltu s11,s2,retry", *retry, f"bne s8,s9,{mismatch}",
         "commit:", "add s6,s6,s8", "slli t0,s3,5", "add t0,sp,t0",
         "addi s3,s3,1", "sd s10,8(t0)", "sd s6,16(t0)", "sd s5,24(t0)",
         "rdinstret t1", "sub t2,t1,s7", "sd t2,0(t0)", "mv s7,t1",
-        f"li t0,{runs}", "bltu s3,t0,batch",
-        "mv a0,s3", "li a1,32", "call number",
-        "mv a0,s4", "li a1,32", "call number",
-        f"li s3,{4*runs}", "mv s4,sp",
+        *committed, f"li t0,{runs}", "bltu s3,t0,batch", *done,
     ]
 
 
-def caller(mode, rows, runs, audit, inject):
+def caller(mode, rows, runs, audit, inject, probe=""):
     if not 1 <= rows <= 4 or runs not in (1, 4) or (inject and runs != 1):
         raise ValueError("invalid fixture dimensions")
-    body = profile() if mode == "profile" else batches(mode, runs, audit, 0 if inject else 2)
+    body = profile() if mode == "profile" else batches(mode, runs, audit, 0 if inject else 2, probe)
     # 128 bytes for counters, 32 bytes for unsigned decimal output.
     lines = [
         ".text", ".globl kernel", "kernel:", "addi sp,sp,-160",
