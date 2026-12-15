@@ -1,10 +1,22 @@
 {
-  "milestone": "Checked lifting and minimum-byte recompilation of closed Wasm sums",
-  "commit_title": "Verify Wasm sum lifting, peak-aware recompilation and minimum byte costs",
+  "milestone": "Lossless synthetic review deltas with exact Wasm fixture replay",
+  "commit_title": "Verify incremental review replay and preserve Wasm admission across edits",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "review_valid_empty": "AxiomProofs.Recompile.Review.valid_empty",
+    "review_scan_spec": "AxiomProofs.Recompile.Review.scan_spec",
+    "review_scan_append": "AxiomProofs.Recompile.Review.scan_append",
+    "review_delta_append": "AxiomProofs.Recompile.Review.delta_append",
+    "review_detail_exact": "AxiomProofs.Recompile.Review.detail_exact",
+    "review_recover_delta": "AxiomProofs.Recompile.Review.recover_delta",
+    "review_conflict": "AxiomProofs.Recompile.Review.conflict",
+    "review_retries": "AxiomProofs.Recompile.Review.retries",
+    "review_recover_unique": "AxiomProofs.Recompile.Review.recover_unique",
+    "review_delta_cost": "AxiomProofs.Recompile.Review.delta_cost",
+    "review_probe_exact": "AxiomProofs.Recompile.Review.probe_exact",
+    "review_probe_sound": "AxiomProofs.Recompile.Review.probe_sound",
     "wasm_frame_length": "AxiomProofs.Recompile.Wasm.frame_length",
     "wasm_lift_emit": "AxiomProofs.Recompile.Wasm.lift_emit",
     "wasm_emit_lift": "AxiomProofs.Recompile.Wasm.emit_lift",
@@ -74,7 +86,27 @@
     "reproduce": "targeted_checks.passed and RecompileWasm.md",
     "unknown": ["other envelopes", "wider results", "engine correctness", "latency", "memory", "energy", "area"]
   },
+  "review_bounds": {
+    "scope": "Successful scan from valid archive a to b, possibly followed by more successful batches. All header lists decoding via recover to exactly the new events in order.",
+    "metric": "header count excluding detail requests",
+    "U": "b.length - a.length", "L": "b.length - a.length", "gap": 0,
+    "status": "unique message for this decoder",
+    "witness": "Recompile.Review.delta a b",
+    "search_budget": "One scan and one proposal. Structural proof for all finite histories.",
+    "evidence": ["review_delta_cost", "review_recover_unique", "review_recover_delta"],
+    "reproduce": "targeted_checks.passed and RecompileReplay.md",
+    "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
+  },
   "limits": {
+    "review": {
+      "entry": "Recompile.Review.scan",
+      "version": 1, "inputs": "Finite synthetic batches only, in delivery order. Start empty and retain immutable context and batch boundaries.",
+      "identity": ["origin", "item", "revision"],
+      "critical": ["status", "head", "fuel"],
+      "fallback": "Unclear or conflicting event returns none. Keep checkpoint and original input for full review. Missing detail refuses lookup.",
+      "probe": "Recompile.Review.probe uses local Wasm policy and exact original bytes and fuel, including refusals.",
+      "excluded": ["live collection", "source completeness", "pruning", "crash recovery", "deployment"]
+    },
     "wasm": {
       "entry": "Recompile.Wasm.recompile",
       "format": "Wasm v1, canonical signed 1-2 byte i32.const and i32.add only. No imports, memory, locals or effects.",
@@ -113,6 +145,8 @@
     }
   },
   "measurements": [
+    {"fixture": "Synthetic replay oracle, 6 event variants, length 4, 5 cuts", "bounded_cases": 6480, "passed": 6480},
+    {"fixture": "RecompileReplay.md, 7 rounds, Node v26.13.1", "unique_events": 7, "full_json_bytes": 3542, "open_detail_json_bytes": 1632, "all_detail_json_bytes": 2077, "cold_open_extra_bytes": 58, "fallback_rounds": 1, "wasm_probe_success": [false,true,false]},
     {"fixture": "Wasm (5 + -8) + 1", "before_bytes": 40, "after_bytes": 34, "result": -2},
     {"fixture": "RecompileWasm.md, Node v26.13.1", "sources": 244, "eligible": 208, "eligible_input_bytes": 8643, "eligible_output_bytes": 7205, "wide_results_refused": 36, "valid_outside_subset": 3, "invalid": 8},
     {"fixture": "(5 + -8) + 1", "max_stack": 2, "before_bits": 40, "after_bits": 8, "before_fuel": 8, "after_fuel": 4, "spare": 3, "result": -2},
@@ -125,6 +159,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileReplay",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileReplay.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileReplay.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileReplay.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileReplay.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileReplay.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasm",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasm.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasm.lean",
@@ -146,7 +185,7 @@
   },
   "next": [
     "Extend signed Wasm immediates to three bytes against the 36 wide-result refusals. Recheck size bounds and independent replay.",
-    "Schedule an isolated synthetic event replay comparison with late edits, ambiguity and no changes. Preserve full context and measure byte proxies.",
+    "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]
 }

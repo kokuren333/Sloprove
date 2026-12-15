@@ -10,6 +10,7 @@ import AxiomLang.Fuel
 import AxiomLang.Parser
 import AxiomLang.RecompileAdmission
 import AxiomLang.RecompilePrefix
+import AxiomLang.RecompileReplay
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
 import AxiomLang.Steps
