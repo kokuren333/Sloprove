@@ -1,48 +1,108 @@
-# Measure shared RV64 stack use during extension rollback and retry refusal
+# Check final RV64 queue B refusal after queue A completes
 
-2026-12-16. Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-[RV64 contract](../spec/RecompileRV64.md), supplied lane evidence and
-the runtime sources. Independently checked these references before editing.
+2026-12-16. Reviewed the preliminary comparison, supplied lane reports,
+[local research](../spec/RecompileResearch.md), [RV64 contract](../spec/RecompileRV64.md)
+and guest sources. Independently checked these primary references before editing.
 
-- [QEMU system invocation](https://www.qemu.org/docs/master/system/invocation.html)
-  specifies one guest instruction per TCG block with `one-insn-per-tb=on`
-  and address ranges for `-dfilter`. Local 10.2.1 `-d help` describes
-  `cpu` as pre-entry registers and `nochain` as disabling block chaining.
-  A pre-entry value alone cannot show an adjustment took effect, so
-  also sample the next instruction. A full linked-range trace on
-  `my pz` exceeded 12 s even with debug output discarded.
-- [RISC-V psABI v1.0 §2.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
-  requires downward growth and 128-bit alignment throughout standard
-  procedure execution. QEMU supplies observations. The ABI supplies a
-  separate criterion for each pointer, including intermediate values.
-  The ABI gives no stack size guarantee. Use the linked `bss_end` and
-  `stack_top` for the 4096-byte interval.
-- [RISC-V base instruction formats and integer operations](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
-  place rd in a fixed field and sign-extend ADDI's 12-bit immediate.
-  Filter on writes to x2 in this fixed-width build. Exclude stores and
-  branches, require ADDI from x2 after initialization and compare the
-  signed delta with the next observed pointer. Reject other write forms.
+- [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html)
+  checks database integrity and transaction completion or rollback after
+  simulated crash damage. It also injects I/O or allocation failure during
+  recovery. Apply the second failure to the private retry. Check every
+  previously published window and the untouched tail separately from the
+  two scores, which can change only on completion of both jobs.
+- [Linux 7.0 fault injection](https://docs.kernel.org/7.0/fault-injection/fault-injection.html#proc-entries)
+  distinguishes a delivered `fail-nth` fault (zero readback) from one
+  still pending (positive). SQLite motivates checking what survived.
+  Linux motivates checking what actually failed. Require lowercase
+  `p`, one retry and both before/after pairs in the guest record.
+  No host fault injection or persistent storage is involved.
 
-## Shared stack across cold replays
+## Last publication with one job already complete
 
-Kept the existing timeout and used [filtered register observation](stack_test.py).
-Rejected adding stack painting or a UART reporting command. Either would
-change the measured guest and the retry image has only 64 bytes of linked
-headroom. No changes to guest code, operator authority or proposal format.
-The observer streams up to 4 MiB of debug data per boot. It checks the
-initialized pointer at entry + 8, each observed adjustment and successor,
-and a final store before a self jump. It counts consecutive identical PC
-and sp pairs once. No repeats occurred in the recorded run.
+Kept fault selection in two suite-only builds of [the same queues](queues.h).
+Rejected adding a UART selector or enlarging the 16384-byte reservation.
+Only the trusted build defines `TEST_FAULT_B`. The ordinary operator
+keys still target A. No changes to admission, proposal authority, emitted
+predicate bytes or guest budgets. The single-fault fixture prints the
+ordinary help text. Its checked result identifies B by `retried=p`.
 
-`python3 -B runtime/smoke.py` passed with both sizes, the two diagnostic
-builds, Lean emission and schedule oracle, serial controls, link and channel
-refusals. All ten extra cold boots matched the checked untraced UART bytes
-and exit status, including both expected exits of 1. Nine synthetic
-traces failed as intended, including misalignment, both bounds, missing
-observations and a wrong delta. The duplicate control passed.
-`python3 -B runtime/smoke.py --replay` and the [my pz console sample](README.md#check-refusal-when-the-retry-also-fails)
-also passed separately. Use only the operator's two exact v1 lines
-(15 and 11 ASCII bytes before LF), enable keys and `mypzq` for that sample.
+[Schedule.final_b_retry_scores](Schedule.lean) reuses the local final
+attempt lemma with jobs exchanged. Given cursors (16,15) and a missed
+B offer, a second miss leaves B unchanged with one credit, 31 total
+commits and both prior scores. An exact retry gives 32 and selects both
+pending scores. The theorem assumes the cursors and supplied scores.
+The research lane's reported interleaving work motivated testing the
+global prefix. This branch does not import or assume that revision.
+
+`python3 -B runtime/smoke.py` passed both sizes, Lean emission and schedule
+checks, linked byte and channel refusals, serial tests and 14 traced cold
+boots. All four double failures exited 1 as required. The separate
+`python3 -B runtime/smoke.py --replay` passed at 61187 instructions.
+The [ordinary my pz sample](README.md#check-refusal-when-the-retry-also-fails)
+also passed with one retry at P. The two operator stage lines require
+15 and 11 ASCII bytes before LF. The [B test](README.md#check-bs-last-credit-after-a-finishes)
+uses only scripted input with a 12 second deadline per boot.
+
+For both B policies the private count changed 6 → 7. A correct pair
+retry published 6 once, giving 32 commits and 12 events. Learning
+replaced (0,15) with (7,8). With `TEST_BAD_RETRY`, the pair sum changed
+6 → 4. Both halted before quit at 31 commits and 11 events. Learning
+held (0,15), fixed held (0,0). Both cursors, caches, stride masks and
+all 97 log bytes matched the independent release schedule and Lean sums.
+The 93-byte prefix included A's completed `0P3` and ended at `0o6`.
+The old `0p3` and NUL survived where an early write would give `0p6`.
+Nine edited learned records failed, covering three score changes, a
+stale A completion, early B publication, either missing flip, an extra
+event and a changed NUL. Cold one-retry replays matched their earlier
+costs and replies against the oracle. Clean controls completed too.
+
+| B fixture | Setup | Mixed | Changed | Total | Observed stack B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clean me pe | 821 | 7011 | 7235 | 15067 | unmeasured |
+| Clean my py | 1444 | 7060 | 7371 | 15875 | unmeasured |
+| Recovered me p4 | 821 | 7011 | 7292 | 15124 | 592 |
+| Recovered my pz | 1444 | 7060 | 7414 | 15918 | 592 |
+| Refused me p4 | 821 | 7167 | 7319 | 15307 | 624 |
+| Refused my pz | 1444 | 7216 | 7433 | 16093 | 624 |
+
+Fixed e beat o by one instruction and learning by 794 on recovery.
+The ordinary A result also remained 15176 versus 15970. Compare
+within each build. Even clean B controls cost 52 fewer than their A
+counterparts. Selecting and recovering the B error added 57 for e
+and 43 for y. Counts include command handling, checks, dispatch, reuse
+and recovery. Refusal includes diagnostics through detection and omits
+the last publication. Excluded boot, UART waits, reporting, quit and
+halt. Each B boot probe cost another 380.
+
+| B image | Pair | Single | Image B | BSS B | Reserved B | Free B |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Single fault | 0x800025b8 | 0x800025c4 | 11624 | 256 | 15984 | 400 |
+| Double fault | 0x80002994 | 0x800029a0 | 11927 | 272 | 16304 | 80 |
+
+QEMU 10.2.1, one TCG hart, 32 MiB RAM, no BIOS or NIC. Reservations
+include padding and 4096 stack bytes. Filtered traces left 3504 and
+3472 stack bytes respectively. See [coverage](coverage.json). C control
+flow, cache and log writes, register discipline, loader, linked calls,
+counters and QEMU remain assumptions or observations. Volatile snapshot
+before halt only. No proof of restart, worst-case stack, speed, security
+or device behavior. No model trial or full repository gate in this lane.
+
+**Next for research.** Relate the abstract interleaved prefix to a
+fixed 97-byte buffer initially holding the prior run. Prove each
+accepted triple replaces exactly three bytes and refusal at slot 32
+preserves the first 31 records, prior last triple and NUL.
+
+## Prior shared stack across cold replays
+
+2026-12-16. [QEMU system invocation](https://www.qemu.org/docs/master/system/invocation.html),
+[RISC-V psABI v1.0 §2.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
+and [ADDI encoding](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+informed [filtered register observation](stack_test.py). A full linked
+trace exceeded 12 s. Sample each stack adjustment and successor for
+16-byte alignment and signed delta within the linked stack, with 4 MiB
+of debug output per boot. Avoided guest stack painting. The initial ten
+boots matched untraced UART and status. Nine invalid traces failed,
+and the duplicate control passed. A missing balanced call can escape.
 
 | Cold path | Minimum sp | Depth B | Remaining B | Adjustments | Untraced instructions |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -74,20 +134,8 @@ sequence tied fixed e on stack and lost on instructions.
 | Scratch fault | 0x800025f4 | 0x80002600 | 11680 | 256 | 16032 | 352 | 381 |
 | Retry fault | 0x800029a0 | 0x800029ac | 11943 | 272 | 16320 | 64 | 380 |
 
-Reservation includes alignment, BSS and the entire shared stack.
-One TCG hart, icount, 32 MiB QEMU RAM, no BIOS or NIC. The
-[observations](coverage.json) assume unchanged ELF and linked code,
-aligned execution, complete selected QEMU frames and the C callers'
-ABI and scratch discipline. A wholly missing balanced call can escape
-this test. No proof of C stack accesses, worst-case depth, linked
-execution, OS security, timing or MCU suitability. No model trial,
-deployment or full repository gate in this lane.
-
-**Next for self-improvement.** Compare the same mixed then phased
-inputs and P error with fixed e. Report the caller's stack reservation,
-observed depth and untraced setup plus retry cost separately. Keep the
-in-dispatch activation case distinct from ordinary rolling work.
-No sibling revision is assumed present.
+The previous self-improvement handoff requested stack and instruction
+costs for these same mixed and phased controls.
 
 ## Prior learned retry and current cost controls
 

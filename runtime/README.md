@@ -309,6 +309,24 @@ from empty state. There is no persistent recovery or in-place resume.
 The [fixed comparison](EVIDENCE.md) charges setup and the same P fault
 to each two-replay sequence. Fixed `me` then `p4` won this comparison.
 
+### Check B's last credit after A finishes
+
+Run `python3 -B runtime/smoke.py` from the repository root. Only the
+suite builds with `TEST_FAULT_B`. It moves the fault to B for the
+scripted `my pz` and fixed `me p4` comparisons. Use the case of
+`retried=p` in the result to identify B. The menu describes the ordinary
+console, where the same keys still target A. Neither a proposal nor a
+UART command can choose the test build.
+
+The first B image retries once and publishes `0p6` at slot 32. Learning
+then reports `excess=7,8`. With `TEST_BAD_RETRY` added, look for
+`retry p 1 6 7 6 4 6 commits 31 11` followed by `excess 0 15` for
+learning or `excess 0 0` for fixed. The 31 committed triples include
+A's final `0P3` and end at B's `0o6`. The remaining `0p3` and NUL
+belong to the previous run. B still has one credit. Both double faults
+must exit 1 before quit. The suite repeats each successful one-retry
+run from cold and checks clean `my py` and `me pe` controls.
+
 ## Replay changing queue depths
 
 This local example enables monitoring and scheduling, runs normal and vetoed work,
@@ -409,11 +427,11 @@ llama-completion on PATH. It benchmarks hints only.
 
 ## Observe stack use during replay
 
-Run `python3 -B runtime/smoke.py` with QEMU 10.2.1. Look for ten
+Run `python3 -B runtime/smoke.py` with QEMU 10.2.1. Look for fourteen
 `stack` lines. Each identifies the last line of operator keys or the
 small image, QEMU exit code, minimum observed stack pointer, depth and
 remaining stack in bytes, total linked reservation, observed adjustments
-and duplicate samples. Exit 1 is required on both double failures.
+and duplicate samples. Exit 1 is required on all four double failures.
 `--console` and `--replay` keep their ordinary QEMU invocation.
 
 The [test observer](stack_test.py) reruns selected cold boots from the
@@ -479,6 +497,10 @@ retry to fault injection when that candidate, if present, is exact.
 retry value. In the abstract completion rule a second mismatch preserves
 A and both previous scores. A correct retry commits A, but the pending
 scores take effect only if B has also finished.
+`final_b_retry_scores` covers A complete and B at 15 after a missed
+offer. A second miss keeps B unchanged, one credit and both old scores
+at 31 total commits. An exact retry completes B and takes both new
+scores. The proof assumes the starting cursors and supplied scores.
 Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.

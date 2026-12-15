@@ -392,14 +392,14 @@ FINAL = {**DIGITS, "x": "o", "h": "v", "z": "y"}
 FINAL_KEY = {mode: key for key, mode in FINAL.items()}
 
 
-def rolling_result(keys, counts, state, monitored=True, *, prior=None):
+def rolling_result(keys, counts, state, monitored=True, *, prior=None, final_window="P"):
     """Select full Lean sums by absolute start. Predict slide attempts
-    separately from counts, including the rejected attempt at H or P."""
+    separately from counts, including the rejected attempt at H, P or p."""
     starts = window_starts(keys[0])
     lifecycle = keys[0] == "l"
     final = keys[1] in FINAL
     mode = FINAL[keys[1]] if final else keys[1].lower()
-    fault = "P" if final else "H" if keys[1].isupper() else "-"
+    fault = final_window if final else "H" if keys[1].isupper() else "-"
     if keys == "ls":
         mode, fault = "n", "C"
     slides, doubles, expected = [], [], []
@@ -447,14 +447,19 @@ def retry_setup(enable_roll):
     return cases
 
 
-def retry_cases(counts, fault):
-    on = (1, 1, 1)
-    cases = retry_setup(True)
+def retry_cases(counts, fault, final_window):
+    # g4 retains the original ROLL-enabled control. The matched fixed
+    # comparison me p4 needs only the monitor and never teaches.
+    enable = fault != "p4"
+    state = (1, 1, 1) if enable else (0, 0, 0)
+    cases = retry_setup(enable)
     prior = (0, 0)
     if fault == "pz":
-        cases.append(rolling_result("my", counts, on, prior=prior))
+        cases.append(rolling_result("my", counts, state, prior=prior))
         prior = excess_steps("m")
-    return cases + [rolling_result(fault, counts, on, prior=prior)]
+    elif fault == "p4":
+        cases.append(rolling_result("me", counts, state))
+    return cases + [rolling_result(fault, counts, state, prior=prior, final_window=final_window)]
 
 
 def check_retry_record(record, expected, buffer):
@@ -467,8 +472,8 @@ def check_retry_record(record, expected, buffer):
     return int(retired)
 
 
-def test_bad_retry(cmd, counts, fault, observe):
-    cases = retry_cases(counts, fault)
+def test_bad_retry(cmd, counts, fault, observe, final_window):
+    cases = retry_cases(counts, fault, final_window)
     keys = "".join(case[0] for case in cases) + "q"
     result = sp.run(cmd, input=keys.encode("ascii"), stdout=sp.PIPE, timeout=12)
     output = result.stdout.decode("ascii")
@@ -479,25 +484,25 @@ def test_bad_retry(cmd, counts, fault, observe):
     check_probe(lines[0])
     setup = check_replies(lines[1:-1], cases[:-1])
 
-    # Independent release schedule and Lean full sums, up to but excluding P.
+    # Independent release schedule and Lean full sums, excluding the failed window.
     def select(starts):
         return [[row[i] for i in offsets] for row, offsets in zip(counts, starts)]
 
     starts = window_starts(fault[0])
     windows = select(starts)
     trace = queue_schedule(windows, 4, True, False)[0]
-    prefix = trace[:next(i for i, triple in enumerate(trace) if triple[1] == "P")]
+    prefix = trace[:next(i for i, triple in enumerate(trace) if triple[1] == final_window)]
     done = [sum(t[1].isupper() for t in prefix), sum(t[1].islower() for t in prefix)]
-    check(done == [15, 12], "unexpected scheduling prefix at P")
+    check(done == {"P": [15, 12], "p": [16, 15]}[final_window],
+          f"unexpected scheduling prefix at {final_window}")
     low = sum(max(0, n-10) for n in done)
-    value = windows[0][-1]
-    prior = (0, 0)
+    value = windows["Pp".index(final_window)][-1]
+    prior = excess_steps("m") if fault == "pz" else (0, 0)
     old_log = "\0" * 97
-    if fault == "pz":
-        prior = excess_steps("m")
+    if fault in ("pz", "p4"):
         training = queue_schedule(select(window_starts("m")), 4, True, False)[0]
         old_log = "".join(training) + "\0"
-    expected = (f"retry P 1 {value} {value^1} {value} {value^2} {value}"
+    expected = (f"retry {final_window} 1 {value} {value^1} {value} {value^2} {value}"
                 f" commits {len(prefix)} {low} excess {prior[0]} {prior[1]}")
     for offsets, row, n, score in zip(starts, windows, done, prior):
         # Cursor, previous start + 1, count, resume, gap, bits, slides, doubles.
@@ -512,16 +517,26 @@ def test_bad_retry(cmd, counts, fault, observe):
     record = lines[-1]
     retired = check_retry_record(record, expected, buffer)
     observe(keys, output, result.returncode)
-    print(fault, "double failure prior costs", setup, "through mismatch", retired,
+    print(fault, final_window, "double failure prior costs", setup, "through mismatch", retired,
           "commits", len(prefix), "credit", [16-n for n in done], "low", low, "scores", prior)
 
     if fault == "pz":
-        # A partial score update and even a correct P written too early
+        # A partial score update and even a correct count written too early
         # must be distinguishable from the state at terminal refusal.
         a, b = excess_steps("p")
         edits = [(f" excess {prior[0]} {prior[1]} ", f" excess {x} {y} ")
                  for x, y in ((a, prior[1]), (prior[0], b), (a, b))]
         edits.append((buffer, committed + trace[len(prefix)] + buffer[len(committed)+3:]))
+        if final_window == "p":
+            # Detect loss of A's completed P, either missing flip, an
+            # extra monitor event and a changed final NUL independently.
+            check(prefix[27][1] == "P" and buffer[-4:] == "0p3\0" and trace[-1] == "0p6",
+                  "B fixture needs distinct old and pending final records")
+            edits += [(prefix[27], training[27]),
+                      ("retry p 1 6 7", "retry p 1 6 6"),
+                      (" 6 4 6 commits", " 6 6 6 commits"),
+                      (" commits 31 11 ", " commits 31 12 "),
+                      (buffer, buffer[:-1] + "x")]
         for old, new in edits:
             check(old != new and record.count(old) == 1, "invalid refusal fixture")
             try:
@@ -529,22 +544,22 @@ def test_bad_retry(cmd, counts, fault, observe):
             except RuntimeError:
                 continue
             raise RuntimeError("accepted changed learning or early publication")
-        print("refused", len(edits), "edited pz records")
+        print("refused", len(edits), "edited pz records at", final_window)
 
 
-def compare_retry_costs(cmd, counts, learned, observe):
-    # Same two workloads, monitor and P error. A fixed plan skips ROLL setup.
+def compare_retry_costs(cmd, counts, learned, observe, final_window):
+    # Same two workloads, monitor and final error. A fixed plan skips ROLL setup.
     monitor = retry_setup(False)
     fixed = {}
     for mode in FIXED + "ov":
         keys = ["m" + mode, "p" + FINAL_KEY[mode]]
-        cases = [rolling_result(key, counts, (0, 0, 0)) for key in keys]
+        cases = [rolling_result(key, counts, (0, 0, 0), final_window=final_window) for key in keys]
         costs = console_trace(cmd, monitor + cases, observe=observe if mode == "e" else None)
         fixed[mode] = costs
         print("mixed then phases", keys, costs[2:], "setup", sum(costs[:2]),
               "total", sum(costs))
     best = min(fixed, key=lambda m: sum(fixed[m]))
-    print("my pz minus best fixed", best, sum(learned) - sum(fixed[best]))
+    print("my pz at", final_window, "minus best fixed", best, sum(learned) - sum(fixed[best]))
 
     # Isolate the recovery charge with clean cold controls for both.
     for mode, faulted in (("e", fixed["e"]), ("y", learned)):
@@ -556,7 +571,7 @@ def compare_retry_costs(cmd, counts, learned, observe):
         ])
         check(clean[:-1] == faulted[:-1], "changed setup or first replay")
         print("clean p" + mode, clean[-1], "total", sum(clean),
-              "P error extra", faulted[-1] - clean[-1])
+              final_window, "error extra", faulted[-1] - clean[-1])
 
 
 def test_rolling(cmd, counts, observe):
@@ -773,11 +788,15 @@ def test(policy, mode):
                                       for row in counts), "invalid window counts")
     build_and_boot(blocks, counts, mode)
     if mode == "suite":
+        build_and_boot(blocks, counts, "retry_b")
         build_and_boot(blocks, counts, "bad_scratch")
 
 
 def build_and_boot(blocks, counts, mode):
     console = mode != "small"
+    final_window = "p" if mode in ("retry_b", "bad_retry_b") else "P"
+    faults = ("p4", "pz") if final_window == "p" else ("g4", "pz")
+    bad_retry = mode in ("bad_retry", "bad_retry_b")
     with tempfile.TemporaryDirectory(dir="runtime") as tmp:
         base = Path(tmp)
         asm, elf, flat = [base / s for s in ("ops.S", "guest.elf", "image.bin")]
@@ -792,7 +811,8 @@ def build_and_boot(blocks, counts, mode):
                 "-march=rv64im_zicsr", "-mabi=lp64", "-mcmodel=medany", "-mno-relax",
                 *(["-DCONSOLE"] if console else []),
                 *(["-DTEST_BAD_SCRATCH"] if mode == "bad_scratch" else []),
-                *(["-DTEST_BAD_RETRY"] if mode == "bad_retry" else []),
+                *(["-DTEST_BAD_RETRY"] if bad_retry else []),
+                *(["-DTEST_FAULT_B"] if final_window == "p" else []),
                 "-Os", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
                 "-Wall", "-Wextra", "-Werror", "-c", src, "-o", obj)
             objs.append(obj)
@@ -821,26 +841,29 @@ def build_and_boot(blocks, counts, mode):
         if mode == "bad_scratch":
             test_scratch_refusal(cmd, observe)
             return
-        if mode == "bad_retry":
-            for fault in ("g4", "pz"):
-                test_bad_retry(cmd, counts, fault, observe)
+        if bad_retry:
+            for fault in faults:
+                test_bad_retry(cmd, counts, fault, observe, final_window)
             return
-        if console:
+        if mode in ("suite", "--replay"):
             replay_monitor(cmd, observe if mode == "suite" else None)
             if mode == "--replay":
                 return
             test_console(cmd)
             test_queues(cmd, [row[:16] for row in counts])
             test_rolling(cmd, counts, observe)
-            controls = {fault: retry_cases(counts, fault) for fault in ("g4", "pz")}
-            before = {key: console_trace(cmd, cases, observe=observe)
+        if console:
+            controls = {fault: retry_cases(counts, fault, final_window) for fault in faults}
+            before = {key: console_trace(cmd, cases, observe=observe if key != "p4" else None)
                       for key, cases in controls.items()}
-            build_and_boot(blocks, counts, "bad_retry")
+            build_and_boot(blocks, counts, "bad_retry_b" if final_window == "p" else "bad_retry")
             for key, cases in controls.items():
                 costs = console_trace(cmd, cases)
                 check(costs == before[key], "cold recovery costs changed")
-                print(key, "cold controls", sum(costs[:4]), "work", costs[4:], "total", sum(costs))
-            compare_retry_costs(cmd, counts, before["pz"], observe)
+                n = 2 if key == "p4" else 4
+                print(key, final_window, "cold controls", sum(costs[:n]),
+                      "work", costs[n:], "total", sum(costs))
+            compare_retry_costs(cmd, counts, before["pz"], observe, final_window)
             return
         for _ in range(2):
             trace = run(*cmd, timeout=12)

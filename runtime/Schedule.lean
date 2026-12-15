@@ -574,6 +574,23 @@ theorem final_retry_scores (a b : Committed) (last : a.cursor = 15)
   · rw [rejected _ _ _ _ _ (Or.inr ok)]
     simp [ok, last, finishScores]
 
+-- B owns the only remaining credit. Reuse the final attempt lemma
+-- with the jobs exchanged, keeping the original order of both scores.
+theorem final_b_retry_scores (a b : Committed) (done : a.cursor = 16)
+    (last : b.cursor = 15) (old pending : Scores) (pos : Nat) (xs : Batch)
+    (offer retry : Int) (miss : offer ≠ alerts xs) :
+    let next := attempt (attempt b pos xs offer false) pos xs retry false
+    if retry = alerts xs then
+      next = ⟨16, pos, alerts xs⟩ ∧ a.cursor + next.cursor = 32 ∧
+        finishScores old pending a next = pending
+    else
+      next = b ∧ a.cursor + next.cursor = 31 ∧ 16 - next.cursor = 1 ∧
+        finishScores old pending a next = old := by
+  have step := (final_retry_scores b a last old pending pos xs offer retry miss).1
+  dsimp only
+  rw [step]
+  by_cases ok : retry = alerts xs <;> simp [ok, done, last, finishScores]
+
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []
   | [], _ :: _ | _ :: _, [] => none

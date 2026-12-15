@@ -40,6 +40,10 @@
         {"image": "TEST_BAD_RETRY", "case": "g4", "reserved_bytes": 16320, "min_sp": "0x80003d40", "depth_bytes": 640, "remaining_bytes": 3456, "adjustments": 180},
         {"image": "TEST_BAD_RETRY", "case": "my pz", "reserved_bytes": 16320, "min_sp": "0x80003d40", "depth_bytes": 640, "remaining_bytes": 3456, "adjustments": 216},
         {"image": "console", "case": "me p4", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 171},
+        {"image": "TEST_FAULT_B", "case": "me p4", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 171},
+        {"image": "TEST_FAULT_B", "case": "my pz", "reserved_bytes": 15984, "min_sp": "0x80003c20", "depth_bytes": 592, "remaining_bytes": 3504, "adjustments": 197},
+        {"image": "TEST_FAULT_B TEST_BAD_RETRY", "case": "me p4", "reserved_bytes": 16304, "min_sp": "0x80003d40", "depth_bytes": 624, "remaining_bytes": 3472, "adjustments": 194},
+        {"image": "TEST_FAULT_B TEST_BAD_RETRY", "case": "my pz", "reserved_bytes": 16304, "min_sp": "0x80003d40", "depth_bytes": 624, "remaining_bytes": 3472, "adjustments": 216},
         {"image": "TEST_BAD_SCRATCH", "case": "monitor refusal and undo", "reserved_bytes": 16032, "min_sp": "0x80003cc0", "depth_bytes": 480, "remaining_bytes": 3616, "adjustments": 219}
       ],
       "scope": "Sampled stack pointer displacement for these linked fixtures only. Assumes complete filtered logs. No memory access or worst case stack bound."
@@ -104,6 +108,39 @@
           "best_fixed": "e",
           "retired_including_setup_excluding_boot": {"me_p4": 15176, "my_pz": 15970},
           "clean_controls": {"me_pe": 15119, "my_py": 15927}
+        }
+      },
+      "terminal_b": {
+        "suite_only_define": "TEST_FAULT_B",
+        "fault_job": 1,
+        "control": {"image_bytes": 11624, "reserved_bytes": 15984},
+        "double_fault": {"additional_define": "TEST_BAD_RETRY", "image_bytes": 11927, "reserved_bytes": 16304},
+        "cold_boot_order_per_policy": ["one flip", "double fault", "one flip", "clean control"],
+        "window": "p",
+        "recovered": {"retries": 1, "commits": 32, "low": 12, "last_triple": "0p6", "learned_excess": [7, 8]},
+        "refused": {
+          "candidate_before_after": [6, 7],
+          "reference_before_after": [6, 4],
+          "expected": 6,
+          "retries": 1,
+          "commits": 31,
+          "low": 11,
+          "cursors": [16, 15],
+          "remaining_credit": [0, 1],
+          "trace_prefix_bytes": 93,
+          "untouched_tail": "0p3\u0000",
+          "terminal": "FAIL before quit",
+          "qemu_exit": 1,
+          "me_p4": {"excess": [0, 0], "cache_by_job": [[23, 3, 0, 0, 0], [23, 6, 0, 0, 0]], "slides": [510, 32256], "doubles": [65024, 510]},
+          "my_pz": {"excess": [0, 15], "cache_by_job": [[23, 3, 0, 0, 0], [0, 0, 16, 0, 0]], "slides": [510, 0], "doubles": [65024, 0]},
+          "rejected_my_pz_edits": ["A score", "B score", "both scores", "early p", "stale P", "missing candidate flip", "missing retry flip", "extra event", "changed NUL"]
+        },
+        "comparison": {
+          "units": "retired guest instructions including setup, excluding boot, UART waits, output and quit",
+          "clean": {"me_pe": 15067, "my_py": 15875},
+          "one_flip": {"f": 15522, "a": 15209, "b": 15737, "i": 15420, "e": 15124, "k": 16312, "o": 15125, "v": 15491, "y": 15918},
+          "best_fixed": "e",
+          "double_fault_through_detection": {"me_p4": 15307, "my_pz": 16093}
         }
       },
       "scope": "Volatile snapshots before the terminal check. No proof of the C trace, fault injection, score writes or restart."
@@ -186,6 +223,7 @@
       "Schedule.learned_retry",
       "Schedule.learned_last",
       "Schedule.final_retry_scores",
+      "Schedule.final_b_retry_scores",
       "Schedule.ordered_once",
       "Schedule.bounded_wait",
       "Schedule.guarded_step"
@@ -195,7 +233,7 @@
     "lifecycle_scope": "Assume a staged option, supplied trial outcomes and immutable windows indexed by job and position. An abstract setting change or checked publication with credit preserves cacheOK. A valid seed denotes an active job with cursor in 1..16 and exact last committed count. Disable clears both seeds, off publications cannot seed, failed activation preserves undo and restoration consumes it. After restore the first unsuspended publication per job ignores stale data. Full sums of fresh single or pair blocks on signed bytes equal intent. Dispatch timing and C representation are outside the proof.",
     "byte_scope": "In the abstract model, a width eight encoding is in [0,255] with population equal to alerts. Given an exact encoding and seven or six shared samples, one or two fresh single blocks on signed incoming bytes produce the next encoding. byteOK extends cacheOK with the ordered byte at the last committed position or zero for invalid entries. Changes and checked publications preserve this invariant. Unequal ordered bits veto even a correct count and retry once. No proof of C shifts, dispatch or costs.",
     "learning_scope": "For any score and available credit the abstract checked step commits the intended count once. With an exact optional rolling candidate the retry flag equals the injected fault. For 15 positive strides from zero spanning at most 30, the recovered last position determines the bounded sum of stride excesses. Disable and undo reset both scores. Failed activation while off preserves them. No proof of measured profitability, C profile generation or controller refinement.",
-    "terminal_scope": "With A at cursor 15 and a rejected offer, a mismatching retry preserves A and both scores. An exact retry advances A to 16. The abstract completion rule then selects the supplied pending scores only if B is at 16. Does not model C stores, dispatch or the log.",
+    "terminal_scope": "With A at cursor 15 and a rejected offer, a mismatching retry preserves A and both scores. An exact retry advances A to 16 and adopts the pending scores only if B is at 16. With A complete and B at 15 after a missed offer, an incorrect retry preserves B, one credit, 31 total commits and both scores. An exact retry gives 32 commits and takes both pending scores. Does not model C stores, dispatch or the log.",
     "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {

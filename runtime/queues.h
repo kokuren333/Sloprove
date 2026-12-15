@@ -204,8 +204,13 @@ static void publish(unsigned job, unsigned ordinal, unsigned tag, int veto,
         count=count_window(xs,original);
 #ifdef TEST_BAD_RETRY
         pair=count;
+#ifdef TEST_FAULT_B
+        if(id=='p' && profile=='p' &&
+           (plan==(BOTH|TWO) || plan==(LEARN|TWO|ROLL_A)))
+#else
         if(id=='P' && ((profile=='g' && plan==(BOTH|TWO)) ||
                        (profile=='p' && plan==(LEARN|TWO|ROLL_A))))
+#endif
             count^=2; /* Distinguish the retry from the first low-bit error. */
 #endif
     }
@@ -258,8 +263,14 @@ static void transition(Cache cache[2]) {
     replay.transitions[(n-12)/2]=counter()-start;
 }
 
-/* fault is an A ordinal or WINDOWS for a clean replay. */
+/* Only a trusted test build can move the fault to the other job.
+   WINDOWS still means a clean replay for both jobs. */
 static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigned plan) {
+#ifdef TEST_FAULT_B
+    const unsigned fault_job=1;
+#else
+    const unsigned fault_job=0;
+#endif
     int lifecycle=profile=='l';
     if(lifecycle) profile='p';
     unsigned next[2]={0,0}, released[2]={8,0};
@@ -292,7 +303,7 @@ static void run_queues(unsigned fixed, unsigned fault, unsigned profile, unsigne
             if(next[peer]<released[peer]) ++wait;
             if(wait>replay.peak) replay.peak=wait;
             require(wait<=GAP && replay.commits<WORK);
-            publish(job,next[job],used ? 0 : q,!job && next[job]==fault,
+            publish(job,next[job],used ? 0 : q,job==fault_job && next[job]==fault,
                     profile,plan,&cache[job]);
             ++next[job];
             switch(replay.commits) {
