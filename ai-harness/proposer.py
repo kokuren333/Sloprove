@@ -1,0 +1,76 @@
+"""Untrusted hints only. No generated text is interpreted as a command."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+MODEL_SHA256 = "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d"
+
+
+def deterministic(live, fuel):
+    return int(not live and fuel >= 2)
+
+
+def prompt(style, live, fuel):
+    state = "live" if live else "dead"
+    if style == "baseline":
+        return ("RV64 threshold plan. 1 = replace, 0 = keep. "
+                "Replace only if a1 is dead and fuel >= 2. Answer one digit.\n"
+                "dead fuel=3 -> 1\nlive fuel=3 -> 0\ndead fuel=1 -> 0\n"
+                f"{state} fuel={fuel} ->")
+    if style == "concise":
+        return ("1 if dead and fuel>=2 else 0\n"
+                "live 3=0\ndead 3=1\ndead 1=0\n"
+                f"{state} {fuel}=")
+    raise ValueError("unknown prompt")
+
+
+def digit(raw):
+    return {b"0": 0, b"1": 1}.get(raw.strip())
+
+
+def envelope(bit):
+    symbol = ("reference", "compact")[bit]
+    return json.dumps({"v": 1, "task": "count_lt", "threshold": 7, "plan": [symbol]},
+                      separators=(",", ":")).encode()
+
+
+def local_command():
+    exe = Path(os.environ.get("LLAMA_COMPLETION", ""))
+    model = Path(os.environ.get("SLOP_TINY_MODEL", ""))
+    if not (exe.is_file() and os.access(exe, os.X_OK) and model.is_file()):
+        raise SystemExit("local executable or model unavailable")
+    with model.open("rb") as src:
+        if hashlib.file_digest(src, "sha256").hexdigest() != MODEL_SHA256:
+            raise SystemExit("different local model, paired trial requires pinned Q4_K_M")
+    return [str(exe.resolve()), "--offline", "-m", str(model.resolve()),
+            "-ngl", "0", "-dev", "none", "--no-op-offload", "-t", "2", "-tb", "2",
+            "-c", "512", "-n", "2", "--temp", "0", "--seed", "42",
+            "--no-display-prompt", "-no-cnv", "--perf", "--verbose", "-p"]
+
+
+def token_counts(log):
+    # This completion build accepts both prompt and generated tokens into
+    # the sampler. Check the difference against each sampling budget decrement.
+    prompts = re.findall(rb"prompt eval time\s*=[^\n]*?ms /\s*(\d+) tokens", log)
+    samples = re.findall(rb"samplers time\s*=[^\n]*?ms /\s*(\d+) tokens", log)
+    remaining = re.findall(rb"\bn_remain: (\d+)\s*$", log, re.M)
+    if len(prompts) != 1 or not 0 < (n := int(prompts[0])) <= 512:
+        return None, None
+    if len(samples) == 1 and remaining in ([b"1"], [b"1", b"0"]):
+        if int(samples[0]) - n == len(remaining):
+            return n, len(remaining)
+    return n, None
+
+
+def infer(command, text):
+    try:
+        proc = subprocess.run(
+            [*command, text], stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=15, check=True,
+            env={"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2", "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        return None, None, None, True
+    return digit(proc.stdout), *token_counts(proc.stderr), False

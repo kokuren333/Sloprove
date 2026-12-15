@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "date": "2026-12-15",
+  "scope": "Host only, fixed synthetic binary eligibility and stream replay",
+  "smoke": "python3 -B ai-harness/smoke.py",
+  "paired": "python3 -B ai-harness/smoke.py --model",
+  "lean": {
+    "version": "4.36.0",
+    "fixture": "ai-harness/Oracle.lean",
+    "oracle": "runtime/Emit.lean",
+    "entry": "decision",
+    "existing_theorems": [
+      "approved",
+      "AxiomProofs.Recompile.RV64.recompile_sound",
+      "AxiomProofs.Recompile.RV64.exec_emit",
+      "AxiomProofs.Recompile.Mask.fromBits_bits"
+    ],
+    "added_theorems": [],
+    "threads": 2,
+    "max_seconds_per_call": 60,
+    "max_seconds_total": 120
+  },
+  "contract": {
+    "task": "count_lt",
+    "threshold": 7,
+    "input": "sign extended i32 in a0 at fresh call",
+    "scratch_initial": 100,
+    "source": "little endian RV64I pair",
+    "source_bytes": 8,
+    "compact_bytes": 4,
+    "min_source_fuel": 2,
+    "compact_requires_dead_a1": true,
+    "refusal_executes": false,
+    "v1": {"max_bytes": 512, "min_symbols": 1, "max_symbols": 8, "symbols": ["compact", "reference"]},
+    "stream": [-2147483648, -1, 0, 6, 7, 8, 2147483647],
+    "expected_count": 4,
+    "fixture_block_steps": {"reference": 14, "compact": 7, "alternating": 10, "forced_recovery": 21}
+  },
+  "tests": {
+    "original": {"both_fuels": [0, 2, 4, 8], "cases": 8, "replace": 3, "keep": 3, "refuse": 2, "block_steps": 63},
+    "held_out": {"both_fuels": [5, 9, 12, 17], "live_only_fuels": [1], "cases": 9, "replace": 4, "keep": 4, "refuse": 1, "block_steps": 84},
+    "invalid_envelopes": 17,
+    "invalid_digits": 5,
+    "score_cross_product": 9,
+    "forced_reference_retries": 1,
+    "stale_liveness": true,
+    "malformed_block": true,
+    "wrong_intent": true
+  },
+  "model": {
+    "name": "SmolLM2-135M-Instruct Q4_K_M",
+    "sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+    "completion_build": "017c3a7",
+    "cpu_threads": 2,
+    "batch_threads": 2,
+    "gpu_layers": 0,
+    "context": 512,
+    "temperature": 0,
+    "seed": 42,
+    "max_predictions": 2,
+    "timeout_seconds_per_call": 15,
+    "calls": 34,
+    "model_retries": 0
+  },
+  "outside_proof": ["intent selection", "liveness input", "Python", "CLI", "model", "composition", "recovery", "timing", "guest and hardware"]
+}
