@@ -1,10 +1,21 @@
 {
-  "milestone": "Strict mapper-zero iNES admission, lossless PRG/CHR partition and minimum acceptance certificate",
-  "commit_title": "Verify NES mapper-zero layout and the 16-byte admission bound",
+  "milestone": "Strict NES reset entry with mirrored or linear PRG and an exact 18-byte certificate",
+  "commit_title": "Verify NES PRG translation, reset entry and the 18-byte minimum",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "nes_prg_bounds": "AxiomProofs.Recompile.NES.prg_bounds",
+    "nes_windows": "AxiomProofs.Recompile.NES.windows",
+    "nes_mirrored": "AxiomProofs.Recompile.NES.mirrored",
+    "nes_linear": "AxiomProofs.Recompile.NES.linear",
+    "nes_vector_offsets": "AxiomProofs.Recompile.NES.vector_offsets",
+    "nes_reset_iff": "AxiomProofs.Recompile.NES.reset_iff",
+    "nes_resetEntry_iff": "AxiomProofs.Recompile.NES.resetEntry_iff",
+    "nes_reset_accepts": "AxiomProofs.Recompile.NES.reset_accepts",
+    "nes_reset_suffices": "AxiomProofs.Recompile.NES.reset_suffices",
+    "nes_chr_independent": "AxiomProofs.Recompile.NES.chr_independent",
+    "nes_reset_minimum": "AxiomProofs.Recompile.NES.reset_minimum",
     "nes_admission_iff": "AxiomProofs.Recompile.NES.admission_iff",
     "nes_layout_iff": "AxiomProofs.Recompile.NES.layout_iff",
     "nes_segments": "AxiomProofs.Recompile.NES.segments",
@@ -328,6 +339,16 @@
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "nes_reset_bounds": {
+    "scope": "Each successful reset at known file size. In-file offset lists forcing identical CPU PC and absolute file offset under every completion, without cached metadata.",
+    "metric": "Certificate length in byte observations, including repeats",
+    "U": 18, "L": 18, "gap": 0,
+    "status": "Proved optimum for success. All 16 header and both vector bytes are necessary.",
+    "search_budget": "One header and one two-byte vector. Analytic substitution at omitted positions.",
+    "evidence": ["nes_reset_suffices", "nes_reset_minimum", "nes_minimum", "nes_reset_iff"],
+    "reproduce": "targeted_checks.passed and RecompileNESReset.md",
+    "unknown": ["per-refusal minimum", "physical reads", "latency", "peak memory", "energy", "area"]
   },
   "nes_bounds": {
     "scope": "Each accepted image at known size. In-file offset lists fixing the same inspect answer under every completion, without cached metadata.",
@@ -654,6 +675,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "nes_reset": {
+      "entry": ["Recompile.NES.resetEntry", "Recompile.NES.reset", "Recompile.NES.prgOffset"],
+      "domain": "Owned immutable files under limits.nes, maximum accepted 40976 bytes. Address helper checks PRG geometry only and requires an inspected layout.",
+      "observation": "Refusal or little-endian PC from $FFFC/$FFFD in $8000..$FFFF and absolute in-PRG offset. Mirror 16384 bytes or map 32768 linearly. Same-size CHR edits preserve the answer.",
+      "excluded": "CPU step, reset timing, VM budgets, authenticity, browser I/O, emulator correctness, playability.",
+      "evidence": ["nes_prg_bounds", "nes_windows", "nes_mirrored", "nes_linear", "nes_vector_offsets", "nes_reset_iff", "nes_resetEntry_iff", "nes_reset_accepts", "nes_chr_independent"]
+    },
     "nes": {
       "entry": ["Recompile.NES.inspectBytes", "Recompile.NES.inspect", "Recompile.NES.admitLayout"],
       "domain": "Consistent byte view and size. iNES magic, PRG 1..2, CHR 0..1, byte 6 in 0..3, bytes 7..15 zero. Counts-only entry requires independent header validation.",
@@ -881,6 +909,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileNESReset.md, Lean and Node v26.13.1, two explicit CPU window tables and four owned image layouts",
+      "address_cases": 131072, "reset_cases": 52, "reset_accepted": 28, "reset_refused": 24,
+      "mismatches": {"prgOffset": 0, "resetEntry": 0, "linear_only": 16384, "EOF_relative_on_accepted": 14}
+    },
+    {
       "fixture": "RecompileNES.md, owned synthetic byte arrays and independent header table, Node v26.13.1, product 7cf877d Uint8Array and Blob",
       "bounded_cases": 4129, "passed": 4129, "accepted": 23, "single_byte_substitutions": 4080,
       "product_comparisons": 8258, "product_mismatches": 0,
@@ -989,6 +1022,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESReset",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESReset.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESReset.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileNESReset.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileNESReset.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileNESReset.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNES",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNES.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNES.lean",
@@ -1133,9 +1171,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The 16-byte admission bounds meet and both product APIs matched. Move from physical ranges to NES PRG address mapping before instruction lifting.",
+  "switch": "Reset certificate bounds meet and both PRG widths match the independent oracle. Advance to instruction fetch across the mirrored boundary.",
   "next": [
-    "Prove mapper-zero reset-vector fetch stays inside admitted PRG for mirrored 16 KiB and linear 32 KiB. Test owned images with distinct vector and CHR bytes and refuse unsupported entry addresses.",
+    "Lift NES LDA immediate from an admitted reset PC. Map both bytes separately, test $BFFF and refuse wrap at $FFFF. Compare A, N/Z, preserved state, PC and cycles against an independent oracle.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]
