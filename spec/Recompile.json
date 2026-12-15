@@ -1,10 +1,18 @@
 {
-  "milestone": "NES reset LDA and immediate EOR with four PRG reads, two register checkpoints and a folded VM accumulator",
-  "commit_title": "Verify NES LDA and EOR composition and reject mirrored reset conflicts",
+  "milestone": "NES reset LDA/EOR to packed Wasm with checkpoint refusal and validation against a fresh lift",
+  "commit_title": "Verify NES LDA/EOR Wasm fusion and reject observable checkpoints",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "nes_compileResetLDAEOR_iff": "AxiomProofs.Recompile.NES.compileResetLDAEOR_iff",
+    "nes_fusion_checkpoint_refused": "AxiomProofs.Recompile.NES.fusion_checkpoint_refused",
+    "nes_lda_flags_overwrite": "AxiomProofs.Recompile.NES.lda_flags_overwrite",
+    "nes_lda_eor_wasm_run": "AxiomProofs.Recompile.NES.lda_eor_wasm_run",
+    "nes_compileResetLDAEOR_correct": "AxiomProofs.Recompile.NES.compileResetLDAEOR_correct",
+    "nes_checkResetLDAEOR_iff": "AxiomProofs.Recompile.NES.checkResetLDAEOR_iff",
+    "nes_lda_eor_wasm_size": "AxiomProofs.Recompile.NES.lda_eor_wasm_size",
+    "nes_lda_eor_wasm_minimum": "AxiomProofs.Recompile.NES.lda_eor_wasm_minimum",
     "nes_liftResetLDAEOR_iff": "AxiomProofs.Recompile.NES.liftResetLDAEOR_iff",
     "nes_bffd_conflict": "AxiomProofs.Recompile.NES.bffd_conflict",
     "nes_stepEOR_correct": "AxiomProofs.Recompile.NES.stepEOR_correct",
@@ -365,6 +373,16 @@
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "nes_fusion_bounds": {
+    "scope": "Fixed admitted LDA/EOR and v = x XOR y. Final packed A/P for all byte P at two slots in the same decoded frame as nes_lda_wasm_bounds, including padding.",
+    "metric": "Standalone module bytes. B = 42 for v=0, 43 for 1..31, 44 for 32..255.",
+    "U": "B", "L": "B", "gap": 0,
+    "status": "Proved optimum within the fixed frame only.",
+    "search_budget": "One fused emission per block and analytic lower bound. Two separate calls as empirical baseline.",
+    "evidence": ["nes_lda_eor_wasm_size", "nes_lda_eor_wasm_minimum", "nes_lda_eor_wasm_run", "nes_checkResetLDAEOR_iff"],
+    "reproduce": "targeted_checks.passed and RecompileNESFusion.md",
+    "unknown": ["other Wasm sequences", "latency", "peak memory", "energy", "area"]
   },
   "nes_lda_eor_vm_bounds": {
     "scope": "Final accumulator v = x XOR y alone for fixed admitted operands. Equivalent closed IntSum trees lowered to AxiomVM v0.",
@@ -741,6 +759,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "nes_fusion": {
+      "entry": ["Recompile.NES.compileResetLDAEOR", "Recompile.NES.checkResetLDAEOR"],
+      "domain": "Fresh limits.nes_lda_eor lift, matching PC, observeLDA=false, no intermediate events or observation. Byte P supplied to f(i32) -> i32.",
+      "observation": "Refusal or final 256*A + P. CPU model preserves X/Y/SP, advances PC by four modulo 65536 and adds four cycles outside Wasm. Below two free operands run returns none.",
+      "max_module_bytes": 44, "decoder_probe_bytes": 45, "operand_slots": 2, "body_ops_excluding_end": 5, "modeled_cycles": 4,
+      "excluded": "Host policy enforcement, intermediate state, bus timing, DMA, interrupts, VM budget translation, engine proof, browser integration, replacement and playability.",
+      "evidence": ["nes_compileResetLDAEOR_iff", "nes_fusion_checkpoint_refused", "nes_lda_flags_overwrite", "nes_compileResetLDAEOR_correct", "nes_checkResetLDAEOR_iff"]
+    },
     "nes_lda_eor": {
       "entry": ["Recompile.NES.liftResetLDAEOR", "Recompile.NES.stepLDAEOR", "Recompile.NES.LiftedLDAEOR.bits"],
       "domain": "Owned immutable images under limits.nes_reset. A9 x 49 y at reset with four mapped PRG bytes and matching PC. Use a fresh lift. One bank cannot place A9 at reset $BFFD.",
@@ -998,6 +1024,11 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileNESFusion.md, Lean 4.36.0 and Node v26.13.1. Both widths at $BFFE, all byte pairs, one Lean status per block, all P in Node. Bytes summed per block without deduplication.",
+      "blocks": 131072, "checkpoint_refusals": 131072, "engine_cases_per_form": 33554432, "mismatches": 0,
+      "two_module_bytes": 14892544, "fused_bytes": 5750272, "equal_finals_with_distinct_checkpoints": 512
+    },
+    {
       "fixture": "RecompileNESLDAEOR.md, Lean 4.36.0 and Node v26.13.1. Both PRG widths at $BFFE, all immediate pairs, P=FE/FF. VM streams at x=80 hex.",
       "blocks": 131072, "two_step_traces": 262144, "vm_streams": 512, "mismatches": 0,
       "contiguous_opcode_misses": 65536, "stale_A_errors": 261120, "cleared_carry_errors": 131072
@@ -1126,6 +1157,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESFusion",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESFusion.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESFusion.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileNESFusion.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileNESFusion.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileNESFusion.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileNESLDAEOR",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileNESLDAEOR.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileNESLDAEOR.lean",
@@ -1290,9 +1326,8 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The two-step register model passes the crossing replay and the final-A VM bound meets. Move to emitted Wasm under an explicit checkpoint observation contract.",
+  "switch": "Packed NES fusion passed the two-call differential replay and met the fixed-frame byte bound. Switch to held-out offline review with a stale checkpoint policy as a negative control.",
   "next": [
-    "Compare a fused packed Wasm result for LDA/EOR with a two-step baseline and independent CPU oracle. Refuse fusion if the LDA checkpoint is observable. Preserve PC and cycle accounting.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]

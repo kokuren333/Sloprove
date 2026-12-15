@@ -53,6 +53,7 @@ import AxiomProofs.RecompileFactor
 import AxiomProofs.RecompileHosted
 import AxiomProofs.RecompileMask
 import AxiomProofs.RecompileNES
+import AxiomProofs.RecompileNESFusion
 import AxiomProofs.RecompileNESLDA
 import AxiomProofs.RecompileNESLDAEOR
 import AxiomProofs.RecompileNESReset

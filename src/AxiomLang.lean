@@ -14,6 +14,7 @@ import AxiomLang.RecompileFactor
 import AxiomLang.RecompileHosted
 import AxiomLang.RecompileMask
 import AxiomLang.RecompileNES
+import AxiomLang.RecompileNESFusion
 import AxiomLang.RecompileNESLDA
 import AxiomLang.RecompileNESLDAEOR
 import AxiomLang.RecompileNESReset
