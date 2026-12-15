@@ -1,5 +1,8 @@
 # Compare signed RV64 threshold traces
 
+Start with [compact predicate replay](#replay-one-compact-predicate) for
+the local source, intent, machine bytes, memory and recovery check.
+
 For a linked COUNT_LT 7 image and monitor comparisons see the
 [ELF audit](#audit-a-shared-count_lt-7-elf),
 [stack evidence](#compare-stack-evidence-under-changing-load),
@@ -8,7 +11,7 @@ For a linked COUNT_LT 7 image and monitor comparisons see the
 [preferences across calls](#check-per-job-retention-and-reset).
 
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
-the matching prebuilt `AxiomLang.RecompileRV64` modules in the normal
+the matching prebuilt `AxiomLang.RecompileRV64` and `AxiomLang.Surface` modules in the normal
 Lake build tree. Each command runs [Threshold.lean](Threshold.lean)
 with a 30 second timeout. No builds, downloads or guest execution.
 
@@ -22,6 +25,58 @@ diagnostic on stderr. The sample has eight commits, two reuse hits, one
 late veto and 16 versus 10 completed block instructions. Full costs
 are unknown. Use `python3 -B cybersprite/smoke.py ThresholdChecks` for
 the focused suite.
+
+## Replay one compact predicate
+
+Run this host fixture from the repository root. No model is needed.
+
+```sh
+printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/predicate.py
+```
+
+The local test spelling is 16 ASCII bytes without a newline. The exact
+sibling serialization is unavailable here. This command accepts only
+the literal prefix `v1 i32->bool x<` followed by canonical signed i32
+decimal, with a maximum of ten digits and an optional minus for negative
+values. The 26-byte limit is checked with one extra byte for overflow.
+No flags, nesting, transport envelope, code, effects or policy fields.
+Malformed or refused input exits 2 with empty stdout. An accepted input
+prints one JSON report. Inspect `loads.off.fits` and `loads.on.fits`
+separately. A refused configuration has empty `runs`.
+
+1. [Threshold.lean](Threshold.lean) elaborates three Raw nodes at depth
+   two with Int slot zero and a required Bool result. It wraps that term
+   with 1 and 0 and compares its erasure with the independently pinned
+   Mask for 7 before unary encoding. The submitted term compiles to six
+   instructions and 39 bits. VM checks use three slots and fuel six.
+   The local Lean process has a 30 second timeout. Host memory is unmeasured.
+2. [predicate.py](predicate.py) checks both registers against the
+   independent decoder on i32 extrema, −1, 6, 7 and 8. The local
+   `rv64-count-lt7-predicate-v1` policy binds that source and the two
+   blocks to a full synthetic ELF snapshot. Before replay, check the
+   current policy, source, image including padding, aligned code ranges
+   and both byte strings. Require fresh entry, dead a1, source fuel two
+   and three reserved instructions per attempt including a possible retry.
+3. Use the [split MCU map](#audit-flash-and-sram-separately). The 320-byte
+   ELF reserves 144 flash bytes and 304 SRAM bytes including a 256-byte
+   stack. The 32-byte monitor exceeds the 320-byte SRAM budget by 16.
+   Both fixture traces are audited. Only the admitted load gets a replay.
+   Peak RAM, a proved RAM bound and measured instruction totals are unknown.
+4. Each independent run appends two repeats of the positive extreme to
+   the six inputs. The trial starts with the pair and stages the single
+   for seven calls. Two hits reuse the selection and execute again.
+   The veto run flips the last private bit, retries the original input
+   once with the pair and retains the previous selection. A failed retry
+   aborts. Each trace commit contributes one bit to a private sum.
+   Each successful run publishes the count three once.
+
+The fixed single takes eight block instructions. Trial and veto take
+nine and eleven. The existing MCU fixture assigns startup, dispatch,
+checking, recovery, reuse, monitor and other charges. Its totals are
+60, 66 and 72 respectively. These synthetic charges exclude host work.
+No bootable caller, guest measurements, model costs, security proof or
+adaptive advantage follows. Run `python3 -B cybersprite/smoke.py PredicateChecks`
+for the focused controls.
 
 ## Proposed interchange for runtime/sloprove
 

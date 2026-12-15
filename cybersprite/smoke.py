@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 import zlib
 
 import bridge
@@ -15,6 +16,7 @@ import export
 from rv64 import compare as rv
 from rv64 import footprint
 from rv64 import mcu
+from rv64 import predicate
 from rv64 import retention
 from rv64 import rolling
 
@@ -491,6 +493,99 @@ class ThresholdChecks(unittest.TestCase):
             result = subprocess.run(cmd, input=raw, capture_output=True, timeout=35)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, b"")
+
+
+class PredicateChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.checked = predicate.check(b"v1 i32->bool x<7")
+
+    def test_inferred_blocks_and_load_admission(self):
+        report = predicate.replay(self.checked)
+        self.assertEqual(report["blocks"], ["930570003325b500", "13257500"])
+        self.assertEqual(report["stream"][:6], (-2147483648, -1, 6, 7, 8, 2147483647))
+        for code, scratch in zip(self.checked.blocks, (7, 100)):
+            rows = [rv.completion(code, x, 100)[2:] for x in report["stream"][:6]]
+            self.assertEqual(rows, [[bit, scratch] for bit in (1, 1, 1, 0, 0, 0)])
+        self.assertEqual(report["layout"]["flash_reserved"], 144)
+        self.assertEqual(report["limits"]["sram_bytes"], 320)
+        off, on = report["loads"]["off"], report["loads"]["on"]
+        self.assertEqual((off["reserved"], off["remaining"], off["fits"]), (304, 16, True))
+        self.assertEqual((on["reserved"], on["remaining"], on["fits"]), (336, -16, False))
+        self.assertEqual(on["runs"], {})
+        for n in (off["peak_ram"], on["peak_ram"], report["proved_ram_bound"],
+                  report["measured_total"]):
+            self.assertIsNone(n)
+
+    def test_bounded_canonical_source(self):
+        for raw in (b"", b"v0 i32->bool x<7", b"v1 u32->bool x<7", b"v1 i32->int x<7",
+                    b"v1 i32->bool y<7", b"v1 i32->bool x<=7", b"v1 i32->bool x<-0",
+                    b"v1 i32->bool x<07", b"v1 i32->bool x<+7", b"13257500",
+                    predicate.INTENT + b"\n", predicate.INTENT + b"\0", b"\xff",
+                    predicate.INTENT + b" live=0", b"(" * 27):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                predicate.check(raw)
+
+    def test_binding_and_call_controls(self):
+        for change in (dict(source=b"v1 i32->bool x<8"), dict(policy="stale"),
+                       dict(blocks=(self.checked.blocks[0], bytes.fromhex("13258500")))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                predicate.replay(self.checked._replace(**change))
+        for pos in (176, 184, 200, 319):  # pair, single, padding and copied data
+            image = bytearray(self.checked.image)
+            image[pos] ^= 1
+            with self.subTest(pos=pos), self.assertRaisesRegex(ValueError, "changed image"):
+                predicate.replay(self.checked._replace(image=bytes(image)))
+        for change in (dict(live=True), dict(live=0), dict(fuel=1), dict(reserve=2)):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "fresh call"):
+                predicate.replay(self.checked, **change)
+        with self.assertRaisesRegex(ValueError, "unknown policy"):
+            predicate.simulate("unknown", self.checked.blocks, [])
+
+    def test_recovery_against_static_compact(self):
+        runs = predicate.replay(self.checked)["loads"]["off"]["runs"]
+        for name, body, total in (("reference", 16, 68), ("fixed", 8, 60),
+                                  ("adaptive", 9, 66), ("veto", 11, 72)):
+            run = runs[name]
+            self.assertEqual(run["published"], [3])
+            self.assertEqual((run["body"], run["assigned"]["total"]), (body, total))
+            self.assertEqual(run["minus_fixed"], total - 60)
+        trial, veto = runs["adaptive"], runs["veto"]
+        self.assertEqual(trial["selected"], "13257500")
+        self.assertEqual((trial["hits"], veto["hits"]), (2, 2))
+        self.assertEqual(veto["discarded"], [[7, 1]])
+        self.assertEqual(veto["previous"], "930570003325b500")
+        self.assertEqual(veto["selected"], veto["previous"])
+        self.assertEqual(veto["assigned"]["recovery"], 4)
+
+    def test_failed_retry_stops_before_publication(self):
+        blocks = self.checked.blocks
+        calls = mcu.sample(blocks)["loads"]["off"]["runs"]["veto"]["calls"]
+        complete = rv.completion
+
+        def failed_retry(code, x, scratch):
+            row = complete(code, x, scratch)
+            if code == blocks[0] and x == 2147483647:
+                row[2] = 1
+            return row
+
+        with patch.object(rv, "completion", failed_retry), self.assertRaisesRegex(
+                ValueError, "failed reference retry"):
+            predicate.simulate("veto", blocks, calls)
+
+    def test_predicate_cli(self):
+        cmd = [sys.executable, "-B", predicate.__file__]
+        ok = subprocess.run(cmd, input=predicate.INTENT, capture_output=True, timeout=35, check=True)
+        report = json.loads(ok.stdout)
+        self.assertEqual(report["loads"]["off"]["runs"]["veto"]["published"], [3])
+        for raw, reason in ((b"v1 i32->bool x<8", b"predicate intent"),
+                            (b"v1 i32->bool x<-2147483648", b"predicate intent"),
+                            (b"v1 i32->bool x<2147483648", b"predicate literal"),
+                            (b"v2 i32->bool x<7", b"predicate format"),
+                            (b"x" * 27, b"predicate size")):
+            result = subprocess.run(cmd, input=raw, capture_output=True, timeout=35)
+            self.assertEqual((result.returncode, result.stdout), (2, b""))
+            self.assertIn(reason, result.stderr)
 
 
 class FootprintChecks(unittest.TestCase):

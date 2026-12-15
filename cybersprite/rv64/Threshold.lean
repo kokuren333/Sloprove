@@ -1,12 +1,35 @@
 import AxiomLang.RecompileRV64
+import AxiomLang.Surface
 
 open Recompile Recompile.RV64
 
+/- Local fixture only. Check the literal before the VM's unary encoding.
+   The inferred term, including its submitted cutoff, goes to the compiler. -/
+private def submitted (text : String) : IO (AxiomLang.Expr [.int] .int) := do
+  let tag := "v1 i32->bool x<"
+  unless text.utf8ByteSize ≤ 26 && text.startsWith tag do
+    throw (IO.userError "predicate format")
+  let some k := (text.drop tag.length).toString.toInt?
+    | throw (IO.userError "predicate literal")
+  unless text == tag ++ toString k && -2147483648 ≤ k && k < 2147483648 do
+    throw (IO.userError "predicate literal")
+  let raw := AxiomLang.Raw.lt (.var 0) (.litInt k)
+  let some test := AxiomLang.expect .bool (AxiomLang.infer [.int] raw)
+    | throw (IO.userError "predicate type")
+  unless test.erase = raw do throw (IO.userError "predicate erasure")
+  return .ite test (.litInt 1) (.litInt 0)
+
 /- Offline observations only. Use the compiled VM stream as the source of the RV pair. -/
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
   let some p := Mask.ofCut 7 | throw (IO.userError "mask")
-  let some code := AxiomVM.compile p.source | throw (IO.userError "compile")
+  let source ← match args with
+    | [] => pure p.source
+    | [text] => submitted text
+    | _ => throw (IO.userError "predicate arity")
+  unless source.erase = p.source.erase do throw (IO.userError "predicate intent")
+  let some code := AxiomVM.compile source | throw (IO.userError "compile")
   let bits := AxiomVM.encodeCode code
+  unless code.length == 6 && bits.length == 39 do throw (IO.userError "VM size")
   let some q := Mask.fromBits bits | throw (IO.userError "lift")
   let pair := emit q .pair
   let some (single, fuel) := recompile pair false 2 | throw (IO.userError "recompile")

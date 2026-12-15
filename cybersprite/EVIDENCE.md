@@ -1,76 +1,89 @@
-# Audit RV64 rolling preferences and SRAM costs across reset
+# Check compact AxiomLang predicates against RV64 bytes and MCU budgets
 
-2026-12-15 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
-and [RV64 contract](../spec/RecompileRV64.md). Independently checked
-both primary sources before editing the [retention audit](rv64/README.md#check-per-job-retention-and-reset).
+2026-12-15 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+[RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
+Independently checked both primary sources before editing.
 
-- [SQLite sqlite3_stmt_status](https://www.sqlite.org/c3ref/stmt_status.html)
-  returns the current value before clearing a requested counter.
-  [RUN and MEMUSED](https://www.sqlite.org/c3ref/c_stmtstatus_counter.html)
-  distinguish a first step per execution cycle from an approximate
-  heap size that ignores reset. Record both prior preference bytes
-  before clearing them. Keep the SRAM reservation through reset.
-  VM operation counters cannot price the RV64 path.
-- [PostgreSQL 18 §F.32.1 and §F.32.4](https://www.postgresql.org/docs/18/pgstatstatements.html)
-  count successful phases separately. Failed execution can leave
-  only a plan counted, and cached execution can skip planning.
-  Planning statistics can add overhead. Loaded shared storage scales
-  with the entry limit even when tracking is off. Check selection,
-  reuse and publication separately, including discarded attempts
-  and recovery. Compare both monitor loads. Only the separately mapped
-  monitor buffer and its placement gap disappear in our off fixture.
+- [CEL-Go codelab, compile lines 363–370](https://raw.githubusercontent.com/cel-expr/cel-go/master/codelab/solution/codelab.go)
+  checks `env.Compile` errors and compares `ast.OutputType()` with a
+  separately supplied type. Require Bool from `infer [.int]`. Both 7
+  and 8 type-check, so compare the erased conditional to the fixed
+  Mask before the unary VM encoder sees the submitted literal.
+- [Wasmtime Module::deserialize, Unsafety](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
+  lightly validates serialized modules and relies on the caller for
+  unchanged serializer or precompiler output. A version match alone
+  cannot establish that property. CEL checks source shape and type.
+  Executable identity needs another check. Bind the source and local
+  policy to both Lean blocks and recheck the full owned ELF, including
+  padding, before simulated use. Neither source certifies RV64 behavior.
 
-Keep two one-byte preferences across invocations. Discard window state
-on every entry. The trial chooses from the previous strides, rolls
-when cold and switches one invocation after the reversal. Rejected a
-shared preference and restarting the cost comparison after the switch.
-Even uniform fixed baselines miss the first prefix winner. Rolling A
-and recounting B costs 92 with monitoring off. Both uniform policies cost 96.
+Compile the inferred expression itself. Reject model-supplied bytes
+and sample-only agreement as admission criteria. Use the bounded
+[local fixture](rv64/README.md#replay-one-compact-predicate) until an
+exact sibling byte string is available. The supplied product and AI
+harness reports describe related checks. Interoperability is open.
 
-## Local checks and limits
+## Offline results
 
-- `python3 -B cybersprite/smoke.py RollingMCUChecks RollingRetentionChecks`
-  passed 17 tests. `python3 -B cybersprite/smoke.py` passed all 61.
-  The linked sample pipeline exited 0. The local Lean probe emitted
-  `930570003325b500` and `13257500`. Each run checked 60 publications
-  over ten invocations within 512 predicate calls. On invocation 3
-  the trial discarded a one and published zero once for A's first
-  append. Reset on invocation 9 cleared
-  `[2,1]`. The two replayed invocations reproduced the first two logs
-  of window operations. Swapped preferences, early selection, stale
-  reset state, missing recovery or reset charges, duplicate effects
-  and restarted totals failed.
-- The padded ELF reserved 144 flash bytes. Adding two preference bytes
-  raised SRAM to 370 bytes with monitoring off. A two-byte gap and
-  32-byte monitor raised that to 404. Budgets of 369 and 403 respectively
-  failed. A supplied peak of 405 exceeded the monitored budget of 404.
-  The sample peak is unknown.
+```sh
+printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/predicate.py
+python3 -B cybersprite/smoke.py PredicateChecks
+python3 -B cybersprite/smoke.py
+```
 
-| Policy for A then B | Predicate instructions | Assigned total off | Assigned total on |
+The sample exited 0. All six focused and all 67 lane tests passed.
+The 16-byte input has a 26-byte cap, three Raw nodes and depth two.
+Lean 4.36.0 checked six VM instructions in 39 bits at three slots and
+fuel six under a 30 second process timeout. The independent decoder
+matched `930570003325b500` and `13257500` with source fuel two.
+Both registers agreed with their respective expectations on signed
+i32 extrema, −1, 6, 7 and 8. The pair left a1 at 7 and the single at 100.
+
+Wrong intent including the minimum i32 literal, out-of-range data,
+stale format or policy, malformed input, changed blocks, padding or
+copied data, live scratch, low fuel and insufficient retry reserve
+were refused. Two repeats of the maximum gave two decision hits.
+A flipped final private bit was discarded. One pair retry restored
+zero and retained the pair selection. The stream published three once.
+A second mismatch stopped before publication.
+
+The synthetic 320-byte ELF reserves 144 bytes of flash. Stack, state
+and initialized data reserve 304 SRAM bytes. Adding the 32-byte monitor
+exceeded the 320-byte SRAM budget by 16 and blocked replay for that load.
+Observed peak and proved RAM bound remain unknown.
+
+| Monitor off | Block instructions | Assigned total | Extra over fixed |
 | --- | ---: | ---: | ---: |
-| Full full | 480 | 853 | 913 |
-| Full rolling | 352 | 861 | 921 |
-| Rolling full | 356 | 857 | 917 |
-| Rolling rolling | 228 | 865 | 925 |
-| Trial | 326 | 863 | 923 |
+| Reference pair | 16 | 68 | 8 |
+| Fixed single | 8 | 60 | 0 |
+| Trial | 9 | 66 | 6 |
+| Veto | 11 | 72 | 12 |
 
-**The trial lost ten assigned instructions to full recount in both modes.**
-With monitoring off it cost 82 versus 84 on invocation eight alone,
-yet trailed 692 to 684 cumulatively. Fixed FF and FR tied there.
-Trial overhead was 12 startup, 60 dispatch, 60 checking, 20 selection, 138 reuse,
-4 recovery, 3 reset and 240 other. Monitoring added 60. These are
-assigned costs on a shared layout. No guest execution, peak measurement,
-timing, model run or net advantage. Lean covers restricted threshold
-semantics. Trace provenance, policy, recovery and memory bounds remain
-outside the proof. Full verification and commits are external.
+Static compact won. The MCU fixture assigns 12 startup, eight dispatch
+and 32 other instructions to each run. Trial adds three checking and
+two reuse. Veto adds four recovery plus the two retry instructions.
+No host overhead is priced. No model or token comparison, QEMU boot,
+measured total, physical fit, speed or OS security result. Lean covers
+restricted block semantics. Parsing, intent binding, replay, recovery
+and memory admission are executable checks. No new theorem or change
+to proof coverage. Full verification and commits remain external.
 
-**Runtime handoff.** Supplied evidence at `1a7932b` reports per-job
-learning. Its precise rule and trace were unavailable here. The stride
-rule is a proposed fixture. Export the actual decision table, reset
-boundary, per-job bytes, linked reservations and cumulative instruction
-counters through shutdown for all four fixed assignments and trial.
-Include both monitor modes and the stale A retry. Check agreement before
-using this profile for guest results. No new transform required.
+**Handoff.** Product should supply the exact versioned predicate bytes,
+including the terminator rule and one wrong-cutoff fixture. Runtime
+can then compare the same eight inputs, a1 values and last-call veto
+against both fixed and staged runs with linked flash and SRAM maps,
+peak evidence and whole-run counters. No new transform required.
+
+## Earlier rolling retention audit
+
+2026-12-15 · [SQLite statement status](https://www.sqlite.org/c3ref/stmt_status.html)
+and [PostgreSQL 18 planning statistics](https://www.postgresql.org/docs/18/pgstatstatements.html)
+guided reset snapshots and separate overhead charges. All 61 tests passed.
+The [two-byte preference fixture](rv64/README.md#check-per-job-retention-and-reset)
+retained 60 publications over ten invocations, recovered once and reset
+on invocation nine. Flash reserved 144 bytes and SRAM 370 or 404.
+Trial lost 863 to 853 off and 923 to 913 on against full recount.
+Actual runtime decision rules, reset boundaries and counters remain open.
 
 ## Earlier interleaved RV64 audit
 

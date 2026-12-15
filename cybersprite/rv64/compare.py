@@ -44,10 +44,11 @@ def completion(code, x, scratch):
     return [code.hex(), len(code) // 4, int(x < cut), scratch]
 
 
-def lean_blocks():
+def lean_blocks(*, predicate=None):
     root = Path(__file__).resolve().parents[2]
+    args = [] if predicate is None else [predicate]
     run = subprocess.run(
-        ["lean", "-DwarningAsError=true", "--run", "cybersprite/rv64/Threshold.lean"],
+        ["lean", "-DwarningAsError=true", "--run", "cybersprite/rv64/Threshold.lean", *args],
         cwd=root, env=dict(os.environ, LEAN_PATH=".lake/build/lib/lean"),
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=30, check=True)
     src, dst, rows = json.loads(run.stdout)
