@@ -1,10 +1,22 @@
 {
-  "milestone": "Preserve exact ordered Pareto frontiers across offline batches and prove the shortest reusable candidate list",
-  "commit_title": "Prove minimal ordered Pareto summaries and replay review tradeoffs",
+  "milestone": "Lift exact rank-one bilinear layers, prove the shortest shared template and validate both intermediate peaks",
+  "commit_title": "Verify rank-one bilinear VM recompilation with peak checks and tight bit bounds",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "factor_eval_source": "AxiomProofs.Recompile.Factor.eval_source",
+    "factor_compile_source": "AxiomProofs.Recompile.Factor.compile_source",
+    "factor_execute": "AxiomProofs.Recompile.Factor.execute",
+    "factor_run_bits": "AxiomProofs.Recompile.Factor.run_bits",
+    "factor_bits_size": "AxiomProofs.Recompile.Factor.bits_size",
+    "factor_savings": "AxiomProofs.Recompile.Factor.savings",
+    "factor_identify": "AxiomProofs.Recompile.Factor.identify",
+    "factor_minimum": "AxiomProofs.Recompile.Factor.minimum",
+    "factor_lift_iff": "AxiomProofs.Recompile.Factor.lift_iff",
+    "factor_check_iff": "AxiomProofs.Recompile.Factor.check_iff",
+    "factor_recompile_iff": "AxiomProofs.Recompile.Factor.recompile_iff",
+    "factor_recompile_sound": "AxiomProofs.Recompile.Factor.recompile_sound",
     "partition_eq": "AxiomProofs.Recompile.Pareto.partitioned_eq",
     "partition_context": "AxiomProofs.Recompile.Pareto.context_iff",
     "partition_minimum": "AxiomProofs.Recompile.Pareto.summary_minimum",
@@ -222,6 +234,33 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "factor_bounds": {
+    "scope": "Fixed M with nonzero first row (a,b) and integer multiple k in row two. All dense and shared templates agreeing on every four-integer input, for an admitted pair. S = abs(a)+abs(b).",
+    "metric": "AxiomVM v0 encoded bits",
+    "U": "68 + S + abs(k)",
+    "L": "68 + S + abs(k)",
+    "gap": 0,
+    "status": "Proved optimum in this grammar",
+    "witness": "Recompile.Factor.bits (.shared p)",
+    "baseline": "101 + S + abs(k)*S dense bits, at least 33 bits saved",
+    "search_budget": "One bounded decode, one multiplier proposal and full reconstruction, at most 19+13 simulated VM steps. Structural proof for all template weights.",
+    "evidence": [
+      "factor_identify",
+      "factor_bits_size",
+      "factor_savings",
+      "factor_minimum",
+      "factor_recompile_sound"
+    ],
+    "reproduce": "targeted_checks.passed and RecompileFactor.md",
+    "unknown": [
+      "general VM optimum",
+      "latency",
+      "host memory",
+      "energy",
+      "area",
+      "trained quality"
+    ]
+  },
   "partition_bounds": {
     "scope": "One fixed pure checker and finite batch xs. Any raw candidate list decoded by frontier preserving the exact list in all ordered contexts.",
     "metric": "forwarded candidate occurrences per isolated batch",
@@ -418,6 +457,11 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "factor": {
+      "entry": "Recompile.Factor.recompile",
+      "inputs": "Owned dense v0, at most 256 bits after 257-bit screen. Empty stack, four Int inputs (x,z,y,w), at least four slots, reference 19+r fuel.",
+      "observation": "Exact bilinear numerator and r spare. Shared 13+r fuel, three slots sufficient. Unbounded integer arithmetic. Recheck all operand magnitudes on both runs for this input. No fallback authority, step or timing observation, rounded target or deployment."
+    },
     "partition": {
       "entry": "Recompile.Pareto.partitioned",
       "inputs": "Faithful contiguous batches in order, identical target, validation and cost snapshot. Retain original inputs for changed workloads.",
@@ -577,6 +621,21 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileFactor.md, Node v26.13.1, 120 integer matrices × 87 inputs, cap 1000000000",
+      "bounded_cases": 10440,
+      "passed": 10440,
+      "metric": "exact dense and shared VM pairs vs independent BigInt interpreter and oracle",
+      "dense_bits": 12780,
+      "shared_bits": 8604,
+      "cap4": {
+        "neither": 1182,
+        "shared_only": 256,
+        "dense_only": 8,
+        "both": 8994
+      },
+      "binary32_disagreements": 80
+    },
+    {
       "fixture": "RecompilePartition.md, Node v26.13.1, six owned Wasm executions and all contiguous cuts of eleven slots on two synthetic workloads",
       "bounded_cases": 2048, "passed": 2048, "metric": "partition results matching ordered sweep",
       "baseline_per_workload": {"id_json_bytes": 36864, "checks": 11264},
@@ -614,6 +673,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileFactor",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileFactor.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileFactor.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileFactor.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileFactor.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileFactor.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePartition AxiomProofs.RecompileWindow",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePartition.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePartition.lean",
@@ -708,9 +772,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The isolated list bound closes and both review workloads pass. History adds rechecks without saving bytes. Keep the live harness unchanged and rotate to Neural.",
+  "switch": "Neural template bit bounds meet. Either peak check alone admits invalid pairs and binary32 disagrees. Rotate to isolated OS admission with exact arithmetic only.",
   "next": [
-    "Try exact low-rank factorization on a synthetic typed layer with VM replay, intermediate resource checks and a finite-precision counterexample.",
+    "Bind hosted reuse to the checked artifact, input and resource contract. Test stale inputs, cap changes and rollback with separate preflight, execution and veto costs.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
     "Revisit hosted adoption only with whole-call measurements including validation, fallback and late veto frequency."
   ]
