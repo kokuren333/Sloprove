@@ -1,0 +1,107 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Sloprove • ROM Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1030px;background:#101318;color:#ecf1f0;padding:3vw;font:15px/1.6 system-ui}header,nav,.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}strong,small,b,summary{color:#adf49b}header,small,b{font: bold 13px monospace;letter-spacing:1px}main{display:grid;grid-template-columns:1.35fr 1fr;gap:24px;margin:26px 0}article,aside{background:#1b2027;border:1px solid #323944;border-radius:20px;padding:20px}canvas{display:block;width:100%;image-rendering:pixelated;background:#000;border-radius:6px;margin:14px auto;filter:sepia(.37) hue-rotate(55deg)}h1{font-size:23px;margin:6px 0}button,label.file{cursor:pointer;border:1px solid #424954;border-radius:10px;background:#2a313b;color:inherit;padding:10px;font-weight:600;touch-action:none;user-select:none}button:active,label.file{background:#adf49b;color:#151b20}button:disabled{opacity:.5}p,details{color:#b4c1cb;font-size:13px}a{color:#88e1dc}pre{white-space:pre-wrap;overflow-wrap:anywhere}hr{border:0;border-top:1px solid #39414b;margin:21px 0}output{display:block;color:#adf49b;font: bold 28px monospace;margin:6px 0 12px}#pad{display:grid;grid-template-columns:repeat(3,42px);gap:3px}#pad button:first-child{grid-column:2}#pad button:nth-child(2){grid-column:1}#pad button:last-child{grid-column:2}#title{overflow-wrap:anywhere}#state{color:#a7e3db}input{accent-color:#adf49b}summary{cursor:pointer} @media(max-width:730px){main{grid-template-columns:1fr}article,aside{padding:12px}body{font-size:13px}}
+</style>
+<header><span>✦ &nbsp; SLOPROVE &nbsp; / &nbsp; ROM LAB</span><label class="file">GB・GBC を開く<input hidden type=file id=file accept=".gb,.gbc"></label></header>
+<main><article>
+<div class=bar><b id=title></b><small id=info></small></div>
+<canvas width=160 height=144></canvas>
+<nav><div id=pad><button data-k=4>▲</button><button data-k=2>◀</button><button data-k=1>▶</button><button data-k=8>▼</button></div>
+<div><button data-k=64>Select</button> <button data-k=128>Start</button></div>
+<div><button data-k=32>B</button> <button data-k=16>A</button></div></nav>
+<p>矢印で移動　Z / X で B / A　Shift / Enter で Select / Start</p>
+<nav><button id=pause>一時停止</button><button id=reset>リセット</button><button id=sound>音 OFF</button><button id=sample>デモ</button></nav>
+</article><aside><small>01 &nbsp; / &nbsp; LIVE TRACE</small>
+<h1>変換した命令を追う</h1>
+<p id=state role=status></p>
+<label><input type=checkbox id=active checked> 生成した Wasm を使う</label><hr>
+抽出候補の種類 <output id=count>—</output>
+入力の照合件数 <output id=cases>—</output>
+生成コードの実行回数 <output id=hits>—</output>
+うち簡約済み <output id=reduced>—</output>
+<nav><button id=wasm disabled>命令 .wasm ↓</button><button id=ir disabled>IR .json ↓</button></nav>
+<p>ROM 内のバイト列から候補を抽出。実際に該当命令が実行された時だけ置換します。回数は起動からの累計です。</p>
+<hr><b>STAR HOP &nbsp; / &nbsp; DEMO</b>
+<p>方向キーで星を8つ集めよう。上の段が全部埋まったらクリア。リセットでもう一度遊べます。</p>
+</aside></main>
+<p>手元の GB / GBC をドロップして端末内で実行。外部送信・セーブ保存なし。信頼できる自作 ROM でお試しください。</p>
+<details><summary>証明の範囲とライセンス</summary><p>Lean の対象は即値 AND・XOR・OR の結果とモデル上のフラグです。生成された各関数を256入力で照合します。全ゲームの等価性や高速化は保証しません。出力は命令関数のみです。実行コアは binjgb 改変版です。</p><pre>@LICENSE@</pre></details>
+<script>
+const $=id=>document.getElementById(id);
+const url=URL.createObjectURL(new Blob([@WORKER@],{type:'text/javascript'}));
+const demo=Uint8Array.from(atob('@DEMO@'),c=>c.charCodeAt(0));
+const ctx=document.querySelector('canvas').getContext('2d');
+let worker,rom,nameTag,busy,paused,keys=0,timeout,last=0,ac,next=0,muted=true;
+function audio(a){
+  if(!ac||muted||!a?.length)return;
+  const b=ac.createBuffer(2,a.length/2,44100);
+  for(let c=0;c<2;c++){
+    const samples=b.getChannelData(c);
+    for(let i=0;i<samples.length;i++)samples[i]=(a[i*2+c]-128)/256;
+  }
+  const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);
+  next=Math.max(ac.currentTime,next);s.start(next);next+=b.duration;
+}
+function download(name,bytes){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes]));
+  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function stop(msg){
+  worker?.terminate();worker=null;clearTimeout(timeout);$('state').textContent=msg;
+}
+function send(data){
+  busy=true;timeout=setTimeout(()=>stop('時間超過'),5000);worker.postMessage(data);
+}
+function start(r,n){
+  stop('照合中…');keys=0;rom=r;nameTag=n;paused=false;
+  $('pause').textContent='一時停止';$('title').textContent=n;
+  for(const id of ['count','cases','hits','reduced','info'])$(id).textContent='—';
+  $('wasm').disabled=$('ir').disabled=true;ctx.clearRect(0,0,160,144);
+  worker=new Worker(url);
+  worker.onerror=e=>stop(e.message);
+  worker.onmessage=({data:d})=>{
+    busy=false;clearTimeout(timeout);
+    if(d.error)return stop(d.error);
+    if(d.info){
+      $('info').textContent=d.info;$('state').textContent='照合完了 / binjgb + Wasm';
+      $('count').textContent=d.ir.length;$('cases').textContent=(d.ir.length*256).toLocaleString();
+      $('wasm').disabled=$('ir').disabled=false;
+      $('wasm').onclick=()=>download('logic.wasm',d.bytes);
+      $('ir').onclick=()=>download('logic.json',JSON.stringify(d.ir));
+    }else{
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(d.pixels.buffer),160,144),0,0);
+      for(const id of ['hits','reduced'])$(id).textContent=d[id].toLocaleString();
+      audio(d.audio);
+    }
+  };
+  send({rom:r});
+}
+async function openFile(f){
+  if(!f)return;
+  if(!/\.gbc?$/i.test(f.name)||f.size>8388608)return $('state').textContent='GB・GBC のみ / 最大8 MiB';
+  start(new Uint8Array(await f.arrayBuffer()),f.name);
+}
+$('file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};
+ondragover=e=>e.preventDefault();ondrop=e=>{e.preventDefault();openFile(e.dataTransfer.files[0])};
+$('sample').onclick=()=>start(demo,'STAR HOP');$('reset').onclick=()=>start(rom,nameTag);
+$('pause').onclick=()=>{$('pause').textContent=(paused=!paused)?'再開':'一時停止'};
+$('sound').onclick=()=>{ac??=new AudioContext();ac.resume();$('sound').textContent=(muted=!muted)?'音 OFF':'音 ON'};
+onkeydown=onkeyup=e=>{
+  const k={ArrowRight:1,ArrowLeft:2,ArrowUp:4,ArrowDown:8,KeyX:16,KeyZ:32,ShiftLeft:64,Enter:128}[e.code];
+  if(k){e.preventDefault();keys=e.type==='keydown'?keys|k:keys&~k}
+};
+onblur=()=>keys=0;
+for(const b of document.querySelectorAll('[data-k]')){
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);keys|=+b.dataset.k};
+  b.onlostpointercapture=()=>keys&=~b.dataset.k;
+}
+function tick(t){
+  if(worker&&!busy&&!paused&&!document.hidden&&t-last>=16){
+    send({active:$('active').checked,keys,sound:!muted});last=t;
+  }
+  requestAnimationFrame(tick);
+}
+$('sample').click();requestAnimationFrame(tick);
+</script></html>
