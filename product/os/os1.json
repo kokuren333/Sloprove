@@ -22,6 +22,48 @@
     "max_block_steps": 130,
     "max_fixed_rows": 16
   },
+  "fair": {
+    "scope": "Local replay of two copies of the same verified block trace. Only the fresh block proof above applies.",
+    "limits": {
+      "threshold": 7,
+      "jobs": 2,
+      "max_samples_per_job": 64,
+      "max_arrivals": 16,
+      "max_arrival_bytes": 111,
+      "max_controls": 8,
+      "max_control_bytes": 79,
+      "max_wait_peer_commits": 2,
+      "max_grant": 4,
+      "max_attempts": 129,
+      "max_block_steps": 258,
+      "max_fixed_rows": 8
+    },
+    "grants_by_peer_depth_0_1_2plus": [4, 1, 2],
+    "fixture": {
+      "args": ["fair", "00000002", "7", "-8,-1,0,6,7,8", "0A4,3B1,4B5,6A2", "0add,1enable,2disable,3enable,9revert"],
+      "proposal": "os1:00000002:COUNT_LT:7:FAIR:2",
+      "plan": {
+        "version": "os1",
+        "generation": "00000002",
+        "app": "COUNT_LT",
+        "threshold": 7,
+        "policy": "FAIR",
+        "wait": 2,
+        "block": {"hex": "13257500", "fuel": 1}
+      },
+      "bits_per_job": "111100",
+      "alerts": {"A": 4, "B": 4},
+      "veto": "A:3",
+      "retry_tick": 4,
+      "refusals": {
+        "wrong_threshold": "os1:00000002:COUNT_LT:8:FAIR:2",
+        "stale_generation": "os1:00000001:COUNT_LT:7:FAIR:2",
+        "malformed_proposal": "os1:00000002:COUNT_LT:7:COOP:2",
+        "unsupported_policy": "os1:00000002:COUNT_LT:7:FAIR:1",
+        "over_budget": "os1:00000002:COUNT_LT:7:FAIR:3"
+      }
+    }
+  },
   "fixture": {
     "intent": {
       "generation": "00000001",

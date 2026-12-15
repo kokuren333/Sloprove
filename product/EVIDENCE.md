@@ -1,89 +1,91 @@
-# Check signed stream alert proposals and replay bounded cooperative scheduling
+# Replay staged FAIR 2 scheduling and private rollback across two RV64 alert queues
 
-2026-12-15 · [Launcher and accounting](os/APP.md) · [Runtime contract](os/os1.json)
+2026-12-15 · [Launcher](os/FAIR.md) · [Interchange fixture](os/os1.json)
 
-Reviewed the preliminary scheduling comparison and local recompilation
-research before editing. Independently checked both primary sources.
+Reviewed the preliminary comparison, local recompilation research and
+RV64 contract before editing. Independently checked two primary sources.
 
-- [Zephyr cooperative time slicing](https://docs.zephyrproject.org/latest/kernel/services/scheduling/index.html)
-  moves the caller of `k_yield()` behind eligible ready peers. Without
-  one, execution can resume immediately. Separate yield counts from
-  serviced requests and poll the oldest wait during long batches.
-  Yield alone supplies no quantitative delay bound.
-- [Linux 7.1 sched_ext](https://docs.kernel.org/7.1/scheduler/sched-ext.html)
-  exposes `state`, `enable_seq` and per-scheduler events. A stalled
-  runnable task or internal failure can abort the BPF scheduler and
-  restore fair scheduling. Record activation separately from current
-  state and clear the slot on veto. Linux addresses failure recovery
-  where Zephyr describes voluntary handoff. Neither establishes
-  exactly-once publication or a cost bound for this replay.
+- [Zephyr workqueue control](https://docs.zephyrproject.org/latest/kernel/services/threads/workqueue.html#defining-and-controlling-a-workqueue)
+  allows worker resubmission during `k_work_queue_drain()` while blocking
+  other submissions. A delayed submission can silently fail while
+  plugged. `k_work_queue_unplug()` lifts the block. Keep arrivals outside
+  the extension slot so a disable or revert preserves pending work.
+- [Linux 6.17 NAPI datapath](https://docs.kernel.org/6.17/networking/napi.html#datapath-api)
+  limits receive work per poll. Returning the full budget asks for
+  another poll. Exact completion requires deferring `napi_complete_done()`
+  or returning one less. Track actual consumption and queue exhaustion
+  separately. Test two four-sample grants with no extra dispatch.
 
-## Decision
+Zephyr controls admission during a transition while NAPI resolves
+completion at a budget boundary. Neither establishes FIFO recovery or
+a numerical wait bound here. Use global publication counts for arrivals
+and operator actions. Rejected a dispatch clock because changing a
+grant would move arrivals relative to useful work.
 
-Accept one bounded `os1` application and scheduler description against
-separately pinned requirements. Reject arbitrary scheduler programs
-and sampled output equality as admission criteria. A threshold of 8
-also counts all six values 1 through 6, yet violates a pinned 7.
-Compile the typed Mask through the VM encoding and compare the recovered
-Mask to the pin. Use the existing Lean RV64 recompiler and execute both
-blocks in its restricted model. Replay scheduling locally over the
-checked results. The optional offer has no authority over the stream,
-limits, veto or instructions.
+## Results
 
-## Observations
+`python3 -B product/smoke.py` passed on Python 3.14.4 and Lean 4.36.0,
+including prior checks. The typed COUNT_LT proposal passed the existing
+VM round trip, `RV64.recompile` and both execution traces. A stale
+generation, COOP, malformed bytes, excessive size, FAIR 1 and FAIR 3
+fell back. Cut 8 failed even on six matching outputs. Invalid release
+and lifecycle sequences failed before staging.
 
-`python3 -B product/smoke.py` passed with Lean 4.36.0 and Python 3.14.4,
-including the prior Wasm and rv1 checks. The six signed inputs gave
-`111100` and four alerts. Wrong threshold, stale generation, unknown
-operation, malformed bytes, excessive batches and the 33/34 byte
-boundary exercised fallback. Invalid requirements failed closed.
-Vetoes at all six positions each gave seven attempts, six ordered
-commits, a cleared slot and original-pair recovery. At index 3 the
-ledger charged ten block steps. The two monitor requests waited at
-most two attempts. A request at index 2 with delay 1 admitted fixed
-batches 1 and 3 but excluded 2 and 4.
+Both FIFOs published `111100` once each in order. The fixture exercised
+grants 4, 1 and 2, two activations, a guard stop on a mid-grant
+arrival and an empty slot after revert. All 12 veto locations recovered.
+At A:3 the retry retained index 3 at global tick 4, charged 21 block
+steps in total and completed with 13 attempts for 12 publications.
+The maximum fixture reached 129 attempts and 258 steps on the pair.
+Tests reconstructed waits and releases independently for every row.
 
-A separate local check used the six Lean results with all 64 release
-maps, delay 1 through 4 and each veto position or none. All 1,792
-replays agreed with independently computed fixed batch endpoints and
-per-request waits reconstructed from attempt indices. The evidence
-title, relative links and whitespace checks passed.
-
-| Workload | COOP units | Best fixed compact units | Difference |
+| Same arrivals | Trial units | Best fixed units | Excess |
 | --- | ---: | ---: | ---: |
-| Six samples, ready 110000, delay 2 | 38 | 30 | +8 |
-| Same with veto at 3 | 47 | 39 | +8 |
-| 64 samples, alternating eight ready and eight quiet, delay 1 | 402 | 417 | −15 |
-| Same with delay 2 | 354 | 321 | +33 |
+| No proposal, fixed 2 | 71 | 65 | 6 |
+| Add, enable, disable, enable, revert | 91 | 65 | 26 |
+| Same with veto A:3 | 101 | 81 | 20 |
+| Active throughout | 73 | 65 | 8 |
+| Active throughout with veto A:3 | 86 | 81 | 5 |
 
-The long fixture uses i32 minimum, cut 63 and cap 8. At delay 1 the
-extension used 36 dispatches versus 64. At delay 2 it used 20 versus
-32. The equal-weight proxy charges three events per batch and 69 extra
-events for the extension over 64 samples. With one unit per poll,
-break-even needs 23 saved batches. A different weight can erase the
-only win. These totals include modeled checks, service, lookup and
-recovery. They do not establish a guest instruction or speed gain.
+The separate continuous trial used `0add,0enable,12revert`. Even with
+four dispatches matching fixed compact 4, it paid one proposal check,
+three transitions and four decisions. With controls `-` a valid offer
+gave zero activations and cost 72 without veto. All eight fixed rows
+share the two-commit guard and recovery rule. These equal-weight
+[operation counts](os/FAIR.md#comparison-and-bounds) show no advantage
+on this workload. Only block steps measure modeled instructions.
 
-Ran the [launcher example](os/APP.md) with GNU time including temporary
-builds. Single host observations were 12.82 s and 663292 KiB maximum
-RSS with the synthetic offer, 12.29 s and 661472 KiB without it, and
-12.27 s and 666032 KiB with veto 3. Exits were 0, 0 and 1. Invalid
-veto 6 returned 2 and no plan. Both linked blocks would require 12
-code bytes. Guest image size and RAM are unknown. No model, inference
-cost or tokens measured. No boot, device integration, persistent
-reuse or full verification gate here. The existing proof covers the
-fresh RV64 block only. CLI, counting, scheduling, lifecycle and costs
-remain empirical.
+Ran the launcher example with GNU time including temporary imports,
+Lean checks, replay and output. Single observations without offer, with
+synthetic offer and with veto A:3 gave exits 0, 0 and 1, elapsed 11.84,
+11.85 and 11.69 s and peak RSS 661068, 654728 and 651664 KiB. Invalid
+veto A:6 gave exit 2 with no plan. Both blocks total 12 bytes and the
+shared packed input is at most 256 bytes. No guest image, RAM or speed
+measurement, boot, persistent reuse, model inference or full gate.
+Only the restricted fresh block has the cited proof.
 
-**Runtime handoff** — the supplied report for `5900ae2` recorded a
-1,066 instruction loss to fixed compact. This checkout did not replay
-that revision. Independently pin the [fixture](os/os1.json) and reject
-its four bad offers before activation. Replay the six samples with
-veto 3, then both 64-sample patterns against all eligible fixed
-batches. Record committed indices, waits, retired instructions including
-monitoring and retry, image bytes and peak RAM. Research should prove
-a fresh-call stream fold with one commit per index and a charged
-single-to-pair retry before extending block guarantees to recovery.
+**Runtime handoff.** The supplied `f0148210` summary informed the grant
+table. This local os1 profile treats peer depth as ready samples and
+each sample as one publication. Wire compatibility and window semantics
+remain unconfirmed. Replay the pinned releases and A:3 veto in isolation,
+check both cursors before retry and compare full retired instructions,
+image bytes and peak RAM against guarded fixed 4. Research should prove
+the two-queue wait invariant with a last-grant arrival and private retry
+before extending guarantees beyond individual blocks.
+
+## Earlier single stream replay
+
+2026-12-15 · [COOP](os/APP.md) · [Zephyr scheduling](https://docs.zephyrproject.org/latest/kernel/services/scheduling/index.html)
+allows immediate resumption after `k_yield()` without eligible peers.
+[Linux sched_ext](https://docs.kernel.org/7.1/scheduler/sched-ext.html)
+separates `enable_seq` from current state and restores fair scheduling
+on failures. Track activations and actual service separately. All 1,792
+small replays matched independent wait and endpoint checks. COOP lost
+38 to 30 units on six samples and 47 to 39 with veto 3. On alternating
+eight-ready and eight-quiet bursts over 64 samples, delay 1 won 402
+to 417 while delay 2 lost 354 to 321. Equal event weights can change
+the result. The earlier host examples took 12.29–12.82 s including
+builds. No guest gain established.
 
 ## Earlier offline RV64 planner
 

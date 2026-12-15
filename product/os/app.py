@@ -7,8 +7,9 @@ import sys
 from contextlib import nullcontext
 from dataclasses import asdict
 
+import fair
+import schedule
 from plan import COMMON, LEAN, RV64, imports
-from schedule import Extension, Intent, compare
 
 STREAM = [*LEAN, "--run", "product/os/Stream.lean"]
 MAX_OFFER = 33
@@ -24,24 +25,38 @@ def integer(s, lo, hi, reason):
 def requirement(args):
     if len(args) < 6:
         raise ValueError("usage")
-    generation, threshold, csv, batch, delay, ready, *flags = args
+    staged = args[0] == "fair"
+    if staged:
+        _, generation, threshold, csv, arrivals, controls, *flags = args
+    else:
+        generation, threshold, csv, batch, delay, ready, *flags = args
     if not re.fullmatch("[0-9a-f]{8}", generation):
         raise ValueError("invalid_generation")
-    if len(csv) > 767 or not 1 <= len(ready) <= 64 or not re.fullmatch("[01]+", ready):
+    if len(csv) > 767:
         raise ValueError("invalid_stream")
     fields = csv.split(",")
-    if len(fields) != len(ready):
+    if not 1 <= len(fields) <= 64:
         raise ValueError("invalid_stream")
     samples = tuple(integer(s, -2147483648, 2147483647, "invalid_sample") for s in fields)
-    pin = Intent(generation, integer(threshold, -64, 63, "unsupported_threshold"), samples,
-                 integer(batch, 1, 8, "invalid_batch"), integer(delay, 1, 8, "invalid_delay"),
-                 ready)
+    cut = integer(threshold, -64, 63, "unsupported_threshold")
+    if staged:
+        pin = fair.requirement(generation, cut, samples, arrivals, controls)
+    else:
+        if len(fields) != len(ready) or not re.fullmatch("[01]+", ready):
+            raise ValueError("invalid_stream")
+        pin = schedule.Intent(generation, cut, samples, integer(batch, 1, 8, "invalid_batch"),
+                              integer(delay, 1, 8, "invalid_delay"), ready)
     offered = flags[:1] == ["--proposal"]
     if offered:
         flags = flags[1:]
     veto = None
     if len(flags) == 2 and flags[0] == "--veto":
-        veto = integer(flags[1], 0, len(samples) - 1, "invalid_veto")
+        if staged:
+            if not re.fullmatch("[AB]:(0|[1-9][0-9]?)", flags[1]):
+                raise ValueError("invalid_veto")
+            veto = (flags[1][0], integer(flags[1][2:], 0, len(samples) - 1, "invalid_veto"))
+        else:
+            veto = integer(flags[1], 0, len(samples) - 1, "invalid_veto")
     elif flags:
         raise ValueError("usage")
     return pin, offered, veto
@@ -54,17 +69,24 @@ def proposal(pin, stdin):
         raise ValueError("proposal_io") from None
     if len(data) > MAX_OFFER:
         raise ValueError("proposal_too_large")
-    m = re.fullmatch(rb"os1:([0-9a-f]{8}):COUNT_LT:(0|-?[1-9][0-9]?):COOP:([1-9])\n?", data)
+    staged = isinstance(pin, fair.Intent)
+    policy = b"FAIR" if staged else b"COOP"
+    m = re.fullmatch(rb"os1:([0-9a-f]{8}):COUNT_LT:(0|-?[1-9][0-9]?):"
+                     + policy + rb":([1-9])\n?", data)
     if not m:
         raise ValueError("malformed_proposal")
-    generation, threshold, batch = m.groups()
+    generation, threshold, value = m.groups()
     if generation.decode() != pin.generation:
         raise ValueError("stale_generation")
     if not -64 <= int(threshold) <= 63:
         raise ValueError("unsupported_threshold")
-    if int(batch) > pin.max_batch:
+    if staged:
+        if int(value) != fair.WAIT:
+            raise ValueError("over_budget" if int(value) > fair.WAIT else "unsupported_policy")
+        return fair.Extension(int(threshold), int(value))
+    if int(value) > pin.max_batch:
         raise ValueError("over_budget")
-    return Extension(int(threshold), int(batch))
+    return schedule.Extension(int(threshold), int(value))
 
 
 def checked_blocks(pin, candidate, env):
@@ -91,14 +113,19 @@ def run(args, stdin, env=None):
         blocks = checked_blocks(pin, candidate, local)
     if not blocks["matched"]:
         candidate, reason = None, "wrong_threshold"
-    comparison = compare(pin, blocks, candidate, veto, offered)
+    staged = isinstance(pin, fair.Intent)
+    scheduler = fair if staged else schedule
+    comparison = scheduler.compare(pin, blocks, candidate, veto, offered)
     matched = (candidate is not None) if offered else None
     if veto is not None:
         candidate, reason = None, reason or "rollback"
     plan = dict(version="os1", generation=pin.generation, app="COUNT_LT",
-                threshold=pin.threshold, policy="COOP" if candidate else "FIXED",
-                batch=candidate.batch if candidate else pin.default,
-                block=blocks["original" if veto is not None else "compact"])
+                threshold=pin.threshold, block=blocks["original" if veto is not None else "compact"])
+    if staged and candidate:
+        plan.update(policy="FAIR", wait=fair.WAIT)
+    else:
+        plan.update(policy="COOP" if candidate else "FIXED",
+                    batch=candidate.batch if candidate else pin.default)
     return dict(status="refused" if reason else "accepted", reason=reason,
                 matched=matched, intent=asdict(pin), veto=veto, plan=plan, **comparison)
 

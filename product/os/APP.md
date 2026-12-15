@@ -1,5 +1,8 @@
 # Count signed stream alerts offline
 
+For two queues and operator-controlled scheduling, use the
+[FAIR 2 replay](FAIR.md). The COOP profile below runs one stream.
+
 From the repository root, run this development simulation with Python 3.8+
 and installed Lean 4.36.0. It builds local imports in writable `product/`
 on each launch. No model, network, device, persistent cache or install.
