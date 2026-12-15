@@ -1,10 +1,27 @@
 {
-  "milestone": "Resumable RV64 alert streams with shared validation credit and exactly-once FIFO recovery",
-  "commit_title": "Verify credit conservation and FIFO recovery across RV64 dispatch pauses",
+  "milestone": "Signed RV64 rolling eight-sample counts with transactional veto and reference retry",
+  "commit_title": "Verify rolling RV64 alert counts and single publication after veto",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "rolling_initial": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.initial",
+    "rolling_count_le_eight": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.count_le_eight",
+    "rolling_cache_bound": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.cache_bound",
+    "rolling_slide_eq_recount": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.slide_eq_recount",
+    "rolling_hit_iff": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.hit_iff",
+    "rolling_staged": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.staged",
+    "rolling_stage_budget": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.stage_budget",
+    "rolling_veto_preserves_state": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.veto_preserves_state",
+    "rolling_reject": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.reject",
+    "rolling_retry_exactly_once": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.retry_exactly_once",
+    "rolling_execute_sound": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.execute_sound",
+    "rolling_replay_sound": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.replay_sound",
+    "rolling_budget": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.budget",
+    "rolling_body_budget": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.body_budget",
+    "rolling_break_even": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.break_even",
+    "rolling_recovery_blocks": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.recovery_blocks",
+    "rolling_validation_budget": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.validation_budget",
     "resume_initial": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.initial",
     "resume_payload": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.payload",
     "resume_suspended": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.suspended",
@@ -637,6 +654,18 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_rolling_bounds": {
+    "scope": "limits.rv64_rolling, three width-eight windows, identical samples and per-window observations within each trace. No external cache.",
+    "metric": "Illustrative total work units per cold replay, RecompileRV64Rolling.md",
+    "search_budget": "Four fixed configurations per trace. No exhaustive policy search.",
+    "clean": {"U": 217, "L": null, "gap": null, "best": "fixed rolling"},
+    "middle_veto": {"U": 415, "L": null, "gap": null, "best": "fixed rolling"},
+    "two_misses": {"U": 391, "L": null, "gap": null, "best": "compact recount"},
+    "status": "Best found per fixture. Exact model calculations only. No proved cost minimum or measured speed gain.",
+    "evidence": ["rolling_replay_sound", "rolling_budget", "rolling_body_budget", "rolling_validation_budget", "rolling_break_even"],
+    "reproduce": "RecompileRV64Rolling.md and targeted_checks.passed",
+    "unknown": ["guest instructions", "image bytes", "peak RAM", "latency", "energy", "area", "lifetime cost"]
+  },
   "rv64_resume_bounds": {
     "scope": "limits.rv64_resume, 14 calls with B refill after two dispatches. Identical grants, arrivals and per-task results across policies. Final veto is a separate case.",
     "metric": "Illustrative total work units per cold replay, RecompileRV64Resume.md",
@@ -831,6 +860,15 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_rolling": {
+      "entry": ["Recompile.RV64.Adaptive.Rolling.execute", "Recompile.RV64.Adaptive.Rolling.replay"],
+      "domain": "Serialized signed i32 windows with rv64_adaptive source and offer contract, one shared request context per window, stream u8 and nonwrapping successor check on u16 start.",
+      "observation": "One COUNT_LT 7 publication per valid window, none and unchanged state on invalid source or fuel. Veto discards the draft and retries original once.",
+      "width": 8, "stride_for_hit": 1, "count_max": 8, "slots": 1, "overlap_samples": 7, "history_bits": 8, "selector_count_max": 2,
+      "checks_per_window_max": 1, "blocks_including_retry_max": 16, "body_words_including_retry_max": 32,
+      "excluded": "No imported cache, externally visible intermediate calls, concurrency, post-publication recovery, guest or boot proof. Offline history grows with replay.",
+      "evidence": ["rolling_initial", "rolling_cache_bound", "rolling_count_le_eight", "rolling_hit_iff", "rolling_slide_eq_recount", "rolling_staged", "rolling_stage_budget", "rolling_veto_preserves_state", "rolling_reject", "rolling_retry_exactly_once", "rolling_recovery_blocks", "rolling_execute_sound", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_resume": {
       "entry": ["Recompile.RV64.Adaptive.Schedule.Resume.advance", "Recompile.RV64.Adaptive.Schedule.Resume.replay"],
       "domain": "Finite histories of serialized arrivals, trusted UInt8 grants, version 1 policy updates and fresh polls. Same signed threshold and observations as rv64_adaptive.",
@@ -1122,6 +1160,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Rolling.md, Lean 4.36.0, counts [4,3,4] against signed arithmetic and encoded VM. Illustrative units.",
+      "order": ["pair recount", "compact recount", "fixed rolling", "adaptive rolling"],
+      "clean": {"words": [48,24,10,11], "total": [577,391,217,225]},
+      "middle_veto": {"words": [64,40,26,28], "total": [769,589,415,425]},
+      "two_misses": {"words": [48,24,40,41], "total": [577,391,549,557]},
+      "first_clean_strict_gain_windows_vs_compact": {"fixed_rolling": 2, "adaptive_rolling": 2}, "model_runs": 0
+    },
+    {
       "fixture": "RecompileRV64Resume.md, Lean 4.36.0, 14 calls, counts [2,3], 2 suspensions, 3 granted checks. Illustrative costs only.",
       "order": ["fixed 1:1", "fixed 3:1", "fixed 1:3", "by demand"],
       "peak_peer_wait": [1,3,3,3], "reset_control_peak": 4, "changes": [7,3,7,7], "checks_spent": [1,1,1,3],
@@ -1278,6 +1324,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Rolling",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Rolling.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Rolling.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Rolling.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Rolling.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Resume",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Resume.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Resume.lean",
@@ -1463,9 +1514,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Interrupted FIFO service and shared credit conservation now hold in Lean. Demand lost 42 units against fixed 3:1 with either selector trace. Move to guest replay before more policy search.",
+  "switch": "Window equivalence and veto recovery hold. Adaptive lost 8 and 10 units to fixed rolling on clean and veto traces. Compact recount won on discontinuities. Measure guest overhead before tuning selection.",
   "next": [
-    "Runtime handoff: replay the 14-call refill and final veto with fixed 3:1 and equal in isolated QEMU. Check exact exhaustion, retained slot, signed outputs, credit debits, retired instructions, image and peak RAM.",
-    "Keep the 96-call sealed comparator. Revisit adaptation when changing service costs can offset checking and switching under the same three-peer bound."
+    "Runtime handoff: replay the three rolling traces in isolated QEMU with fixed compact and rolling controls. Include overlap, dispatch, validation, recovery, image and peak RAM.",
+    "Integrate indivisible windows with bounded grants and prove the local wait reset refines the global guard, including last-grant arrivals and private retry."
   ]
 }
