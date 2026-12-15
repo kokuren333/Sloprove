@@ -48,6 +48,7 @@ import AxiomProofs.ReceiverRecompile
 import AxiomProofs.ReceiverSourceCompare
 import AxiomProofs.Recompile
 import AxiomProofs.RecompileAdmission
+import AxiomProofs.RecompileHosted
 import AxiomProofs.RecompileMask
 import AxiomProofs.RecompileNeural
 import AxiomProofs.RecompilePareto
