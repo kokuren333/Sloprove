@@ -1,10 +1,23 @@
 {
-  "milestone": "Bounded chunk-independent admission through compact AxiomLang and adaptive RV64 replay",
-  "commit_title": "Verify bounded framing for compact AxiomLang RV64 replay",
+  "milestone": "Bound empty and data polls across repeated compact AxiomLang RV64 replay and recovery",
+  "commit_title": "Verify bounded polling and recovery across RV64 predicate frames",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "polls_append": "AxiomProofs.Recompile.RV64.Predicate.polls_append",
+    "polls_foldl": "AxiomProofs.Recompile.RV64.Predicate.polls_foldl",
+    "polls_exact": "AxiomProofs.Recompile.RV64.Predicate.polls_exact",
+    "polls_limit": "AxiomProofs.Recompile.RV64.Predicate.polls_limit",
+    "polls_inspected": "AxiomProofs.Recompile.RV64.Predicate.polls_inspected",
+    "poll_replay_eq": "AxiomProofs.Recompile.RV64.Predicate.poll_replay_eq",
+    "poll_accepted_iff": "AxiomProofs.Recompile.RV64.Predicate.poll_accepted_iff",
+    "poll_refused": "AxiomProofs.Recompile.RV64.Predicate.poll_refused",
+    "poll_expired": "AxiomProofs.Recompile.RV64.Predicate.poll_expired",
+    "poll_retired": "AxiomProofs.Recompile.RV64.Predicate.poll_retired",
+    "poll_replay_sound": "AxiomProofs.Recompile.RV64.Predicate.poll_replay_sound",
+    "run_frames_exact": "AxiomProofs.Recompile.RV64.Predicate.run_frames_exact",
+    "poll_break_even": "AxiomProofs.Recompile.RV64.Predicate.poll_break_even",
     "frame_feed_append": "AxiomProofs.Recompile.RV64.Predicate.feed_append",
     "frame_feed_bound": "AxiomProofs.Recompile.RV64.Predicate.feed_bound",
     "frame_overflow_preserves": "AxiomProofs.Recompile.RV64.Predicate.overflow_preserves",
@@ -750,6 +763,14 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_poll_bounds": {
+    "scope": "limits.rv64_poll. One bounded receiver on arbitrary finite chunks. Cost fixture uses cold clean, expired, hot first veto with 3, 4, 3 initial empty polls respectively then nine singleton bytes. Same samples [-8,6,7,8] and preflight for both policies.",
+    "max_byte_transitions": {"U": 10, "L": 10, "gap": 0, "status": "Exact worst case for this driver by polls_inspected with one chunk containing encode 7 plus NUL."},
+    "cost": {"metric": "Illustrative full history units in RecompileRV64Poll.md", "adaptive": {"frames": [108,23,123], "U": 254, "L": null, "gap": null}, "fixed_compact": {"frames": [86,23,101], "tested_total": 210}, "status": "Adaptive replay at fixture prices. Fixed compact best tested. No optimum or adaptive gain claimed."},
+    "evidence": ["polls_exact", "polls_limit", "polls_inspected", "poll_break_even", "run_frames_exact"],
+    "reproduce": "RecompileRV64Poll.md and targeted_checks.passed",
+    "unknown": ["transport drain", "allocation", "lifetime break-even", "total image", "peak RAM", "latency", "energy", "area", "tokens"]
+  },
   "rv64_frame_bounds": {
     "scope": "limits.rv64_frame. One receiver algorithm, all finite chunkings. Same predicate block bounds as rv64_predicate_bounds.",
     "max_byte_transitions": {"U": 10, "L": 10, "gap": 0, "status": "Exact worst case for this receiver only. Apply feed_bound from reset to encode 7 followed by NUL."},
@@ -1061,6 +1082,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_poll": {
+      "entry": "Recompile.RV64.Predicate.pollReplay",
+      "history": "Recompile.RV64.Predicate.runFrames",
+      "domain": "Caller-delimited finite frames under rv64_predicate. Empty polls count. Excess expires until retirement. Refusal returns no reports and preserves selector. Retirement resets intake.",
+      "poll_allowance": 12, "excess_event": 13, "retained_payload_bytes": 9, "byte_transitions": 10, "max_calls_per_frame": 8,
+      "excludes": ["boundary authenticity", "external drain and allocation", "stale state reuse", "wall time", "guest execution"],
+      "evidence": ["polls_append", "polls_foldl", "polls_exact", "polls_limit", "polls_inspected", "poll_replay_eq", "poll_accepted_iff", "poll_refused", "poll_expired", "poll_retired", "poll_replay_sound", "run_frames_exact"]
+    },
     "rv64_frame": {
       "entry": "Recompile.RV64.Predicate.framedReplay",
       "domain": "One finite frame of arbitrary byte chunks from reset, caller-owned end event and rv64_predicate contracts. Only finish can publish. Both outcomes reset. Refusal retains selector.",
@@ -1655,6 +1684,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Poll",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Poll.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Poll.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Poll.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Poll.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Frame",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Frame.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Frame.lean",
@@ -1886,9 +1920,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Framing preserves complete replay. Adaptive lost to fixed compact by 22 modeled units in both trials. Freeze the syntax and switch to guest evidence.",
+  "switch": "Repeated admission and refusal are proved for the bounded receiver. Adaptive lost 254 to 210 in modeled units. Freeze this example and switch to guest boundary evidence.",
   "next": [
-    "Check caller-owned end events, overflow drain, empty-poll budget and veto recovery in offline guest COUNT_LT 7 against RecompileRV64Frame.md. Measure dispatch, rechecking, image and peak RAM versus fixed compact.",
+    "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",
     "When authorized resources are available, compare held-out compact and existing representations including instructions, retries, repairs and zero-model fallback."
   ]
 }
