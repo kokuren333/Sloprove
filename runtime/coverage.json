@@ -26,6 +26,14 @@
       "Schedule.publish_cacheOK",
       "Schedule.blockSum_exact",
       "Schedule.fresh_seed",
+      "Schedule.packed_spec",
+      "Schedule.packed_snoc",
+      "Schedule.push_exact",
+      "Schedule.push_block",
+      "Schedule.push_two_blocks",
+      "Schedule.change_byteOK",
+      "Schedule.publish_byteOK",
+      "Schedule.stale_retry",
       "Schedule.ordered_once",
       "Schedule.bounded_wait",
       "Schedule.guarded_step"
@@ -33,6 +41,7 @@
     "scope": "Complete per-job projections preserve ordered credit and alert pairs. The abstract two-job guard preserves the wait invariant for arbitrary job preferences.",
     "rolling_scope": "With an exact previous count, seven or six shared samples and signed byte changes, two or four fresh compact blocks give the next count in the abstract attempt model. The stride two residual is in [0,6], adjacent intermediates in [0,7] and final count in [0,8]. A fresh mask sum followed by a stride two update spends two available credits. Rejection preserves committed state. A mask sum retry after a final credit low bit mismatch exhausts the last credit exactly once.",
     "lifecycle_scope": "Assume a staged option, supplied trial outcomes and immutable windows indexed by job and position. An abstract setting change or checked publication with credit preserves cacheOK. A valid seed denotes an active job with cursor in 1..16 and exact last committed count. Disable clears both seeds, off publications cannot seed, failed activation preserves undo and restoration consumes it. After restore the first unsuspended publication per job ignores stale data. Full sums of fresh single or pair blocks on signed bytes equal intent. Dispatch timing and C representation are outside the proof.",
+    "byte_scope": "In the abstract model, a width eight encoding is in [0,255] with population equal to alerts. Given an exact encoding and seven or six shared samples, one or two fresh single blocks on signed incoming bytes produce the next encoding. byteOK extends cacheOK with the ordered byte at the last committed position or zero for invalid entries. Changes and checked publications preserve this invariant. Unequal ordered bits veto even a correct count and retry once. No proof of C shifts, dispatch or costs.",
     "uses": ["AxiomProofs.Recompile.Mask.value_eq", "AxiomProofs.Recompile.RV64.exec_emit"]
   },
   "contract": {
@@ -94,15 +103,15 @@
         "profile": "l",
         "starts_as": "p",
         "yield_after_publications": 12,
-        "requires_active_for_modes": ["w", "r"],
+        "requires_active_for_modes": ["w", "r", "n", "s"],
         "adaptive_actions_after_publications": {"12": "disable", "14": "fail activation", "16": "undo"},
         "fixed_actions": [],
         "first_reseed_ordinal_zero_based": [10, 6],
         "transition_counter_bytes": 12,
         "undo_available_after_restore": false
       },
-      "fixed_modes": ["f", "a", "b", "i", "e"],
-      "adaptive_modes_when_enabled": ["w", "r"],
+      "fixed_modes": ["f", "a", "b", "i", "e", "k"],
+      "adaptive_modes_when_enabled": ["w", "r", "n"],
       "control_bytes": 2,
       "quantum": 4,
       "signed_bytes_per_stream": 38,
@@ -110,17 +119,27 @@
       "strides": [1, 2, 3],
       "reuse_strides_when_tracking": {
         "a": [1], "b": [1], "i": [1], "w": [1],
-        "e": [1, 2], "r": [1, 2]
+        "e": [1, 2], "r": [1, 2], "k": [1, 2], "n": [1, 2]
       },
       "compact_calls_per_count": {"full": 8, "stride_one": 2, "stride_two": 4},
       "reference_calls_per_retry": 8,
-      "cache_bytes_per_job": 4,
+      "cache_bytes_per_job": 5,
+      "predicate_byte": {
+        "modes": ["k", "n"],
+        "bits_per_job": 8,
+        "oldest_bit": 0,
+        "compact_calls_per_count": {"full": 8, "stride_one": 1, "stride_two": 2},
+        "check": "direct count and ordered predicates on all eight samples when tracked",
+        "stale_fault": {"command": "ls", "mode": "n", "ordinal_zero_based": 2,
+                        "previous": 127, "corrupt": 223, "proposed": 111, "accepted": 63}
+      },
       "cache_lifetime": "one replay",
       "group_windows": 8,
       "suspend_after_consecutive_gaps": 2,
       "injected_fault_job": 0,
       "injected_fault_ordinal_zero_based": {"uppercase": 7, "digit": 15},
-      "digit_modes_from_zero": "fabiewr",
+      "digit_modes_from_zero": "fabiewr?kn",
+      "refused_digit": 7,
       "retries_per_window_max": 1
     }
   },

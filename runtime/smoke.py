@@ -39,7 +39,7 @@ def console_trace(cmd, cases, *, transitions=None):
             times = re.search(r" X12=(\d+) Z14=(\d+) U16=(\d+) trace=", reply)
             check(times, "missing lifecycle counters")
             edges = tuple(map(int, times.groups()))
-            if keys[1].lower() in "wr56":
+            if keys[1].lower() in "wrn569s":
                 check(min(edges) > 0 and sum(edges) < int(retired), "missing transition")
             else:
                 check(edges == (0, 0, 0), "fixed policy changed the extension")
@@ -180,8 +180,10 @@ def test_queues(cmd, counts):
     print("best fixed quantum", best, "adaptive minus fixed", totals["w"] - totals[best])
 
 
-FIXED = "fabie"
-POLICIES = FIXED + "wr"
+FIXED = "fabiek"
+ADAPTIVE = "wrn"
+# Keep the original P fault keys, including the refusal at 7.
+DIGITS = dict(zip("012345689", "fabiewrkn"))
 
 
 def rolling_result(keys, counts, state, monitored=True):
@@ -200,16 +202,18 @@ def rolling_result(keys, counts, state, monitored=True):
     }["p" if keys[0] == "l" else keys[0]]
     lifecycle = keys[0] == "l"
     final = keys[1].isdigit()
-    mode = POLICIES[int(keys[1])] if final else keys[1].lower()
+    mode = DIGITS[keys[1]] if final else keys[1].lower()
     fault = "P" if final else "H" if keys[1].isupper() else "-"
+    if keys == "ls":
+        mode, fault = "n", "C"
     slides, doubles, expected = [], [], []
     for job, offsets in enumerate(starts):
         check(len(offsets) == 16, "bad workload")
         expected.append([counts[job][i] for i in offsets])
         strides = [0] + [b-a for a, b in zip(offsets, offsets[1:])]
-        limit = 2 if mode in "er" else 1
+        limit = 2 if mode in "erkn" else 1
         hits = [i for i in range(1, 16) if strides[i] <= limit]
-        if mode in "wr" and state[0]:
+        if mode in ADAPTIVE and state[0]:
             # A pair of unsupported strides suppresses reuse through
             # the next seed. Derive intervals from the input alone.
             # A has published eight, B four at disable. Each completes
@@ -225,7 +229,7 @@ def rolling_result(keys, counts, state, monitored=True):
                     if i > seed and i in hits:
                         eligible.append(i)
             hits = eligible
-        elif mode not in ("i", "e", "ab"[job]):
+        elif mode not in ("i", "e", "k", "ab"[job]):
             hits = []
         slides.append(sum(1 << i for i in hits if strides[i] == 1))
         doubles.append(sum(1 << i for i in hits if strides[i] == 2))
@@ -270,9 +274,9 @@ def test_rolling(cmd, counts):
     totals = {}
     phases = {}
     final_totals = {}
-    for digit, mode in enumerate(POLICIES):
-        setup = monitor + (activate if mode in "wr" else [])
-        state = enabled if mode in "wr" else empty
+    for digit, mode in DIGITS.items():
+        setup = monitor + (activate if mode in ADAPTIVE else [])
+        state = enabled if mode in ADAPTIVE else empty
         cases = [work(profile + key, state) for profile in profiles
                  for key in (mode, mode.upper(), mode)]
         costs = console_trace(cmd, setup + cases)
@@ -297,7 +301,7 @@ def test_rolling(cmd, counts):
         # Separate cold replay. P spends the final A credit under the
         # monitor. Include jumps beyond the enhanced plan's reuse limit.
         cases = [work(profile + key, state) for profile in profiles + "j"
-                 for key in (mode, str(digit), mode)]
+                 for key in (mode, digit, mode)]
         costs = console_trace(cmd, setup + cases)
         check(sum(costs[:len(setup)]) == init, "unstable activation cost")
         final_totals[mode] = sum(costs)
@@ -307,7 +311,7 @@ def test_rolling(cmd, counts):
             check(runs[0] == runs[2], "cost changed after final retry")
             print("final credit", profile, mode, "runs", runs)
         print("final total", mode, final_totals[mode])
-    for mode in "wr":
+    for mode in ADAPTIVE:
         for label, costs in (("rolling", totals), ("final", final_totals)):
             best = min(FIXED, key=costs.get)
             print(label, "best fixed", best, mode, "minus fixed", costs[mode] - costs[best])
@@ -327,14 +331,26 @@ def test_rolling(cmd, counts):
         ("w", queue_result("w", counts, True, True), enabled), ("h", None, enabled),
     ])
 
+    # A stale byte before C retains population seven. Its successor
+    # has the right count too. A count-only guard misses the error.
+    console_trace(cmd, [
+        ("ls", "refused", empty), ("l9", "refused", empty), work("g9", empty, False),
+        work("g8", empty, False), *monitor, *activate, ("ps", "refused", enabled),
+        ("lS", "refused", enabled), work("ls", restored), ("U", "refused", restored),
+        work("l9", restored), work("lN", restored), work("lk", restored),
+        ("X", "rolling off", disabled), ("ls", "refused", disabled),
+        ("ln", "refused", disabled), work("gn", disabled),
+        ("U", "rolling on", restored), work("jn", restored), work("ls", restored),
+    ])
+
     # Same changing starts, forced yield and final-credit fault. Also
     # compare with uninterrupted static plans on those starts.
     lifecycle, uninterrupted = {}, {}
-    for digit, mode in enumerate(POLICIES):
-        adaptive = mode in "wr"
+    for digit, mode in DIGITS.items():
+        adaptive = mode in ADAPTIVE
         setup = monitor + (activate if adaptive else [])
         state = restored if adaptive else empty
-        keys = (mode, str(digit), mode)
+        keys = (mode, digit, mode)
         edges = []
         costs = console_trace(cmd, setup + [work("l" + k, state) for k in keys],
                               transitions=edges)
@@ -349,8 +365,8 @@ def test_rolling(cmd, counts):
             print("uninterrupted", mode, "runs", costs[-3:], "total", uninterrupted[mode])
     for label, group in (("yield", lifecycle), ("uninterrupted", uninterrupted)):
         best = min(FIXED, key=group.get)
-        print(label, "best fixed", best, "lifecycle w,r minus fixed",
-              [lifecycle[m] - group[best] for m in "wr"])
+        print(label, "best fixed", best, "lifecycle w,r,n minus fixed",
+              [lifecycle[m] - group[best] for m in ADAPTIVE])
 
 
 def test(console=False, interactive=False):

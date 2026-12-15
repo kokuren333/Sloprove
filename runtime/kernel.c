@@ -9,6 +9,10 @@ static void put(char c) {
     while (!(uart[5] & 32)) {}
     uart[0] = c;
 }
+#ifdef CONSOLE
+/* Share the UART loop across the many labels in the console image. */
+__attribute__((noinline))
+#endif
 static void say(const char *s) { while (*s) put(*s++); }
 static void num(U x) {
     char digits[20]; unsigned n=0;
@@ -176,8 +180,8 @@ static const char *stage(Extension *slot, U *start) {
 /* The lifecycle replay requires an active option and consumes its undo. */
 static const char *compare_windows(unsigned char profile, unsigned char mode) {
     unsigned plan, fault=WINDOWS;
-    if(mode>='0' && mode<='6') {
-        mode="fabiewr"[mode-'0'];
+    if(mode>='0' && mode<='9') {
+        mode="fabiewr?kn"[mode-'0'];
         fault=WINDOWS-1;
     } else if(mode>='A' && mode<='Z') {
         mode+='a'-'A';
@@ -189,11 +193,17 @@ static const char *compare_windows(unsigned char profile, unsigned char mode) {
     case 'b': plan=ROLL_B; break;
     case 'i': plan=BOTH; break;
     case 'e': plan=BOTH|TWO; break;
+    case 'k': plan=BOTH|TWO|BITS; break;
+    case 's':
+        if(profile!='l' || fault!=WINDOWS || !rolling.active) return "refused";
+        plan=BOTH|TWO|BITS|ADAPT|STALE;
+        break;
+    case 'n': plan=rolling.active ? BOTH|TWO|BITS|ADAPT : FULL; break;
     case 'w': plan=rolling.active ? BOTH|ADAPT : FULL; break;
     case 'r': plan=rolling.active ? BOTH|TWO|ADAPT : FULL; break;
     default: return "refused";
     }
-    if(profile=='l' && (mode=='w' || mode=='r') && !rolling.active) return "refused";
+    if(profile=='l' && mode!='f' && plan==FULL) return "refused";
     run_queues(4,fault,profile,plan);
     return 0;
 }
@@ -204,9 +214,10 @@ static void console(void) {
         "w queues / 1,2,4 fixed / W,J,K,L same with final credit veto\n"
         "c v1 ROLL 8 + Enter / C enable / X disable / U revert / Z fail trial\n"
         "d dense,g doubles,m mixed,p phases,t isolated,u paired,j jumps + policy key\n"
-        "l phases yield at 12 / active w,r run X12 Z14 U16\n"
+        "l phases yield at 12 / active w,r,n run X12 Z14 U16 / ls stale n at C\n"
         "f full,a A,b B,i both,e both strides,w adaptive,r adaptive both strides\n"
-        "uppercase corrupts H / 0123456 for fabiewr corrupt P / fixed quantum 4\n");
+        "k fixed bits,n adaptive bits / fixed quantum 4\n"
+        "uppercase corrupts H / 012345689 for fabiewrkn corrupt P\n");
     for (;;) {
         say("> ");
         unsigned char cmd=receive();

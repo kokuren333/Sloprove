@@ -13,6 +13,22 @@ python3 -B runtime/smoke.py --console
 
 ## Change ROLL 8 while both jobs are running
 
+Try the ordered predicate cache with an error that preserves the count.
+
+```sh
+printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nClsUl9l8l4l0q' | python3 -B runtime/smoke.py --console
+```
+
+`ls` runs adaptive byte reuse with a stale copy of A's second window.
+Before computing C it swaps bits 5 and 7, changing 127 to 223. Both
+have seven set bits. After the shift, 111 and the expected 63 each
+have six. The order check catches the mismatch. Expect `retried=C`,
+`low=12 commits=32` and `undo=0`. The next `U` is refused. The other
+four replays corrupt P under adaptive bytes, fixed bytes, fixed
+two-stride recount of departures and full recomputation respectively.
+All four report `retried=P`. The [measurements](EVIDENCE.md) favor
+fixed `e` over either byte policy for this workload.
+
 This offline example stages and enables the monitor and rolling option.
 It runs a changing-stride workload with a final-credit error, tries a
 second undo, then runs the fixed two-stride control with the same error.
@@ -21,7 +37,7 @@ second undo, then runs the fixed two-stride control with the same error.
 printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCl6Ul4q' | python3 -B runtime/smoke.py --console
 ```
 
-`l6` uses the two pinned streams below and a predetermined sequence.
+`l6`, `l9` and `ls` use the two pinned streams below and a predetermined sequence.
 There is no UART read during a replay. The first 12 publications leave
 A at ordinal 8 and B at 4. B yields the last two slots of its grant
 when new work arrives. The next two dispatches each last two windows.
@@ -50,8 +66,9 @@ printf 'a v1 COUNT_LT 7\n+c v1 ROLL 8\nCgfgigeg6XgrZUg6jrq' | python3 -B runtime
 ```
 
 Stage with exactly `c v1 ROLL 8` (11 ASCII bytes followed by CR or LF).
-`C` enables the option after checking the predicate and the 8→7,
-0→1, 8→6 and 0→2 updates. `X` disables it, `U` undoes one change and `Z` injects
+`C` enables the option after checking the predicate, the 8→7,
+0→1, 8→6 and 0→2 updates and byte shifts 255→127→191.
+`X` disables it, `U` undoes one change and `Z` injects
 a failed activation trial. Each extension has its own volatile history.
 
 Send **two adjacent keys** per comparison. The first selects the starts
@@ -76,14 +93,29 @@ are preserved throughout.
 | `f` | Recompute every count with eight compact calls. |
 | `a`, `b`, `i` | Fixed stride-one reuse on A alone, B alone or both. Recompute elsewhere. |
 | `e` | Fixed stride-one and stride-two reuse on both jobs. |
+| `k` | Fixed stride-one and stride-two reuse with one predicate byte per job. |
 | `w`, `r` | Use the enabled extension on both jobs with stride one only or both strides respectively. Off recomputes all counts. |
-| Uppercase second key | Same policy with a flipped low bit in A's eighth tentative count (H). |
+| `n` | Same as `r` with the predicate bytes. |
+| `s` | Only in `ls` with active ROLL 8. Inject the stale byte described above. |
+| Uppercase policy key except `S` | Same policy with a flipped low bit in A's eighth tentative count (H). |
 | `0` through `6` | Select `f a b i e w r` respectively and flip the low bit at A's final credit (P). |
+| `8`, `9` | Select `k` or `n` with the P error. `7` stays invalid. |
 
-Each job starts without a cached count. At adjacent starts, subtract
+Each job starts without a cached count. In the count-only plans, subtract
 the departing alert bit and add the entering one with two fresh compact
-calls. At stride two, `e` and enabled `r` remove two bits and add two
-using four fresh calls. Unsupported strides require a full count. After
+calls at adjacent starts. At stride two, `e` and enabled `r` remove two
+bits and add two using four fresh calls.
+
+In `k` and enabled `n`, bit zero is the oldest result. Subtract it,
+shift right and insert the new compact result at bit seven, twice for
+stride two. For each tracked window the guest independently sums and
+packs all eight direct comparisons. A wrong count or byte requires a
+private eight-call pair retry. After checking the count, store the byte
+from the accepted samples. Disable clears both bytes. Each job has
+five bytes of cache state, including a separate validity and position
+field because zero can represent a valid window.
+
+Unsupported strides require a full count. After
 two consecutive misses on a job, adaptive modes suspend reuse until its
 next group of eight windows. Resume with a full seed. Cache data lasts
 one replay. Only the checked count, including a successful reference
@@ -224,6 +256,11 @@ credit. The model assumes staging and takes trial outcomes as inputs.
 `disable_clears`, `off_preserved` and `restore_after_failure` cover both
 seeds and undo. `fresh_seed` relates cold proposals and committed counts
 to sums of fresh RV64 block executions on signed bytes.
+`packed_spec` bounds the ordered encoding and relates its population
+to intent. `push_exact`, `push_block` and `push_two_blocks` cover
+the shift arithmetic and fresh incoming calls given exact overlap.
+`change_byteOK` and `publish_byteOK` extend the two-job model with
+the ordered bytes. `stale_retry` covers a byte veto at equal count.
 Matching the C loop and its cache to that model remains empirical. The
 smoke test checks every serial triple against the Lean fixture counts
 and a separate Python schedule using per-window release times.

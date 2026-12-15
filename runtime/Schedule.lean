@@ -324,6 +324,147 @@ theorem fresh_seed (s : Live) (on : s.active = true) (job : Bool)
   obtain ⟨value, _, seed, _, peer⟩ := publish_checked s job pos xs stale veto false credit
   simp [blockSum_exact _ _ _ signed, proposal, cold, batch_value, value, seed, on, peer]
 
+-- Bit zero denotes the oldest sample. Define the representation directly
+-- from intent, independently of the emitted predicate and of the update.
+def packed : Batch → Int
+  | [] => 0
+  | x :: xs => (if x ≤ 6 then 1 else 0) + 2 * packed xs
+
+def population : Nat → Int → Int
+  | 0, _ => 0
+  | n + 1, b => b % 2 + population n (b / 2)
+
+theorem packed_spec (xs : Batch) :
+    0 ≤ packed xs ∧ packed xs < 2 ^ xs.length ∧
+    population xs.length (packed xs) = alerts xs := by
+  induction xs with
+  | nil => decide
+  | cons x xs ih =>
+    have bit : (if x ≤ 6 then (1 : Int) else 0) = 0 ∨
+               (if x ≤ 6 then (1 : Int) else 0) = 1 := by split <;> simp
+    have rest : packed (x :: xs) / 2 = packed xs := by rw [packed]; omega
+    rw [List.length_cons, Int.pow_succ, population, rest, ih.2.2, packed]
+    simp only [alerts, List.map_cons, List.sum_cons]
+    omega
+
+theorem packed_snoc (xs : Batch) (y : Int) :
+    packed (xs ++ [y]) = packed xs + 2 ^ xs.length * mask.value y := by
+  induction xs with
+  | nil =>
+    have h : y < mask.cut ↔ y ≤ 6 := by change y < 7 ↔ _; omega
+    simp [packed, AxiomProofs.Recompile.Mask.value_eq, h]
+  | cons x xs ih =>
+    rw [List.cons_append, packed, ih, packed, List.length_cons, Int.pow_succ,
+        Int.mul_comm (2 ^ xs.length) 2, Int.mul_assoc]
+    omega
+
+structure ByteWindow where
+  count : Int
+  bits : Int
+
+def encode (xs : Batch) : ByteWindow := ⟨alerts xs, packed xs⟩
+
+def pushBit (s : ByteWindow) (incoming : Int) : ByteWindow :=
+  ⟨s.count - s.bits % 2 + incoming, s.bits / 2 + 128 * incoming⟩
+
+theorem push_exact (x y : Int) (shared : Batch) (width : shared.length = 7) :
+    let s := encode (x :: shared)
+    let next := pushBit s (mask.value y)
+    0 ≤ s.count - s.bits % 2 ∧ s.count - s.bits % 2 ≤ 7 ∧
+      next = encode (shared ++ [y]) ∧ 0 ≤ next.bits ∧ next.bits < 256 ∧
+      population 8 next.bits = next.count := by
+  have head : packed (x :: shared) % 2 = mask.value x ∧
+      packed (x :: shared) / 2 = packed shared := by
+    have h : x < mask.cut ↔ x ≤ 6 := by change x < 7 ↔ _; omega
+    simp only [packed, AxiomProofs.Recompile.Mask.value_eq, h]
+    split <;> omega
+  obtain ⟨lo, hi, _, _, eq⟩ := slide_exact x y shared width _ rfl
+  have step : pushBit (encode (x :: shared)) (mask.value y) = encode (shared ++ [y]) := by
+    unfold slide at eq
+    simp only [pushBit, encode, head.1, head.2, eq, packed_snoc, width]
+    rfl
+  have spec := packed_spec (shared ++ [y])
+  rw [List.length_append, width] at spec
+  dsimp only
+  rw [step]
+  exact ⟨by simpa only [encode, head.1] using lo, by simpa only [encode, head.1] using hi,
+    rfl, spec⟩
+
+open Recompile.RV64 in
+theorem push_block (x y : Int) (shared : Batch) (width : shared.length = 7)
+    (signed : -128 ≤ y ∧ y < 128) (scratch : Reg) :
+    ∃ bit : Reg, exec (emit mask .single) 1 (word y) scratch = some (bit, scratch, 0) ∧
+      pushBit (encode (x :: shared)) bit.toInt = encode (shared ++ [y]) := by
+  refine ⟨word (mask.value y), ?_, ?_⟩
+  · exact AxiomProofs.Recompile.RV64.exec_emit mask .single y (by omega) (by omega) scratch 0
+  · have bit : (word (mask.value y)).toInt = mask.value y := by
+      rw [AxiomProofs.Recompile.Mask.value_eq]
+      split <;> decide
+    rw [bit]
+    exact (push_exact x y shared width).2.2.1
+
+open Recompile.RV64 in
+theorem push_two_blocks (x₀ x₁ y₀ y₁ : Int) (shared : Batch) (width : shared.length = 6)
+    (h₀ : -128 ≤ y₀ ∧ y₀ < 128) (h₁ : -128 ≤ y₁ ∧ y₁ < 128) (a b : Reg) :
+    ∃ u v : Reg, exec (emit mask .single) 1 (word y₀) a = some (u, a, 0) ∧
+      exec (emit mask .single) 1 (word y₁) b = some (v, b, 0) ∧
+      pushBit (pushBit (encode (x₀ :: x₁ :: shared)) u.toInt) v.toInt =
+        encode (shared ++ [y₀, y₁]) := by
+  obtain ⟨u, hu, first⟩ := push_block x₀ y₀ (x₁ :: shared) (by simp [width]) h₀ a
+  obtain ⟨v, hv, second⟩ := push_block x₁ y₁ (shared ++ [y₀]) (by simp [width]) h₁ b
+  refine ⟨u, v, hu, hv, ?_⟩
+  rw [first]
+  simpa using second
+
+-- Extend the existing two-job invariant. Invalid entries carry zero,
+-- which is also a legitimate byte for a seeded all-clear window.
+def byteOK (window : Bool → Nat → Batch) (s : Live) (bytes : Bool → Int) : Prop :=
+  cacheOK window s ∧ ∀ j, bytes j =
+    if s.seeded j then packed (window j (s.committed j).position) else 0
+
+theorem change_byteOK {window : Bool → Nat → Batch} {s : Live} {bytes : Bool → Int}
+    (ok : byteOK window s bytes) (request : Option Bool) (trialOK : Bool) :
+    let t := changeRoll s request trialOK
+    byteOK window t (if t.active = s.active then bytes else fun _ => 0) := by
+  refine ⟨change_cacheOK ok.1 request trialOK, ?_⟩
+  unfold changeRoll
+  dsimp only
+  split
+  · simpa using ok.2
+  · rename_i changed
+    simp only [Bool.or_eq_true, beq_iff_eq, not_or] at changed
+    simp [changed.1]
+
+theorem publish_byteOK {window : Bool → Nat → Batch} {s : Live} {bytes : Bool → Int}
+    (ok : byteOK window s bytes) (job : Bool) (pos : Nat) (candidate : ByteWindow)
+    (suspend : Bool) (credit : (s.committed job).cursor < 16) :
+    let xs := window job pos
+    let t := publish s job pos xs candidate.count (candidate.bits != packed xs) suspend
+    let updated := fun j => if j = job then
+        (if s.active && !suspend then packed xs else 0) else bytes j
+    byteOK window t updated := by
+  dsimp only
+  refine ⟨publish_cacheOK ok.1 job pos _ _ suspend credit, ?_⟩
+  obtain ⟨value, _, seed, other, peer⟩ := publish_checked s job pos (window job pos)
+    candidate.count (candidate.bits != packed (window job pos)) suspend credit
+  intro j
+  have casesJob : j = job ∨ j = (!job) := by cases j <;> cases job <;> decide
+  rcases casesJob with rfl | rfl
+  · simp [value, seed]
+  · have diff : (!job) ≠ job := by cases job <;> decide
+    simp [diff, other, peer, ok.2]
+
+-- A swapped pair can survive both the shift and a population check.
+-- The byte comparison alone forces a private retry in this case.
+theorem stale_retry (s : Committed) (pos : Nat) (xs : Batch) (w : ByteWindow)
+    (same : w.count = alerts xs) (bad : w.bits ≠ packed xs) (credit : s.cursor < 16) :
+    let first := attempt s pos xs w.count (w.bits != packed xs)
+    first = s ∧ attempt first pos xs (xs.map mask.value).sum false =
+      ⟨s.cursor + 1, pos, w.count⟩ := by
+  have veto : (w.bits != packed xs) = true := by simp [bad]
+  exact ⟨rejected _ _ _ _ _ (Or.inl veto),
+    by rw [(retry_once s pos xs w.count _ (Or.inl veto) credit).1, same]⟩
+
 def serve : List Bool → List Batch → Option (List Record)
   | [], [] => some []
   | [], _ :: _ | _ :: _, [] => none
@@ -402,6 +543,16 @@ def windows (xs : List Int) : List Batch :=
   (List.range 31).map fun i => (xs.drop i).take 8
 
 #guard streams.all fun xs => xs.length == 38 && (windows xs).all (·.length == 8)
+
+-- ls changes the copy of B from 127 to 223 just before advancing to C.
+example :
+    let xs := streams[0]!
+    let b := encode ((xs.drop 1).take 8)
+    let c := encode ((xs.drop 2).take 8)
+    let corrupt := pushBit { b with bits := 223 } (mask.value xs[9]!)
+    b.bits = 127 ∧ population 8 223 = b.count ∧ c.bits = 63 ∧
+      corrupt.bits = 111 ∧ population 8 corrupt.bits = c.count ∧
+      corrupt.count = c.count ∧ corrupt.bits ≠ c.bits := by decide
 
 end Schedule
 
