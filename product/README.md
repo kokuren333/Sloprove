@@ -1,7 +1,8 @@
 # Sloprove Optimizer
 
-For Sloprove OS, [plan a signed RV64I threshold offline](os/README.md)
-with the existing Lean recompiler and an optional bounded proposal.
+For Sloprove OS, [create a stream alert app and replay cooperative scheduling](os/APP.md)
+or [plan a signed RV64I threshold offline](os/README.md). Both use the
+existing Lean recompiler and accept an optional bounded proposal.
 
 Fold a small, closed WebAssembly sum into one signed constant. Use an owned
 regular file for which replacement is permitted and instruction steps are

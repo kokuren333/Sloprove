@@ -4,12 +4,14 @@ import json
 import subprocess
 import sys
 import tempfile
+from io import BytesIO
 from pathlib import Path
 
 from optimize import CLI, MODULES, imports
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "os"))
 import plan
+import app
 
 
 def module(hex_ops):
@@ -181,6 +183,124 @@ def check_rv64(env):
     invoke(flags=("--unknown",), reason="usage", selection="none", expected=None)
 
 
+def check_app(env):
+    fixture = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))
+    f = fixture["fixture"]
+    args = ["00000001", "7", "-8,-1,0,6,7,8", "4", "2", "110000"]
+    good = b"os1:00000001:COUNT_LT:7:COOP:4"
+    assert f["proposal"] == good.decode()
+    assert fixture["limits"]["max_proposal_bytes"] == app.MAX_OFFER == 33
+
+    def invoke(offer=None, *, pin=args, veto=None, reason=None):
+        source = BytesIO(offer if offer is not None else b"ignored")
+        flags = ["--proposal"] if offer is not None else []
+        if veto is not None:
+            flags += ["--veto", str(veto)]
+        report = app.run(pin + flags, source, env)
+        assert source.tell() == (0 if offer is None else min(len(offer), 34))
+        assert report["reason"] == reason and report["veto"] == veto
+        assert report["status"] == ("refused" if reason else "accepted")
+        assert report["matched"] == (None if offer is None else reason in (None, "rollback"))
+        row = report["selected"]
+        assert not row["active"] and not row["occupied"]
+        assert row["final_batch"] == min(int(pin[3]), int(pin[4]))
+        samples = list(map(int, pin[2].split(",")))
+        expected = "".join("1" if x < int(pin[1]) else "0" for x in samples)
+        bits = ""
+        waits = []
+        for event in row["trace"]:
+            assert event["first"] == len(bits)
+            bits += event["bits"]
+            if event["veto"]:
+                assert len(bits) == veto
+            waits.extend(event["waits"])
+        assert bits == expected
+        assert len(waits) == pin[5].count("1") and all(1 <= w <= int(pin[4]) for w in waits)
+        assert row["max_wait"] == max(waits, default=0)
+        assert row["attempts"] == len(bits) + int(veto is not None)
+        assert row["costs"]["checks"] == row["attempts"]
+        assert row["costs"]["dispatch"] == row["costs"]["yields"] == len(row["trace"])
+        best = min(report["fixed"], key=lambda r: r["units"])
+        assert report["best_fixed"] == best
+        assert report["delta_units"] == row["units"] - best["units"]
+        for result in [row, *report["fixed"]]:
+            assert result["alerts"] == expected.count("1")
+            assert result["max_wait"] <= int(pin[4])
+            assert result["costs"]["commits"] == len(bits)
+            assert result["costs"]["service"] == len(waits)
+            assert result["units"] == sum(result["costs"].values())
+        return report
+
+    base = invoke()
+    assert base["selected"]["units"] == 30 and base["selected"]["events"] == []
+    assert base["plan"]["policy"] == "FIXED" and base["plan"]["batch"] == 2
+    trial = invoke(good + b"\n")
+    assert json.loads(json.dumps(trial["intent"])) == f["intent"]
+    assert trial["plan"] == f["plan"]
+    row = trial["selected"]
+    assert row["alerts"] == f["alerts"] == 4 and f["bits"] == "111100"
+    assert [t["bits"] for t in row["trace"]] == ["11", "1100"]
+    assert row["events"] == [["add", 0], ["enable", 0], ["disable", 6], ["revert", 6]]
+    assert row["activations"] == row["compact_reuses"] == 1
+    assert row["units"] == 38 and trial["fixed"] == base["fixed"]
+    assert [(r["batch"], r["units"]) for r in trial["fixed"]] == [
+        (1, 39), (2, 30), (1, 45), (2, 36)]
+    for reason, offer in f["refusals"].items():
+        refused = invoke(offer.encode(), reason=reason)
+        assert refused["plan"] == base["plan"]
+        assert refused["selected"]["trace"] == base["selected"]["trace"]
+        assert refused["selected"]["events"] == [] and refused["selected"]["units"] == 31
+    for bad in [b"", b"\xff", good + b"\0", good + b"\n\n", good.replace(b"os1", b"os2"),
+                good.replace(b"COOP", b"CODE"), good.replace(b":7:", b":07:")]:
+        invoke(bad, reason="malformed_proposal")
+    # Even identical bits on this stream do not authorize a different requirement.
+    invoke(good.replace(b":7:", b":8:"), pin=args[:2] + ["1,2,3,4,5,6"] + args[3:],
+           reason="wrong_threshold")
+    invoke(good.replace(b":7:", b":64:"), reason="unsupported_threshold")
+    for veto in range(6):
+        rejected = invoke(good, veto=veto, reason="rollback")
+        assert rejected["plan"] == dict(base["plan"], block=dict(hex="930570003325b500", fuel=2))
+        row = rejected["selected"]
+        assert row["events"][2:] == [["rollback", veto], ["disable", veto], ["revert", veto]]
+        assert row["costs"]["block_steps"] == veto + 1 + 2 * (6 - veto)
+        assert row["costs"]["recovery"] == 1
+        assert row["trace"][-1]["block"] == "original"
+        if veto == 3:
+            assert row["units"] == 47 and rejected["best_fixed"]["units"] == 39
+    invoke(b"bad", veto=0, reason="malformed_proposal")
+
+    limit = b"os1:00000001:COUNT_LT:-64:COOP:8\n"
+    assert len(limit) == 33
+    edge = ["00000001", "-64", "-2147483648,-65,-64,2147483647", "8", "1", "0000"]
+    assert len(invoke(limit, pin=edge)["fixed"]) == 16
+    invoke(limit + b"x" * 100, pin=edge, reason="proposal_too_large")
+    # A later arrival can allow three calls even when a two-call batch fails.
+    late = invoke(good, pin=args[:4] + ["1", "001000"])
+    assert [r["batch"] for r in late["fixed"]] == [1, 3, 1, 3]
+    assert late["best_fixed"]["batch"] == 3
+    for position, value, reason in [
+        (0, "0000000A", "invalid_generation"), (1, "-65", "unsupported_threshold"),
+        (2, "2147483648,0,0,0,0,0", "invalid_sample"), (2, "0," * 64 + "0", "invalid_stream"),
+        (3, "9", "invalid_batch"), (4, "0", "invalid_delay"), (5, "11", "invalid_stream"),
+        (5, "11000x", "invalid_stream"),
+    ]:
+        pin = args.copy()
+        pin[position] = value
+        try:
+            invoke(good, pin=pin)
+        except ValueError as error:
+            assert str(error) == reason
+        else:
+            raise AssertionError(pin)
+
+    # Change the service bound under alternating equal work and app-only bursts.
+    for delay, units, fixed in [("1", 402, 417), ("2", 354, 321)]:
+        pin = ["00000002", "63", ",".join(["-2147483648"] * 64), "8", delay, "1111111100000000" * 4]
+        report = invoke(b"os1:00000002:COUNT_LT:63:COOP:8", pin=pin)
+        assert report["selected"]["units"] == units and report["best_fixed"]["units"] == fixed
+        assert report["selected"]["costs"]["block_steps"] == 64
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
@@ -188,5 +308,7 @@ if __name__ == "__main__":
             dir="product", prefix="smoke-") as tmp:
         check(env, Path(tmp))
         check_rv64(env)
+        check_app(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
+    print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")

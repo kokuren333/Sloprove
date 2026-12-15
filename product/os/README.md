@@ -1,5 +1,8 @@
 # Sloprove OS offline RV64I planner
 
+For typed application proposals and the cooperative scheduler replay, start
+with [COUNT_LT](APP.md). This page describes the lower-level rv1 planner.
+
 From the repository root, use Python 3.8+ and the installed Lean 4.36.0
 on PATH. The launcher builds ten local imports under a temporary directory
 in writable `product/` on each invocation. It uses no model or network.

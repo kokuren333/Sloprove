@@ -1,0 +1,53 @@
+{
+  "version": "os1",
+  "entry": "Recompile.RV64.recompile",
+  "proof": "AxiomProofs.Recompile.RV64.recompile_sound",
+  "scope": "One fresh COUNT_LT block per signed i32 sample, a1 dead, source fuel 2. See rv1 for caller obligations.",
+  "outside_proof": ["intent", "CLI", "stream count", "monitor", "scheduler", "reuse", "recovery", "costs", "guest"],
+  "limits": {
+    "cut": [-64, 63],
+    "samples": [1, 64],
+    "sample_bits": 32,
+    "csv_bytes": 767,
+    "max_batch": 8,
+    "max_delay_attempts": 8,
+    "generation_hex_digits": 8,
+    "max_proposals": 1,
+    "max_proposal_bytes": 33,
+    "max_read_bytes": 34,
+    "staged_slots": 1,
+    "persistent_entries": 0,
+    "max_vetoes": 1,
+    "max_attempts": 65,
+    "max_block_steps": 130,
+    "max_fixed_rows": 16
+  },
+  "fixture": {
+    "intent": {
+      "generation": "00000001",
+      "threshold": 7,
+      "samples": [-8, -1, 0, 6, 7, 8],
+      "max_batch": 4,
+      "delay": 2,
+      "ready": "110000"
+    },
+    "proposal": "os1:00000001:COUNT_LT:7:COOP:4",
+    "plan": {
+      "version": "os1",
+      "generation": "00000001",
+      "app": "COUNT_LT",
+      "threshold": 7,
+      "policy": "COOP",
+      "batch": 4,
+      "block": {"hex": "13257500", "fuel": 1}
+    },
+    "bits": "111100",
+    "alerts": 4,
+    "refusals": {
+      "wrong_threshold": "os1:00000001:COUNT_LT:8:COOP:4",
+      "stale_generation": "os1:00000002:COUNT_LT:7:COOP:4",
+      "malformed_proposal": "os1:00000001:COUNT_LE:7:COOP:4",
+      "over_budget": "os1:00000001:COUNT_LT:7:COOP:5"
+    }
+  }
+}

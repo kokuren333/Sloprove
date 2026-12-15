@@ -1,65 +1,101 @@
-# Check offline RV64 threshold proposals against the Lean recompiler
+# Check signed stream alert proposals and replay bounded cooperative scheduling
 
-2026-12-15 · [CLI and trust boundary](os/README.md) · [Runtime fixture](os/contract.json)
+2026-12-15 · [Launcher and accounting](os/APP.md) · [Runtime contract](os/os1.json)
 
-Reviewed the preliminary handoff, recompilation research and RV64 contract.
-Independently checked the following primary sources before implementation.
+Reviewed the preliminary scheduling comparison and local recompilation
+research before editing. Independently checked both primary sources.
 
-- [RISC-V ISA 20260120 §1.1.4](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
-  specifies ADDI with a sign-extended 12-bit immediate and signed 0/1
-  comparisons for SLT and SLTI. SLTIU uses unsigned operands. This fixes
-  the operation but says nothing about the next use of a1.
-- [Verified Peephole Optimizations for CompCert §§4.1–4.2](https://sandcat.cs.washington.edu/web/papers/peek-mullen-pldi16.pdf#page=5)
-  computes live registers by iterating a dataflow analysis to a fixed
-  point and checks that rewrites preserve live outputs. That x86 analysis
-  does not supply RV64 caller facts. Bind the caller's scratch declaration
-  to the task and preserve both writes when live.
-- [riscv-opcodes rv_i, lines 19–21 and 28](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv_i)
-  assigns funct3 2 and 3 to SLTI and SLTIU under the same opcode.
-  Construct test words from fields independently of Lean and reject
-  `13357500` even though its size and fuel agree.
+- [Zephyr cooperative time slicing](https://docs.zephyrproject.org/latest/kernel/services/scheduling/index.html)
+  moves the caller of `k_yield()` behind eligible ready peers. Without
+  one, execution can resume immediately. Separate yield counts from
+  serviced requests and poll the oldest wait during long batches.
+  Yield alone supplies no quantitative delay bound.
+- [Linux 7.1 sched_ext](https://docs.kernel.org/7.1/scheduler/sched-ext.html)
+  exposes `state`, `enable_seq` and per-scheduler events. A stalled
+  runnable task or internal failure can abort the BPF scheduler and
+  restore fair scheduling. Record activation separately from current
+  state and clear the slot on veto. Linux addresses failure recovery
+  where Zephyr describes voluntary handoff. Neither establishes
+  exactly-once publication or a cost bound for this replay.
 
-## Decision and observations
+## Decision
 
-The entire 36-byte task is the proposal key. Read at most 57 bytes to
-screen one 56-byte offer. Require exact agreement with
-`Recompile.RV64.recompile` on both bytes and assigned fuel. Reject
-sampled a0 equality because it misses the observable a1 write. A refusal
-keeps the independently computed reference if the task was admitted.
-A veto emits only the original pair before any execution.
+Accept one bounded `os1` application and scheduler description against
+separately pinned requirements. Reject arbitrary scheduler programs
+and sampled output equality as admission criteria. A threshold of 8
+also counts all six values 1 through 6, yet violates a pinned 7.
+Compile the typed Mask through the VM encoding and compare the recovered
+Mask to the pin. Use the existing Lean RV64 recompiler and execute both
+blocks in its restricted model. Replay scheduling locally over the
+checked results. The optional offer has no authority over the stream,
+limits, veto or instructions.
 
-- `python3 -B product/smoke.py` passed on Lean 4.36.0 and Python 3.14.4.
-  All 20 existing Wasm invocations and 38 RV64 cases passed. The latter
-  include absent and exact offers, stale generation, source, liveness and
-  budget, wrong threshold, unsigned comparison, malformed and unknown
-  data, wrong fuel, the 56/57-byte boundary, live scratch, low fuel and
-  rollback. Each invocation emitted one report. Invalid tasks had no plan.
-- Ran both [launcher examples](os/README.md). Without a model and with
-  the exact synthetic offer, `930570003325b500` at fuel 2 became
-  `13257500` at fuel 1. One host observation each with GNU time including
-  temporary builds gave 11.89 s and 659184 KiB maximum RSS without an offer,
-  11.87 s and 673728 KiB with one. These are single launcher observations,
-  with no guest RAM or comparative timing conclusion.
-- Ran `lean -DwarningAsError=true --run tests/RecompileRV64.lean` with
-  existing local imports. All 128 rows completed. At 7 both CLI plans
-  matched the emitted blocks for their scratch policies. The five results
-  were 1, 1, 0, 0, 0 for signed i32 minimum, 6, 7, 8 and maximum.
+## Observations
 
-Only the dead-scratch block saves four code bytes and one modeled step.
-The CLI and veto are outside the existing block proof. No model ran,
-so model cost and tokens are unknown. No boot, runtime integration,
-post-execution recovery, reuse or net performance test. Full verification
-and commit remain external.
+`python3 -B product/smoke.py` passed with Lean 4.36.0 and Python 3.14.4,
+including the prior Wasm and rv1 checks. The six signed inputs gave
+`111100` and four alerts. Wrong threshold, stale generation, unknown
+operation, malformed bytes, excessive batches and the 33/34 byte
+boundary exercised fallback. Invalid requirements failed closed.
+Vetoes at all six positions each gave seven attempts, six ordered
+commits, a cleared slot and original-pair recovery. At index 3 the
+ledger charged ten block steps. The two monitor requests waited at
+most two attempts. A request at index 2 with delay 1 admitted fixed
+batches 1 and 3 but excluded 2 and 4.
 
-**Runtime handoff** — independently recheck the fixture at a fresh
-boundary against the owned source and liveness. Compare baseline, accepted
-single and forced rollback with one visible result per call. Measure
-dispatch, check, retry and reuse instructions separately, plus image bytes
-and peak guest RAM. Retaining both blocks alone costs 12 bytes.
-For a late veto reserve three block steps before trying the single.
-The Hosted retry proof concerns other jobs. Research should prove an
-RV64 staged result with one publication and the full retry charge before
-relying on that property.
+A separate local check used the six Lean results with all 64 release
+maps, delay 1 through 4 and each veto position or none. All 1,792
+replays agreed with independently computed fixed batch endpoints and
+per-request waits reconstructed from attempt indices. The evidence
+title, relative links and whitespace checks passed.
+
+| Workload | COOP units | Best fixed compact units | Difference |
+| --- | ---: | ---: | ---: |
+| Six samples, ready 110000, delay 2 | 38 | 30 | +8 |
+| Same with veto at 3 | 47 | 39 | +8 |
+| 64 samples, alternating eight ready and eight quiet, delay 1 | 402 | 417 | −15 |
+| Same with delay 2 | 354 | 321 | +33 |
+
+The long fixture uses i32 minimum, cut 63 and cap 8. At delay 1 the
+extension used 36 dispatches versus 64. At delay 2 it used 20 versus
+32. The equal-weight proxy charges three events per batch and 69 extra
+events for the extension over 64 samples. With one unit per poll,
+break-even needs 23 saved batches. A different weight can erase the
+only win. These totals include modeled checks, service, lookup and
+recovery. They do not establish a guest instruction or speed gain.
+
+Ran the [launcher example](os/APP.md) with GNU time including temporary
+builds. Single host observations were 12.82 s and 663292 KiB maximum
+RSS with the synthetic offer, 12.29 s and 661472 KiB without it, and
+12.27 s and 666032 KiB with veto 3. Exits were 0, 0 and 1. Invalid
+veto 6 returned 2 and no plan. Both linked blocks would require 12
+code bytes. Guest image size and RAM are unknown. No model, inference
+cost or tokens measured. No boot, device integration, persistent
+reuse or full verification gate here. The existing proof covers the
+fresh RV64 block only. CLI, counting, scheduling, lifecycle and costs
+remain empirical.
+
+**Runtime handoff** — the supplied report for `5900ae2` recorded a
+1,066 instruction loss to fixed compact. This checkout did not replay
+that revision. Independently pin the [fixture](os/os1.json) and reject
+its four bad offers before activation. Replay the six samples with
+veto 3, then both 64-sample patterns against all eligible fixed
+batches. Record committed indices, waits, retired instructions including
+monitoring and retry, image bytes and peak RAM. Research should prove
+a fresh-call stream fold with one commit per index and a charged
+single-to-pair retry before extending block guarantees to recovery.
+
+## Earlier offline RV64 planner
+
+2026-12-15 · [rv1](os/README.md) · [Fixture](os/contract.json).
+The [ISA](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+defines signed comparisons. [Peek §§4.1–4.2](https://sandcat.cs.washington.edu/web/papers/peek-mullen-pldi16.pdf#page=5)
+checks live outputs after dataflow analysis. Here the caller supplies
+a1 liveness. Require full task, bytes and assigned fuel equality. The
+20 Wasm and 38 planner invocations passed, including live scratch,
+low fuel and rollback. Both launcher examples selected `13257500`
+at fuel 1 with dead a1. All 128 RV64 test rows ran. No caller proof,
+persistent cache or guest timings.
 
 ## Earlier Crossing saved solutions
 
