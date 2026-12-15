@@ -10,6 +10,7 @@ import AxiomLang.Fuel
 import AxiomLang.Parser
 import AxiomLang.RecompileAdmission
 import AxiomLang.RecompileMask
+import AxiomLang.RecompileNeural
 import AxiomLang.RecompilePareto
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompileReplay
