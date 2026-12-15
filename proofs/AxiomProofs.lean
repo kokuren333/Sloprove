@@ -71,6 +71,7 @@ import AxiomProofs.RecompileRV64Adaptive
 import AxiomProofs.RecompileRV64Fair
 import AxiomProofs.RecompileRV64Lifecycle
 import AxiomProofs.RecompileRV64Link
+import AxiomProofs.RecompileRV64Mixed
 import AxiomProofs.RecompileRV64Resume
 import AxiomProofs.RecompileRV64Rolling
 import AxiomProofs.RecompileRV64Schedule

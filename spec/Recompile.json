@@ -1,10 +1,25 @@
 {
-  "milestone": "Staged FAIR 2 activation and rollback across live RV64 alert queues",
-  "commit_title": "Verify staged FAIR 2 changes across live RV64 alert queues",
+  "milestone": "Mixed-stride RV64 ROLL 8 caches across two FAIR 2 queues",
+  "commit_title": "Verify mixed-stride RV64 rolling counts and recovery across FAIR 2 queues",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "mixed_distance_exact": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.distance_exact",
+    "mixed_extend_exact": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.extend_exact",
+    "mixed_veto_recount": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.veto_recount",
+    "mixed_reseed": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.mixed_reseed",
+    "mixed_hit": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.mixed_hit",
+    "mixed_installed": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.mixed_installed",
+    "mixed_resources": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.mixed_resources",
+    "mixed_initial": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_initial",
+    "mixed_suspend_local": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.suspend_local",
+    "mixed_pause": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_pause",
+    "mixed_isolation": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_isolation",
+    "mixed_refines_global": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_refines_global",
+    "mixed_budget": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_budget",
+    "mixed_wait": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_wait",
+    "mixed_wait_two": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixed_wait_two",
     "fair_add_checked": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.add_checked",
     "fair_enable_checked": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.enable_checked",
     "fair_control_preserves_pending": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.control_preserves_pending",
@@ -689,6 +704,22 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_mixed_bounds": {
+    "scope": "limits.rv64_mixed. Equal arrivals, suspension, pause, signed inputs and veto within each cold FAIR 2 trace.",
+    "peak_wait": {"scope": "Maximum peer publications for an unserved ready head in this scheduler", "U": 2, "L": 2, "gap": 0, "evidence": ["mixed_wait", "mixed_wait_two"]},
+    "metric": "Modeled total units per eight-window replay in RecompileRV64Mixed.md",
+    "search_budget": "Four fixed selector modes per trace. Best tested cost among certified services. No cost optimality proof.",
+    "clean": {"U": 765, "L": null, "gap": null, "best": "fixed rolling"},
+    "clean_veto": {"U": 957, "L": null, "gap": null, "best": "fixed rolling"},
+    "one_change": {"U": 901, "L": null, "gap": null, "best": "fixed rolling"},
+    "one_change_veto": {"U": 1093, "L": null, "gap": null, "best": "fixed rolling"},
+    "all_changed": {"U": 1105, "L": null, "gap": null, "best": "compact"},
+    "all_changed_veto": {"U": 1297, "L": null, "gap": null, "best": "compact"},
+    "break_even": "One change at publication 4. Fixed rolling trails compact by 2 then 12 and leads by 44 at publication 6. No cold repetition repays delayed validation against the best fixed mode.",
+    "evidence": ["mixed_refines_global", "mixed_budget", "mixed_resources", "mixed_hit", "mixed_reseed"],
+    "reproduce": "RecompileRV64Mixed.md and targeted_checks.passed",
+    "unknown": ["guest instructions", "image", "peak RAM", "time", "energy", "area", "lifetime costs"]
+  },
   "rv64_lifecycle_bounds": {
     "scope": "limits.rv64_lifecycle. Same work actions and vetoes. Management events observed separately and charged to staged deployment.",
     "peak_wait": {"scope": "Maximum intervening peer publications for a ready head across all admitted lifecycle histories", "U": 2, "L": 2, "gap": 0, "evidence": ["fair_lifecycle_wait", "fair_lifecycle_wait_two"]},
@@ -935,6 +966,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_mixed": {
+      "entry": "Recompile.RV64.Adaptive.Schedule.Resume.Fair.mixedTick",
+      "domain": "rv64_fair from empty System with fixed mode and immutable admitted table. Per-job equality of all 8-d raw samples, same stream, nonwrapping UInt16 d in 1..3 and current eligibility. Pause preserves both seeds. Suspension clears one until next service.",
+      "observation": "FIFO ordinal and one signed COUNT_LT 7 count in 0..8 per funded nonempty poll. Private late veto installs only the eight-original recount. No visible intermediate calls.",
+      "limits": {"jobs": 2, "windows_per_job": 16, "publications": 32, "head_wait": 2, "reports_per_window": 16, "body_words_per_window": 32, "validations_with_credit": 1, "validations_without_credit": 0, "retries": 1, "packed_bits_per_slot_including_presence": 263},
+      "excludes": "Concurrent writers, external intermediate effects, imported state, crashes, post-commit retry, transport, emitted scheduler and physical resource guarantees.",
+      "evidence": ["mixed_distance_exact", "mixed_extend_exact", "mixed_veto_recount", "mixed_reseed", "mixed_hit", "mixed_installed", "mixed_resources", "mixed_initial", "mixed_suspend_local", "mixed_pause", "mixed_isolation", "mixed_refines_global", "mixed_budget", "mixed_wait", "mixed_wait_two", "fair_local_refines_global", "rolling_cache_bound", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
     "rv64_lifecycle": {
       "entry": ["Recompile.RV64.Adaptive.Schedule.Resume.Fair.liveTick", "Recompile.RV64.Adaptive.Schedule.Resume.Fair.lifecycle"],
       "domain": "rv64_fair from empty Live with immutable authorized table, caller pin and credit. One two-byte FAIR 2 identifier [1,2]. Control writes preserve unfinished grants. Disable retains the slot, refusal and revert clear it. Fixed four resumes at fresh dispatch.",
@@ -1263,6 +1302,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Mixed.md, signed arithmetic and encoded VM, modeled units only",
+      "bounded_cases": 24, "passed": 24, "model_runs": 0, "order": ["pair","compact","fixed rolling","adaptive"],
+      "clean": [1599,1105,765,789], "clean_veto": [1791,1297,957,981],
+      "one_change": [1599,1105,901,933], "one_change_veto": [1791,1297,1093,1125],
+      "all_changed": [1599,1105,1505,1529], "all_changed_veto": [1791,1297,1697,1721],
+      "adaptive_wins_vs_best_fixed": 0, "veto_extra_units": 192
+    },
+    {
       "fixture": "RecompileRV64Lifecycle.md, signed oracle and encoded VM. Modeled costs only.",
       "bounded_cases": 20, "passed": 20, "model_runs": 0, "order": ["fixed 1","fixed 2","fixed 4","always FAIR 2","staged"],
       "short_clean": [438,432,432,438,462], "short_veto": [636,630,630,636,660],
@@ -1446,6 +1493,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Mixed",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Mixed.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Mixed.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Mixed.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Mixed.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Lifecycle",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Lifecycle.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Lifecycle.lean",
@@ -1651,9 +1703,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Live activation, disable and recovery preserve the tight head wait bound. Staged FAIR 2 cost more and worsened peak B age versus fixed four. Switch to guest service costs before further policy tuning.",
+  "switch": "Mixed strides preserve exact counts and tight wait two. Delayed validation lost all six comparisons. Switch from stride variants to choosing between the two winning fixed services.",
   "next": [
-    "Replay staged transitions and vetoes in isolated QEMU against fixed 1, 2 and 4 with both caches. Record per-job release age, instructions, image, static placement and peak RAM.",
-    "Check whether discontinuous reuse can change service cost enough to repay selection. Retain the stride-two crossover and fixed compact controls."
+    "Replay mixedTick in isolated QEMU with fixed compact and fixed rolling controls. Record per-job release age, retired instructions, image and peak RAM.",
+    "Test a bounded per-job continuity policy under changing input. Charge selection, cache resets and recovery against the better fixed deployment."
   ]
 }
