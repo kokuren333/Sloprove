@@ -1,11 +1,14 @@
 """Offline black-box checks. Run with python3 -B product/smoke.py at repo root."""
 
 import json
+import os
+import select
 import subprocess
 import sys
 import tempfile
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from optimize import CLI, MODULES, imports
 
@@ -183,6 +186,78 @@ def check_rv64(env):
     invoke(flags=("--unknown",), reason="usage", selection="none", expected=None)
 
 
+def check_predicate_pipes(env, contract, base, trial):
+    fixture = contract["fixture"]
+    args = [*fixture["args"], "--proposal"]
+    line = fixture["proposal"].encode() + b"\n"
+    limit = contract["limits"]["intake_deadline_ms"]
+    assert limit == app.predicate.INTAKE_MS == 1000
+
+    def held_open(environment):
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as sink:
+            sink.write(line)
+            # The writer stays open through process exit. Guard against a blocking regression.
+            proc = subprocess.run([sys.executable, "-B", "product/os/app.py", *args],
+                                  stdin=source, capture_output=True, env=environment, timeout=90)
+            assert os.get_blocking(reader)
+            return proc
+
+    proc = held_open(env)
+    assert proc.returncode == 1, (proc.stdout, proc.stderr)
+    denied = json.loads(proc.stdout)
+    assert denied["status"] == "refused" and denied["reason"] == "proposal_timeout"
+    assert denied["matched"] is False and denied["plan"] == base["plan"]
+    assert denied["review"] == json.loads(proc.stderr) and not denied["review"]["eligible"]
+    assert denied["review"]["source"] is denied["review"]["decoded"] is None
+    row = denied["selected"]
+    assert row["activations"] == 0 and row["events"] == [] and not row["occupied"]
+    assert row["trace"] == base["selected"]["trace"] and row["alerts"] == 4
+    assert "".join(t["bits"] for t in row["trace"]) == "111100"
+    assert row["units"] == 38 and denied["best_fixed"]["units"] == 37
+    # The same timeout with no Lean executable must never yield a plan.
+    unavailable = held_open({"PATH": ""})
+    assert unavailable.returncode == 2 and not unavailable.stderr
+    assert json.loads(unavailable.stdout) == dict(status="refused", reason="reference_unavailable", plan=None)
+
+    def fragmented(parts, interval_ms):
+        # Drive a real pipe synchronously at each poll. Control elapsed time to
+        # distinguish a single deadline from a timeout renewed by each byte.
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as sink:
+            os.set_blocking(reader, False)
+            ready = select.poll()
+            fragments = iter([*parts, b""])
+            elapsed = 0
+
+            def deliver(wait_ms):
+                nonlocal elapsed
+                assert wait_ms == limit - elapsed > 0
+                elapsed += interval_ms
+                chunk = next(fragments)
+                if chunk:
+                    sink.write(chunk)
+                else:
+                    sink.close()
+                return ready.poll(0)
+
+            with patch.object(select, "poll") as factory, patch.object(
+                    app.predicate, "monotonic_ns", lambda: elapsed * 1_000_000):
+                factory.return_value.register = ready.register
+                factory.return_value.poll = deliver
+                report = app.run(args, source, env)
+            assert not os.get_blocking(reader)
+            return report
+
+    assert fragmented([line[:4], line[4:]], 100) == trial
+    trailing = fragmented([line, b"x"], 100)
+    assert trailing["reason"] == "malformed_proposal" and trailing["plan"] == base["plan"]
+    assert trailing["selected"] == row
+    for parts, spacing in [([line[:1], line[1:2], line[2:]], 350),
+                           ([line], 500)]:  # EOF exactly at expiry
+        assert json.loads(json.dumps(fragmented(parts, spacing))) == denied
+
+
 def check_predicate(env):
     contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))["predicate"]
     f, limits = contract["fixture"], contract["limits"]
@@ -240,6 +315,7 @@ def check_predicate(env):
     assert trial["selected"]["alerts"] == f["alerts"] == 4
     assert "".join(t["bits"] for t in trial["selected"]["trace"]) == f["bits"] == "111100"
     assert trial["selected"]["units"] == 48 and trial["best_fixed"]["units"] == base["selected"]["units"] == 37
+    check_predicate_pipes(env, contract, base, trial)
     for reason, offer in f["refusals"].items():
         denied = invoke(offer.encode(), reason=reason)
         assert denied["plan"] == base["plan"] and denied["selected"]["events"] == []

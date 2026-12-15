@@ -4,7 +4,8 @@
 
 Run from the repository root with Python 3.8+, installed Lean 4.36.0
 and writable `product/`. The caller pins the generation, threshold
-and stream. Only the finite stdin record stands in for model output.
+and stream. Generate the proposal first, then send it on a dedicated
+Unix stdin pipe with `select.poll` support. Close the writer promptly.
 
 ```sh
 printf '%s\n' 'p1:00000001:x<7' | python3 -B product/os/app.py predicate 00000001 7 -8,-1,0,6,7,8 --proposal
@@ -30,15 +31,28 @@ There are no monitor requests. A veto permits one private retry.
   and rollback to the original pair. No earlier bit is republished.
 - The local `p1` profile accepts exactly `p1:GEN:x<CUT` in ASCII with
   one optional final LF and EOF. Use canonical decimal as below. Limit
-  the entire record to 18 bytes. Byte 19 detects overflow. An open
-  stream can block awaiting EOF. No spaces, nesting, extra fields,
+  the entire record to 18 bytes. Byte 19 detects overflow.
+  No spaces, nesting, extra fields,
   instructions or effects are expressible. See the [fixture](os1.json).
+- The host gives all fragments and EOF **one second total** from the
+  start of intake. Even a complete line with an open writer expires.
+  The reader uses nonblocking reads and restores the descriptor mode.
+  Expiry gives `proposal_timeout` and an unavailable polling interface
+  or read error gives `proposal_io`. Both discard all proposal bytes.
+  The launcher checks the pinned requirement with Lean before returning
+  fixed compact fallback (exit 1). If checking fails, it returns no
+  plan (exit 2). The usual veto rule still applies.
 - A stale, malformed, oversized or unsupported record has no decoded
   expression in the preview. A different valid cutoff shows both
   expressions and a distinguishing input. Both refusals leave fixed
   compact replay in place. The preview's blocks always serve the pin.
   A failed reference or changed review stops replay with no plan.
   Exit codes follow the table below. Eligibility precedes any veto.
+
+The deadline applies only to `p1` intake. Scheduling can delay wakeup.
+It gives no hard time bound for storage I/O, building imports, Lean
+checking, output or the whole command. The modeled units exclude the
+wait. The older scheduling proposal formats retain their own EOF rules.
 
 [The launcher](predicate.py) extracts one integer. [Lean](Stream.lean)
 constructs the three-node `Raw.lt (.var 0) (.litInt cut)`, checks

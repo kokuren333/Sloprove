@@ -1,11 +1,17 @@
 """One local p1 source form for a pure AxiomLang predicate."""
 
+import os
 import re
+import select
 from dataclasses import dataclass
+from io import BytesIO
+from time import monotonic_ns
 
 import schedule
 
 MAX_BYTES = 18  # p1:00000001:x<-64 plus optional LF
+INTAKE_MS = 1000
+NS_PER_MS = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -18,20 +24,57 @@ def requirement(generation, cut, samples):
     return schedule.Intent(generation, cut, samples, 1, 1, "0" * len(samples))
 
 
-def proposal(pin, stdin):
+def _record(stdin):
+    """Read a fresh, exclusive stdin descriptor or an in-memory fixture."""
+    deadline = monotonic_ns() + INTAKE_MS * NS_PER_MS
     data = bytearray()
+    fd = None
+    if not isinstance(stdin, BytesIO):
+        if not hasattr(select, "poll"):
+            raise ValueError("proposal_io")
+        fd = stdin.fileno()
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        blocking = os.get_blocking(fd)
+        if blocking:
+            os.set_blocking(fd, False)
     try:
         while len(data) <= MAX_BYTES:
-            chunk = stdin.read(MAX_BYTES + 1 - len(data))
+            size = MAX_BYTES + 1 - len(data)
+            if fd is None:
+                chunk = stdin.read(size)
+            else:
+                remaining = deadline - monotonic_ns()
+                if remaining <= 0:
+                    raise ValueError("proposal_timeout")
+                events = poller.poll((remaining + NS_PER_MS - 1) // NS_PER_MS)
+                if not events or monotonic_ns() >= deadline:
+                    raise ValueError("proposal_timeout")
+                if events[0][1] & (select.POLLERR | select.POLLNVAL):
+                    raise ValueError("proposal_io")
+                # A hangup can still have queued bytes. Only a zero read ends the record.
+                try:
+                    chunk = os.read(fd, size)
+                except BlockingIOError:
+                    continue
+            if monotonic_ns() >= deadline:
+                raise ValueError("proposal_timeout")
             if chunk is None:
                 raise ValueError("proposal_io")
             if not chunk:
-                break
+                return data
             data.extend(chunk)
+        raise ValueError("proposal_too_large")
+    finally:
+        if fd is not None and blocking:
+            os.set_blocking(fd, True)
+
+
+def proposal(pin, stdin):
+    try:
+        data = _record(stdin)
     except OSError:
         raise ValueError("proposal_io") from None
-    if len(data) > MAX_BYTES:
-        raise ValueError("proposal_too_large")
     match = re.fullmatch(rb"(p1:([0-9a-f]{8}):x<(0|-?[1-9][0-9]?))\n?", data)
     if not match:
         raise ValueError("malformed_proposal")

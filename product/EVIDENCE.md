@@ -1,54 +1,72 @@
-# Check compact AxiomLang alert proposals before offline RV64 replay
+# Bound offline AxiomLang proposal intake and check fallback after timeout
 
-2026-12-15 · [Application CLI](os/APP.md) · [Predicate fixture and limits](os/os1.json)
+2026-12-15 · [Application CLI](os/APP.md) · [Predicate limits](os/os1.json)
 
-Read the preliminary review, local recompilation research, Mask and RV64
-contracts and supplied lane evidence. Independently checked both primary
-sources before editing.
+Read the preliminary review, [local research](../spec/RecompileResearch.md),
+[RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
+Independently checked these primary references before editing.
 
-- [CEL, phases of expression processing](https://cel.dev/overview/cel-overview)
-  separates a caller-declared environment from source. Checking resolves
-  variables and functions before repeated evaluation of the AST. Pin
-  Int slot zero and require Bool before constructing the count mask.
-  Type checking alone cannot distinguish two well-typed cutoffs.
-- [Wasmtime 53.0.0-dev, Module::deserialize](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
-  performs limited checks and requires the caller to establish unchanged
-  output of serialize or precompile_module. It rejects other versions.
-  CEL guides source admission. Wasmtime highlights the separate problem
-  of binding the executable. Reject supplied bytes and saved plans as
-  input. Regenerate both blocks locally and recheck their exact bytes
-  and fuel against the pin after preview. Neither source proves this
-  host binding or predicts MCU costs.
+- [Python 3.14 poll.poll](https://docs.python.org/3.14/library/select.html#select.poll.poll)
+  takes milliseconds and returns an empty list on timeout. A negative
+  timeout can wait indefinitely. Check the remaining monotonic budget
+  before each call, round positive fractions up and check again after
+  wakeup. A new interval per byte would let a slow writer extend intake.
+- [Linux poll(2)](https://man7.org/linux/man-pages/man2/poll.2.html)
+  allows queued data after POLLHUP and warns of scheduler overruns.
+  [Linux pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)
+  distinguishes EAGAIN with a writer from a zero read at EOF. Python's
+  wait limits time spent polling. Only a raw read resolves the record
+  boundary. Drain up to byte 19 with nonblocking reads and restore the
+  descriptor mode. Accepting at LF or hangup could miss trailing bytes.
 
-## One signed stream
+## Open writer and recovery
 
-The local `p1:00000001:x<7` fixture is 15 ASCII bytes before LF.
-The reader stops by byte 19 and permits one flat record of at most
-18 bytes. Its version pins the operation, types and empty effects.
-[Stream.lean](os/Stream.lean) applies `AxiomLang.infer [.int]` to
-Raw, requires Bool and checks erasure. The inferred predicate feeds
-the integer mask. Compile, encode, recover and compare to the independent
-Mask before replay. Re-encoding the recovered candidate also checks the
-source on mismatches. Only the selected mask runs. Preview includes
-the intent, decoded expression, effects, policy and artifacts before
-any slot is staged. [Existing os1 plans](os/os1.json) stay separate.
+Before the edit a complete LF-terminated line on an open pipe still
+blocked [proposal](os/predicate.py) at a 1.5 s test guard. The host now
+allows 1000 ms total for a prepared record of at most 18 bytes through
+EOF. One local open-writer probe returned `proposal_timeout` in 1.0051 s
+for intake alone and restored blocking mode. This is an admission
+deadline. It cannot guarantee host scheduling or bound storage, import
+builds, Lean, output or end-to-end latency. Older protocols are unchanged.
 
 `python3 -B product/smoke.py` passed all eight groups with Python 3.14.4
-and Lean 4.36.0. For −8, −1, 0, 6, 7, 8 the 39-bit VM program at
-stack 3 and fuel 6 agreed with both RV64 traces. With dead a1 at
-fresh entry, `Recompile.RV64.recompile` took little-endian
-`930570003325b500` at fuel 2 to `13257500` at fuel 1. Six commits
-gave `111100` and four alerts. A veto at index 3 discarded a tentative
-one. The pair retried index 3 and completed the stream. Seven attempts
-cost ten modeled block instructions. The slot was empty at exit.
+and Lean 4.36.0. [Pipe tests](smoke.py) kept the writer open through
+CLI exit. The launcher refused with exit 1, no decoded proposal and zero
+activations. Checking the independent pin via [Stream.lean](os/Stream.lean)
+and `RV64.recompile` yielded FIXED batch 1, `13257500` at fuel 1,
+`111100` and four alerts. With Lean unavailable the same open pipe gave
+exit 2, `reference_unavailable`, no preview and no plan.
 
-One-byte reads covered fragmented records. Stale generation, unsupported
-cut, malformed or oversized input and wrong intent left the fixed
-default intact. Cut 8 agreed on every sample of −8, −1, 0, 6, 8, 9.
-The review still refused it and exposed x = 7 as a counterexample.
-Block, fuel, source, trace and preview-effect changes failed checks.
-Cut −64 reached 96 VM bits, 64 samples and 65 attempts with a final veto.
-The existing planner controls also passed for live a1 and low fuel.
+Real pipes with a controlled clock accepted two fragments and EOF at
+300 ms, rejected a trailing byte after LF as malformed, and refused
+350 ms spacing across three fragments and EOF exactly at 1000 ms in
+separate timeout cases. The [launcher example](os/APP.md) also passed
+with a real clock. **Fixed compact still won** at 37 modeled units
+against 38 after timeout and 48 on admission. The ledger excludes the
+host wait. No model, token or monetary measurements.
+
+The existing proof covers the restricted fresh block. Host intake,
+intent, replay and isolation remain outside it. No full verification
+gate, guest integration, persistent recovery or deployment here.
+Runtime should replay the pinned six samples with an absent proposal
+after timeout, independently check the linked compact block and dead
+scratch, and verify six publications with no extension activation.
+Keep the timer on the development host. No sibling revision assumed.
+
+## Earlier compact AxiomLang alert replay
+
+2026-12-15 · [CEL](https://cel.dev/overview/cel-overview) separates
+environment checking from evaluation. [Wasmtime deserialization](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
+requires trusted artifact provenance. Pin Int slot zero, Bool result
+and empty effects, regenerate both blocks locally and check them before
+and after preview. The 15-byte `p1:00000001:x<7` uses `AxiomLang.infer`,
+a recovered Mask, 39 VM bits, stack 3 and fuel 6. The pair
+`930570003325b500` at fuel 2 became `13257500` at fuel 1. Veto 3 took
+seven attempts, six commits and ten block instructions. A cutoff of 8
+matched a stream missing 7 but failed intent at witness 7. Stale,
+malformed, oversized, block, trace, fuel and preview changes failed.
+Cut −64 reached 96 VM bits, 64 samples and 65 attempts. Canonical
+research framing vectors remain pending.
 
 GNU time observed the [launcher example](os/APP.md) and variants once
 each, including local imports, checking, comparisons and output.
@@ -68,22 +86,6 @@ later compact dispatches reused the checked result on the clean run.
 The 12 block bytes exclude image and RAM overhead. No guest or timing
 advantage established. This was synthetic input with no model, token,
 retry-cost or monetary measurement.
-
-## Limits and handoff
-
-Existing proofs address inference fidelity, budgeted VM execution and
-the restricted RV64 block under its caller assumptions. Framing, source
-binding, intent accuracy, CLI, lifecycle, costs and isolation remain
-outside those claims. No new proof, full gate, persistent state, guest
-boot or deployment. Generation freshness belongs to the caller.
-
-The supplied Research `c0412373` excerpt names framing lemmas without a
-complete wire grammar. That module is absent here. Research should
-provide canonical accepted and refused byte vectors for checking
-compatibility before any format adoption. Runtime should independently
-pin the six-sample fixture, compare both linked blocks and policy before
-activation and count publications across veto 3 against fixed compact.
-Measure image, peak RAM and instructions including retry on guest.
 
 ## Earlier changing FAIR 2 work
 

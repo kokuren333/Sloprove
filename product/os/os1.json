@@ -27,10 +27,11 @@
     "scope": "Product local input only. One signed i32 in Int slot zero. Boolean lt, integer mask, empty effects. Plan remains os1.",
     "checker": "AxiomLang.infer",
     "existing_proofs": ["AxiomLang.infer_erase", "AxiomVM.budget_runEncoded_correct", "AxiomProofs.Recompile.RV64.recompile_sound"],
-    "outside_proof": ["p1 framing", "intent alignment", "review", "policy binding", "activation", "recovery", "isolation", "costs"],
+    "outside_proof": ["p1 framing", "intake deadline", "intent alignment", "review", "policy binding", "activation", "recovery", "isolation", "costs"],
     "limits": {
       "max_proposal_bytes": 18,
       "max_read_bytes": 19,
+      "intake_deadline_ms": 1000,
       "max_proposals": 1,
       "allowed_effects": [],
       "predicate_nodes": 3,
