@@ -1,84 +1,101 @@
-# Learn per job RV64 rolling policies across changing FAIR 2 workloads
+# Check compact AxiomLang alert proposals before offline RV64 replay
 
-2026-12-15 · [Offline session](os/FAIR_ROLL.md#learn-across-two-phases) ·
-[Machine-readable fixture and bounds](os/os1.json)
+2026-12-15 · [Application CLI](os/APP.md) · [Predicate fixture and limits](os/os1.json)
 
-Reviewed the preliminary comparison, local recompilation research, RV64
-contract and supplied sibling evidence. Checked both primary sources
-independently before editing.
+Read the preliminary review, local recompilation research, Mask and RV64
+contracts and supplied lane evidence. Independently checked both primary
+sources before editing.
 
-- [PostgreSQL 18 PREPARE, Notes](https://www.postgresql.org/docs/18/sql-prepare.html)
-  describes session-scoped plans. In auto mode it averages estimated
-  custom costs for five executions and compares a generic plan, allowing
-  for replanning expense. Keep a session-local preference and charge
-  reconsideration. Reject five warmup runs because the first four already
-  exhaust one phase. Use only the last completed invocation per job.
-- [SQLite statement status parameters](https://www.sqlite.org/c3ref/c_stmtstatus_counter.html)
-  count a RUN on the first step of a reset cycle. VM_STEP is a work
-  proxy with undefined results above 2,147,483,647. MEMUSED estimates
-  heap bytes and ignores reset. PostgreSQL informs selection. SQLite
-  informs reporting. Separate invocation counts, cumulative work and
-  retained state. Neither source predicts RV64 retirement or MCU RAM.
+- [CEL, phases of expression processing](https://cel.dev/overview/cel-overview)
+  separates a caller-declared environment from source. Checking resolves
+  variables and functions before repeated evaluation of the AST. Pin
+  Int slot zero and require Bool before constructing the count mask.
+  Type checking alone cannot distinguish two well-typed cutoffs.
+- [Wasmtime 53.0.0-dev, Module::deserialize](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
+  performs limited checks and requires the caller to establish unchanged
+  output of serialize or precompile_module. It rejects other versions.
+  CEL guides source admission. Wasmtime highlights the separate problem
+  of binding the executable. Reject supplied bytes and saved plans as
+  input. Regenerate both blocks locally and recheck their exact bytes
+  and fuel against the pin after preview. Neither source proves this
+  host binding or predicts MCU costs.
 
-## Results under changing work
+## One signed stream
 
-`python3 -B product/smoke.py` passed all seven groups with Python 3.14.4
-and Lean 4.36.0. The unchanged [Lean entry](os/Stream.lean) compiled and
-recovered the typed Mask, ran `Recompile.RV64.recompile` at fuel 2 with
-dead a1 and executed both forms. Each attempt, discarded work included,
-had to equal the direct Lean count. The CLI showed the signed predicate,
-width, empty effects and both artifacts before replay. Each invocation
-rechecked the two blocks and reset both windows.
+The local `p1:00000001:x<7` fixture is 15 ASCII bytes before LF.
+The reader stops by byte 19 and permits one flat record of at most
+18 bytes. Its version pins the operation, types and empty effects.
+[Stream.lean](os/Stream.lean) applies `AxiomLang.infer [.int]` to
+Raw, requires Bool and checks erasure. The inferred predicate feeds
+the integer mask. Compile, encode, recover and compare to the independent
+Mask before replay. Re-encoding the recovered candidate also checks the
+source on mismatches. Only the selected mask runs. Preview includes
+the intent, decoded expression, effects, policy and artifacts before
+any slot is staged. [Existing os1 plans](os/os1.json) stay separate.
 
-The synthetic offer ran four invocations with gaps of three for A and
-one for B, then four with starts exchanged. Both jobs began at stride2.
-Invocation two used direct A and adjacent B. Invocation five still used
-those choices. Six through eight used adjacent A and direct B. All 144
-published counts were four. Below, each fixed minimum holds one of 72
-configurations constant over that entire prefix.
+`python3 -B product/smoke.py` passed all eight groups with Python 3.14.4
+and Lean 4.36.0. For −8, −1, 0, 6, 7, 8 the 39-bit VM program at
+stack 3 and fuel 6 agreed with both RV64 traces. With dead a1 at
+fresh entry, `Recompile.RV64.recompile` took little-endian
+`930570003325b500` at fuel 2 to `13257500` at fuel 1. Six commits
+gave `111100` and four alerts. A veto at index 3 discarded a tentative
+one. The pair retried index 3 and completed the stream. Seven attempts
+cost ten modeled block instructions. The slot was empty at exit.
 
-| Invocations | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Learned | 1032 | 2045 | 3058 | 4071 | 5228 | 6241 | 7254 | 8267 |
-| Best fixed | 971 | 1942 | 2913 | 3884 | 4950 | 5940 | 6930 | 7920 |
-| Excess | 61 | 103 | 145 | 187 | 278 | 301 | 324 | 347 |
+One-byte reads covered fragmented records. Stale generation, unsupported
+cut, malformed or oversized input and wrong intent left the fixed
+default intact. Cut 8 agreed on every sample of −8, −1, 0, 6, 8, 9.
+The review still refused it and exposed x = 7 as a counterexample.
+Block, fuel, source, trace and preview-effect changes failed checks.
+Cut −64 reached 96 VM bits, 64 samples and 65 attempts with a final veto.
+The existing planner controls also passed for live a1 and low fuel.
 
-**Every prefix lost to fixed service.** Against the 8,768-unit no-offer
-direct default, learning saved 501. Against compact cap 2 with both jobs
-adjacent, fewer probes, stores and clears saved 133. Missing eight
-adjacent hits after the exchange cost 144. Learning added 224 and
-offer, lifecycle and grant decisions added 112. The net loss was 347.
-These are [modeled units](os/FAIR_ROLL.md#costs-and-bounds).
+GNU time observed the [launcher example](os/APP.md) and variants once
+each, including local imports, checking, comparisons and output.
 
-A fresh run vetoed A:8 in invocation eight at tick 15. One private
-eight-call original retry gave 145 attempts and the same 144 publications.
-Cost rose to 8,339 versus 7,992 fixed. Vetoing the first invocation
-after exchange in a shorter run preserved both previous preferences.
-A varied stream required a fresh seed at start 3 after A ended at 2.
-The new checks reconstructed all 72 cumulative rows from single runs.
-A corrupt retry and swapped artifact failed separately. Absent, malformed,
-oversized, stale, wrong threshold and overbudget offers kept direct service.
-Phase length 5 exited 2 with no plan. The maximum case reached 912
-publications, 913 attempts and 29,216 modeled block steps.
+| Case | Exit | Trial units | Best fixed units | Host seconds | Peak RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No offer | 0 | 37 | 37 | 12.70 | 665296 |
+| Exact | 0 | 48 | 37 | 12.69 | 668996 |
+| Veto 3 | 1 | 54 | 46 | 12.56 | 646260 |
+| Cut 8 | 1 | 38 | 37 | 12.65 | 656752 |
 
-GNU time observed the launcher including imports, reference, comparisons
-and JSON once per case. Direct, learned and veto exited 0, 0, 1 in
-12.17, 12.33, 12.09 seconds with peak host RSS of 658348, 656628,
-653708 KiB. The 12 block bytes, four bits for two possible preference
-fields, six bytes of observation scratch and four bytes of window state
-are payload figures. Only the blocks were emitted. Python retains bounded
-diagnostic records. No guest image, RAM, timing, model or token trial.
-Only the restricted fresh block carries the local proof. Intent, CLI,
-learning, scheduling, costs and recovery remain empirical. No full gate,
-deployment or persistent storage.
+An invalid veto at 6 exited 2 without a preview or plan. **Fixed compact
+won against the proposal.** One extra admission, four lifecycle events
+and six polls cost eleven [modeled units](os/APP.md#reading-costs).
+Both trials charge dispatch, lookup, checks, commits and yields. Five
+later compact dispatches reused the checked result on the clean run.
+The 12 block bytes exclude image and RAM overhead. No guest or timing
+advantage established. This was synthetic input with no model, token,
+retry-cost or monetary measurement.
 
-**Handoff.** The supplied Runtime `1a7932be` and Research `bac973b7`
-reports are separate evidence. Runtime should replay `fair_roll.session`
-against compact cap 2 with both jobs adjacent, measuring instructions,
-image and peak RAM including the fifth invocation and final A:8 recovery.
-Research should check whether its lifecycle result covers discarding
-both pending preferences on veto while clearing both windows and
-preserving each FIFO projection.
+## Limits and handoff
+
+Existing proofs address inference fidelity, budgeted VM execution and
+the restricted RV64 block under its caller assumptions. Framing, source
+binding, intent accuracy, CLI, lifecycle, costs and isolation remain
+outside those claims. No new proof, full gate, persistent state, guest
+boot or deployment. Generation freshness belongs to the caller.
+
+The supplied Research `c0412373` excerpt names framing lemmas without a
+complete wire grammar. That module is absent here. Research should
+provide canonical accepted and refused byte vectors for checking
+compatibility before any format adoption. Runtime should independently
+pin the six-sample fixture, compare both linked blocks and policy before
+activation and count publications across veto 3 against fixed compact.
+Measure image, peak RAM and instructions including retry on guest.
+
+## Earlier changing FAIR 2 work
+
+2026-12-15 · [PostgreSQL 18 PREPARE](https://www.postgresql.org/docs/18/sql-prepare.html)
+charges replanning across executions. [SQLite statement counters](https://www.sqlite.org/c3ref/c_stmtstatus_counter.html)
+separate runs, work and memory. The [session](os/FAIR_ROLL.md#learn-across-two-phases)
+kept one preference per job, clearing windows each invocation. All seven
+prior groups passed. Two four-invocation phases published 144 counts.
+Learning beat the 8,768-unit direct default at 8,267 but lost every prefix
+to fixed service, ending 347 above 7,920. Final A:8 veto cost 8,339 versus
+7,992. The maximum reached 912 publications, 913 attempts and 29,216
+block steps. Guest measurements and lifecycle proof remain open.
 
 ## Earlier mixed stride FAIR 2 replay
 

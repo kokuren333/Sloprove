@@ -183,6 +183,111 @@ def check_rv64(env):
     invoke(flags=("--unknown",), reason="usage", selection="none", expected=None)
 
 
+def check_predicate(env):
+    contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))["predicate"]
+    f, limits = contract["fixture"], contract["limits"]
+    args, good = f["args"], f["proposal"].encode()
+    assert args == ["predicate", "00000001", "7", "-8,-1,0,6,7,8"]
+    assert good == b"p1:00000001:x<7" and app.predicate.MAX_BYTES == limits["max_proposal_bytes"] == 18
+
+    class Fragmented(BytesIO):
+        def read(self, size):
+            assert 0 < size <= limits["max_read_bytes"] - self.tell()
+            return super().read(1)
+
+    def invoke(data=None, *, pin=args, reason=None, veto=None):
+        source = Fragmented(data if data is not None else b"ignored")
+        flags = ["--proposal"] if data is not None else []
+        if veto is not None:
+            flags += ["--veto", str(veto)]
+        previews = []
+        report = app.run(pin + flags, source, env, preview=previews.append)
+        assert source.tell() == (0 if data is None else min(19, len(data)))
+        eligible = data is not None and reason in (None, "rollback")
+        assert report["status"] == ("refused" if reason else "accepted")
+        assert report["matched"] is (eligible if data is not None else None)
+        assert report["reason"] == reason
+        review, row = report["review"], report["selected"]
+        assert previews == [review] and review["eligible"] is eligible
+        assert review["version"] == "p1" and review["generation"] == pin[1]
+        assert review["input"] == "x : Int (signed i32)" and review["slot"] == 0
+        assert review["allowed_effects"] == limits["allowed_effects"] == []
+        assert review["policy"] == dict(version="os1", batch=1, scratch="dead", fresh=True)
+        assert review["intent"] == dict(predicate=f"x < {pin[2]}", result="Bool",
+                                        mask=f"if x < {pin[2]} then 1 else 0", mask_result="Int")
+        if eligible:
+            assert review["decoded"] == review["intent"]
+            assert review["source"].encode() == data.rstrip(b"\n")
+        elif reason != "wrong_threshold":
+            assert review["decoded"] is review["source"] is None
+        if pin[2] == "7":
+            assert review["vm_bits"] == 39
+            assert review["original"] == f["original"] and review["compact"] == f["compact"]
+        assert report["plan"] == dict(version="os1", generation=pin[1], app="COUNT_LT",
+                                      threshold=int(pin[2]), batch=1,
+                                      policy="COOP" if eligible and veto is None else "FIXED",
+                                      block=review["compact" if veto is None else "original"])
+        expected = "".join(str(int(int(x) < int(pin[2]))) for x in pin[3].split(","))
+        assert [(t["first"], t["bits"]) for t in row["trace"] if t["bits"]] == list(enumerate(expected))
+        assert row["costs"]["commits"] == len(expected) and row["alerts"] == expected.count("1")
+        assert row["attempts"] == len(expected) + int(veto is not None)
+        assert not row["active"] and not row["occupied"] and row["activations"] == int(eligible)
+        assert report["best_fixed"]["block"] == "compact" and len(report["fixed"]) == 2
+        return report
+
+    base = invoke()
+    trial = invoke(good + b"\n")
+    assert trial["selected"]["alerts"] == f["alerts"] == 4
+    assert "".join(t["bits"] for t in trial["selected"]["trace"]) == f["bits"] == "111100"
+    assert trial["selected"]["units"] == 48 and trial["best_fixed"]["units"] == base["selected"]["units"] == 37
+    for reason, offer in f["refusals"].items():
+        denied = invoke(offer.encode(), reason=reason)
+        assert denied["plan"] == base["plan"] and denied["selected"]["events"] == []
+        assert denied["selected"]["trace"] == base["selected"]["trace"]
+    # Every supplied sample agrees. Witness 7 distinguishes the two requirements.
+    wrong = invoke(b"p1:00000001:x<8", pin=args[:3] + ["-8,-1,0,6,8,9"], reason="wrong_threshold")
+    assert wrong["review"]["decoded"]["predicate"] == "x < 8"
+    assert wrong["review"]["counterexample"] == dict(x=7, intent=False, proposed=True)
+    assert wrong["selected"]["alerts"] == 4
+    for bad in [b"", b"\xff", b"p2:00000001:x<7", b"13257500", good + b"\n\n",
+                good + b"\0", good[:-1] + b"07", good[:-1] + b"-0", good[:-3] + b"(x<7)",
+                good[:-3] + b"y<7", good + b":io"]:
+        invoke(bad, reason="malformed_proposal")
+    invoke(good + b"\n" + b"x" * 100, reason="proposal_too_large")
+    vetoed = invoke(good, veto=f["veto"], reason="rollback")
+    row = vetoed["selected"]
+    assert row["events"] == [["add", 0], ["enable", 0], ["rollback", 3], ["disable", 3], ["revert", 3]]
+    assert row["trace"][3] == dict(first=3, bits="", waits=[], veto=True, block="compact")
+    assert row["trace"][4] == dict(first=3, bits="1", waits=[], veto=False, block="original")
+    assert row["costs"]["recovery"] == 1 and row["costs"]["block_steps"] == 10
+    assert row["units"] == 54 and vetoed["best_fixed"]["units"] == 46
+    edge = args[:2] + ["-64", ",".join(["-2147483648", "-65", "-64", "2147483647"] * 16)]
+    full = invoke(b"p1:00000001:x<-64\n", pin=edge, veto=63, reason="rollback")
+    assert full["review"]["vm_bits"] == limits["max_vm_bits"] == 96
+    assert full["selected"]["attempts"] == limits["max_attempts_per_trial"] == 65
+
+    pin, _, _ = app.requirement(args)
+    offer = app.predicate.proposal(pin, BytesIO(good))
+    blocks = app.checked_blocks(pin, offer, env, pure=True)
+    for broken in [dict(blocks, compact=f["original"]), dict(blocks, original=f["compact"]),
+                   dict(blocks, source="p2:00000001:x<7"), dict(blocks, compact_bits=[1] * 6),
+                   dict(blocks, compact=dict(f["compact"], fuel=2))]:
+        try:
+            app.predicate.review(pin, offer, broken)
+        except ValueError as error:
+            assert str(error) == "inconsistent_reference"
+        else:
+            raise AssertionError("changed binding accepted")
+    # A mutation during preview must abort before the first simulated activation.
+    try:
+        app.run(args + ["--proposal"], BytesIO(good), env,
+                preview=lambda review: review["allowed_effects"].append("io"))
+    except ValueError as error:
+        assert str(error) == "inconsistent_review"
+    else:
+        raise AssertionError("changed policy accepted")
+
+
 def check_app(env):
     fixture = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))
     f = fixture["fixture"]
@@ -1027,6 +1132,7 @@ if __name__ == "__main__":
             dir="product", prefix="smoke-") as tmp:
         check(env, Path(tmp))
         check_rv64(env)
+        check_predicate(env)
         check_app(env)
         check_fair(env)
         check_roll(env)
@@ -1034,6 +1140,7 @@ if __name__ == "__main__":
         check_session(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
+    print("PASS Sloprove OS — compact AxiomLang predicate, typed review, binding and private retry checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
     print("PASS Sloprove OS — ROLL 8 creation, stride two, gaps, fixed crossover and private retry checked")

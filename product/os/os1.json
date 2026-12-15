@@ -22,6 +22,47 @@
     "max_block_steps": 130,
     "max_fixed_rows": 16
   },
+  "predicate": {
+    "source_version": "p1",
+    "scope": "Product local input only. One signed i32 in Int slot zero. Boolean lt, integer mask, empty effects. Plan remains os1.",
+    "checker": "AxiomLang.infer",
+    "existing_proofs": ["AxiomLang.infer_erase", "AxiomVM.budget_runEncoded_correct", "AxiomProofs.Recompile.RV64.recompile_sound"],
+    "outside_proof": ["p1 framing", "intent alignment", "review", "policy binding", "activation", "recovery", "isolation", "costs"],
+    "limits": {
+      "max_proposal_bytes": 18,
+      "max_read_bytes": 19,
+      "max_proposals": 1,
+      "allowed_effects": [],
+      "predicate_nodes": 3,
+      "predicate_depth": 2,
+      "mask_nodes": 6,
+      "mask_depth": 3,
+      "max_vm_bits": 96,
+      "vm_stack": 3,
+      "vm_fuel": 6,
+      "batch": 1,
+      "max_samples": 64,
+      "max_attempts_per_trial": 65,
+      "max_fixed_rows": 2,
+      "persistent_entries": 0
+    },
+    "fixture": {
+      "args": ["predicate", "00000001", "7", "-8,-1,0,6,7,8"],
+      "proposal": "p1:00000001:x<7",
+      "original": {"hex": "930570003325b500", "fuel": 2},
+      "compact": {"hex": "13257500", "fuel": 1},
+      "bits": "111100",
+      "alerts": 4,
+      "veto": 3,
+      "refusals": {
+        "wrong_threshold": "p1:00000001:x<8",
+        "unsupported_threshold": "p1:00000001:x<64",
+        "stale_generation": "p1:00000002:x<7",
+        "malformed_proposal": "p1:00000001:x<=7",
+        "proposal_too_large": "p1:00000001:x<7:COOP"
+      }
+    }
+  },
   "fair_roll": {
     "scope": "Host replay only. Stream.lean checks ROLL intent and full original-pair counts. Queue order, cache isolation and recovery are tested outside the block proof.",
     "limits": {

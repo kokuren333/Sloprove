@@ -9,6 +9,7 @@ from dataclasses import asdict
 
 import fair
 import fair_roll
+import predicate
 import roll
 import schedule
 from plan import COMMON, LEAN, RV64, imports
@@ -26,13 +27,14 @@ def integer(s, lo, hi, reason):
 
 
 def requirement(args):
-    if len(args) < 6:
+    if not args:
         raise ValueError("usage")
-    profile = {"fair": fair, "roll": roll, "fair-roll": fair_roll}.get(args[0], schedule)
+    profile = {"fair": fair, "roll": roll, "fair-roll": fair_roll,
+               "predicate": predicate}.get(args[0], schedule)
+    end = {fair_roll: 8, predicate: 4}.get(profile, 6)
+    if len(args) < end:
+        raise ValueError("usage")
     if profile is not schedule:
-        end = 8 if profile is fair_roll else 6
-        if len(args) < end:
-            raise ValueError("usage")
         _, generation, threshold, csv, *work = args[:end]
         flags = args[end:]
     else:
@@ -107,11 +109,13 @@ def proposal(pin, stdin):
     return schedule.Extension(int(threshold), int(value))
 
 
-def checked_blocks(pin, candidate, env):
+def checked_blocks(pin, candidate, env, *, pure=False):
     cut = candidate.threshold if candidate else pin.threshold
     args = [*STREAM]
     matches = cut == pin.threshold
-    if isinstance(pin, WINDOW_INTENTS):
+    if pure:
+        args.extend(["predicate", pin.generation])
+    elif isinstance(pin, WINDOW_INTENTS):
         width = candidate.width if candidate else pin.width
         args.extend(["roll", str(width)])
         matches = matches and width == pin.width
@@ -131,16 +135,23 @@ def checked_blocks(pin, candidate, env):
 
 def run(args, stdin, env=None, preview=None):
     pin, offered, veto = requirement(args)
+    pure = args[0] == "predicate"
     candidate = reason = None
     if offered:
         try:
-            candidate = proposal(pin, stdin)
+            candidate = predicate.proposal(pin, stdin) if pure else proposal(pin, stdin)
         except ValueError as error:
             reason = str(error)
     with (imports(COMMON + RV64) if env is None else nullcontext(env)) as local:
-        blocks = checked_blocks(pin, candidate, local)
+        blocks = checked_blocks(pin, candidate, local, pure=pure)
     review = None
-    if isinstance(pin, fair_roll.Session):
+    if pure:
+        review = predicate.review(pin, candidate, blocks)
+        if preview is not None:
+            preview(review)
+        if review != predicate.review(pin, candidate, blocks):
+            raise ValueError("inconsistent_review")
+    elif isinstance(pin, fair_roll.Session):
         review = fair_roll.review(pin, candidate, blocks)
         if preview is not None:
             preview(review)

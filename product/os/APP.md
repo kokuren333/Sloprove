@@ -1,5 +1,66 @@
 # Count signed stream alerts offline
 
+## Create an app from one compact AxiomLang predicate
+
+Run from the repository root with Python 3.8+, installed Lean 4.36.0
+and writable `product/`. The caller pins the generation, threshold
+and stream. Only the finite stdin record stands in for model output.
+
+```sh
+printf '%s\n' 'p1:00000001:x<7' | python3 -B product/os/app.py predicate 00000001 7 -8,-1,0,6,7,8 --proposal
+```
+
+Before simulated activation, stderr shows the checked review. Read
+`x < 7` as a Boolean test of signed i32 input x in Int slot zero.
+The app counts `if x < 7 then 1 else 0`. Its allowed effects are
+`[]`. The host owns all scheduling, counting and publication.
+Stdout repeats the review alongside the plan and trace. Read the six
+`selected.trace` bits in order to get **111100**, four alerts.
+The proposed app costs 48 modeled units against 37 fixed compact.
+
+`app.py predicate GEN CUT CSV [--proposal] [--veto INDEX]` uses the
+[same caller limits](#independent-inputs) on GEN, CUT, CSV and INDEX.
+Use a fresh eight-digit lowercase hex generation when changing the task.
+Allow a cutoff from −64 to 63 and 1–64 signed i32 samples in at most
+767 CSV bytes. Each dispatch handles one fresh call with dead a1.
+There are no monitor requests. A veto permits one private retry.
+
+- Remove the pipe and `--proposal` to run only the pinned requirement.
+  Append `--veto 3` to the example for seven attempts, six publications
+  and rollback to the original pair. No earlier bit is republished.
+- The local `p1` profile accepts exactly `p1:GEN:x<CUT` in ASCII with
+  one optional final LF and EOF. Use canonical decimal as below. Limit
+  the entire record to 18 bytes. Byte 19 detects overflow. An open
+  stream can block awaiting EOF. No spaces, nesting, extra fields,
+  instructions or effects are expressible. See the [fixture](os1.json).
+- A stale, malformed, oversized or unsupported record has no decoded
+  expression in the preview. A different valid cutoff shows both
+  expressions and a distinguishing input. Both refusals leave fixed
+  compact replay in place. The preview's blocks always serve the pin.
+  A failed reference or changed review stops replay with no plan.
+  Exit codes follow the table below. Eligibility precedes any veto.
+
+[The launcher](predicate.py) extracts one integer. [Lean](Stream.lean)
+constructs the three-node `Raw.lt (.var 0) (.litInt cut)`, checks
+`infer [.int]` with expected Bool and checks erasure. The six-node
+integer mask must match `Mask.source` at that cut. Lean recovers the
+compiled Mask from at most 96 bits and checks exact intent before
+executing the selected encoding with three slots and six steps per
+sample. It checks both RV64 forms as [below](#execution-and-recovery).
+The launcher compares the regenerated source to the entire record
+apart from LF. It checks the policy, both words of the pair, the single,
+fuels and both traces against the pin before and after preview.
+
+This is a product-local source profile. The result keeps `os1` plans,
+with COOP batch 1 on admission and FIXED batch 1 on fallback. Neither
+the existing `os1` offer format nor the lower-level host plan accepts
+`p1`. No research framing module, guest transport or persistent state
+is included here. The empty effects list describes this fixed expression
+shape. It supplies no OS isolation guarantee. A mistaken caller intent
+remains possible even if all checks pass.
+
+## Propose a scheduling policy
+
 For two queues of eight-sample windows, start with
 [ROLL 8 on FAIR 2](FAIR_ROLL.md). [ROLL 8](ROLL.md) also runs one list
 of windows and [FAIR 2](FAIR.md) schedules individual samples.
