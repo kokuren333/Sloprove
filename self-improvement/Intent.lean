@@ -17,3 +17,8 @@ end Alerts
 /-- Width and signed cutoff are independent of the proposed schedule. -/
 def Alerts.frame (xs : List Recompile.RV64.Reg) (p : Nat) :=
   (xs.drop p).take 8
+
+/-- Internal rolling fixture. Zero is a valid active symbol as well as padding. -/
+def Alerts.Roll.Canonical (raw slots : List Nat) : Prop :=
+  0 < slots.length ∧ slots.length ≤ 4 ∧ (∀ s ∈ slots, s ≤ 2) ∧
+    raw = slots.length :: (slots ++ List.replicate (4 - slots.length) 0)

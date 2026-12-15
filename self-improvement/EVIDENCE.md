@@ -1,21 +1,49 @@
-# Prove and replay synthesized RV64 rolling alerts with bounded recovery
+# Verify synthesized rolling schedule bytes in Lean and replay them in QEMU
 
 2026-12-16. Read the preliminary review, [local research](../spec/RecompileResearch.md),
 [RV64 contract](../spec/RecompileRV64.md), pinned runtime and supplied
 lane reports. Independently checked both primary sources before editing.
 
-- [SQLite window functions §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
-  removes the oldest contribution with `xInverse`, adds with `xStep`
-  and reads without clearing via `xValue`. Its example removes 4 and
-  adds 8 to reach 16. Keep the last committed count separate while
-  subtracting departures and adding arrivals in private.
-- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
-  allows `minvfunc` to return null to recompute the frame. The inverse
-  must reconstruct state exactly, which floating point can violate.
-  SQLite supplies a callback sequence. PostgreSQL also specifies a
-  fallback. Use exact Boolean sums, rescan on a missing seed or stride
-  mismatch and check the whole count before publication. Neither source
-  covers RV64 equivalence or failed retries.
+- [Python struct, format characters, note 9](https://docs.python.org/3/library/struct.html#format-characters)
+  defines `4s` as one four-byte field. Packing truncates longer strings
+  and pads shorter ones with nulls. Keep the host length check before
+  packing `<B4s`. Require Lean to reconstruct all five bytes, including
+  inactive zeroes. An active zero requests a rescan.
+- [in-toto Statement v1, subject](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md#fields)
+  requires a digest on each subject and matches artifacts by digest
+  regardless of content type. Packing fixes layout. Digest comparison
+  checks identity. Neither establishes intent or permission. Keep the ELF
+  hash and separate policy binding. Test a valid substitution that leaves
+  observed counts unchanged. This fixture issues no attestation.
+
+## Checked schedule and replay
+
+Previously the host expanded the period before Lean saw it. That could
+hide a shared indexing error. [RollReplay](RollReplay.lean) now reads
+the packed schedule from binary stdin and probes for a sixth byte.
+Synthesized rows cannot supply hints. Only the separate fixed and
+adaptive controls use host hints. [Python](rolling.py) compares the
+echoed bytes, decoded slots and every prediction against the independently
+expanded period, even after a terminal fault. It passes the same immutable
+bytes to the linker and verifies the read-only symbol in the flat image.
+
+In [RollProof](RollProof.lean), `decode_iff` characterizes exactly the
+encodings in [Canonical](Intent.lean). `transition_byte` proves bounds
+and repetition. `request_byte` ties each request to its offset and reset
+flag, with zero at window zero and byte `1 + (i - 1) % length` at window
+i thereafter. `decoded_sweep` applies `sweep_exact` to the resulting jobs.
+`scheduled_recovery` proves one step from a valid or empty seed, including
+the actual low-bit flips in [resolve](Roll.lean). Zero or one flip appends
+one correct count and reseeds. Two preserve the prior list and refuse.
+The driver loop and binary I/O remain outside the proofs.
+
+The separate seven-window audit replayed `03 01 02 00 00`. Lean predicted
+and QEMU used `[1,2,0,1,2,0]` after the initial rescan. It cost 720 guest
+instructions, 1645 B image, 5744 B reserved and 700 ms for the host model
+check. Lean refused zero and five as lengths, symbol three, nonzero
+padding, truncation and a trailing null before linking. Boundary examples
+at periods one and four passed. The guest checks active symbols and
+length. Canonical padding is enforced before boot.
 
 ## Decision and integration
 
@@ -68,9 +96,9 @@ and every valid or empty seed gives the full result. `sweep_exact`
 covers arbitrary clean sequences of positions, hints and resets.
 `commit_exact`, `retry_exact` and `terminal` cover one abstract
 publication, valid reseeding and preservation of any prior list with
-invalidation on a second failure. These statements concern the model.
-The loop stopping at refusal, assembly, caller registers, host expansion
-of hints, build tools, binding, loader and timing are tested or assumed.
+invalidation on a second failure. The loop stopping at refusal,
+assembly, caller registers, build tools, binding, loader and timing
+are tested or assumed.
 
 [Lean replay](RollReplay.lean) rechecks the typed predicate and both
 block encodings, evaluates the clean schedule and then processes faults.
@@ -95,10 +123,11 @@ the checked seed for the final two-step slide.
 | Reset before third | 0 1 0 | unchanged | none | 4 3 4 | 0 |
 
 The fault and reset images measured 1645 bytes and reserved 5744.
-Thirteen malformed, stale or mismatched updates were refused. Rebooting
-the bound clean ELF after all probes gave the identical trace.
-A separate host check rejected 21 altered compound records or exits,
-including an extra publication, missing field and false success.
+The host refused 14 updates including the valid period `[1,2,1]`.
+Only the unused third transition differs on this three-window example.
+Changing the same byte in a copy of the linked ELF independently failed
+the preboot hash check. The original clean ELF replayed identically.
+The previous host check rejected 21 altered compound records or exits.
 
 ## Held out measurements
 
@@ -110,34 +139,37 @@ suspends after two consecutive gaps until row end. These are local
 comparators with identical checks. The strongest fixed total here
 does not establish optimality across other algorithms or guest modes.
 
-| Mode | Image B | Reserved B | Adjacent | Twos | Mixed | Gaps | Total | Host ms |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| Full | 2984 | 7088 | 893 | 893 | 893 | 893 | 3572 | 1184, 1158 |
-| Adjacent | 3072 | 7168 | 717 | 962 | 857 | 962 | 3498 | 1122, 1196 |
-| Both | 3152 | 7248 | 717 | 815 | 819 | 976 | 3327 | 1157, 1138 |
-| Adaptive | 3184 | 7280 | 756 | 854 | 858 | 985 | 3453 | 1152, 1226 |
-| Synthesized | 3229 | 7328 | 903 | 963 | 867 | 999 | 4457 | 2285, 2155 |
+| Mode | Image B | Reserved B | Adjacent | Twos | Mixed | Gaps | Total | Host ms | Held model ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| Full | 2984 | 7088 | 893 | 893 | 893 | 893 | 3572 | 1214, 1214 | 758, 766 |
+| Adjacent | 3072 | 7168 | 717 | 962 | 857 | 962 | 3498 | 1224, 1242 | 763, 770 |
+| Both | 3152 | 7248 | 717 | 815 | 819 | 976 | 3327 | 1175, 1214 | 715, 741 |
+| Adaptive | 3184 | 7280 | 756 | 854 | 858 | 985 | 3453 | 1323, 1213 | 827, 750 |
+| Synthesized | 3229 | 7328 | 903 | 963 | 867 | 999 | 4457 | 2598, 2572 | 805, 776 |
 
 The unchanged Pareto rule requires stable guest costs, no increase on
 any of 32 windows, aggregate instructions, peak image or reservation,
 one strict gain and both host samples below both samples of each control.
 Generated totals add one profile, 1400 B image and 5504 B reserved,
 with sequential peak memory. Host samples from the default run include
-Lean replay, build, binding, boot and checks. Generated adds 1026 ms
-setup including the repeat profile boot. Common proofs, emitter and
-separate fault audits are outside the per-mode samples. Guest intervals
+Lean replay, build, binding, boot and checks. The last column is the
+held-out portion spent in `check_model`, including process startup,
+Lean replay and host comparisons. Generated adds 1332 ms setup including
+794 ms for the profile model and a repeat profile boot. Common proofs,
+emitter and separate schedule and fault audits are outside the per-mode samples. Guest intervals
 include activation, dispatch, oracle, retry, publication and trace
 stores. Boot, UART and final reporting are outside. No latency
 distribution, physical performance or OS security claim follows.
 
 Both commands below passed, including 18 Lean import modules with warnings
 as errors. The pinned small kernel repeated checksum 4320, 32 commits
-and one veto. The default run took 74833 ms inside `run`, including
-19520 ms for common proofs and emitter. See [coverage](coverage.json)
+and one veto. The default run took 82955 ms inside `run`, including
+20319 ms for common proofs and emitter. See [coverage](coverage.json)
 for pins and limits. The full verification gate remains external.
 
 **Runtime handoff.** Add a private, bounded staging slot for the five
-schedule bytes and one signed row with checked starts. Bind them to a
+schedule bytes and one signed row with checked starts. Reject nonzero
+padding and a changed unused phase before activation. Bind them to a
 fresh job, clear the seed on reset, retain the previous selection until
 validation succeeds and expose committed counts, retries and terminal
 refusal. Replay the compound case above before another optimization.
@@ -184,6 +216,13 @@ and [QEMU CSR code](https://github.com/qemu/qemu/blob/v10.2.1/target/riscv/csr.c
 motivated repeated per-hart instruction deltas.
 
 ## Earlier results retained
+
+2026-12-16. [SQLite window functions §5](https://sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+uses `xInverse` and `xStep` to remove and add contributions.
+[PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+allows `minvfunc` to request recomputation. The initial rolling experiment
+kept integer updates private and rescanned on missing or mismatched seeds.
+Its instruction costs and recovery traces matched this run.
 
 2026-12-15. [PostgreSQL ExecMemoize](https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/src/backend/executor/nodeMemoize.c)
 marks completed entries. [SQLite auxiliary data](https://sqlite.org/c3ref/get_auxdata.html)

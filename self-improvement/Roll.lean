@@ -34,6 +34,25 @@ def compute (xs : List Reg) (scratch : Nat → Reg) (p d : Nat) (seed : Seed) :
 /-- Clean sequence of (offset, predicted stride, reset) requests. -/
 abbrev Request := Nat × Nat × Bool
 
+instance (raw slots : List Nat) : Decidable (Canonical raw slots) := by
+  unfold Canonical
+  infer_instance
+
+/-- Read at most four symbols, then require exact reconstruction of the fixture. -/
+def decodeSchedule : List Nat → Option (List Nat)
+  | [] => none
+  | n :: body =>
+    let slots := body.take (min n 4)
+    if Canonical (n :: body) slots then some slots else none
+
+/-- Window zero rescans. The first transition starts at byte one. -/
+def prediction (slots : List Nat) : Nat → Nat
+  | 0 => 0
+  | i + 1 => slots[i % slots.length]?.getD 0
+
+def requests (slots offsets : List Nat) (reset : Nat) : List Request :=
+  offsets.mapIdx fun i p => (p, prediction slots i, i == reset)
+
 def sweep (xs : List Reg) (scratch : Nat → Reg) : Seed → List Request → Option (List Nat)
   | _, [] => some []
   | seed, (p, d, reset) :: rest => do
@@ -55,5 +74,14 @@ def finish (prior : List Nat) (xs : List Reg) (p : Nat)
     let n := accepted.getD 0
     ⟨prior ++ [n], some (p, n), false⟩
   else ⟨prior, none, true⟩
+
+/-- Apply the fixed private fault probe only after computing the count.
+The retry uses the original pair and is itself checked before publication. -/
+def resolve (prior : List Nat) (xs : List Reg) (scratch : Nat → Reg)
+    (p n flips : Nat) : Nat × Option Nat × Result :=
+  let first := if flips > 0 then n ^^^ 1 else n
+  let retry := if first = count (frame xs p) then none else
+    (run Memo.reference scratch 0 (frame xs p)).map fun r => if flips = 2 then r ^^^ 1 else r
+  (first, retry, finish prior xs p (some first) retry)
 
 end Alerts.Roll

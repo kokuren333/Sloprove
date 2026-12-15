@@ -6,7 +6,7 @@ import struct
 import subprocess
 from time import perf_counter_ns
 
-from build import BLOCKS, LANE, SNAPSHOT, boot, check, command, link
+from build import BLOCKS, LANE, ROOT, SNAPSHOT, boot, check, link, verify
 from plan import MAX_I64, MIN_I64, SOURCE
 from roll_guest import MODES, ROW_BYTES, rolling_caller
 
@@ -88,20 +88,21 @@ class Experiment:
 
 def expected(exp, row):
     # Full signed rescan at every position, independent of the dispatcher.
-    hints, trace, published = [], [], []
+    trace, published = [], []
+    # Check every scheduled hint, including those past a terminal refusal.
+    hints = [0] * len(row.offsets)
+    if exp.mode == "synth":
+        for i in range(1, len(hints)):
+            hints[i] = exp.schedule[(i-1) % len(exp.schedule)]
     previous, gaps = None, 0
     for i, p in enumerate(row.offsets):
         if i == row.reset:
             previous = None
         delta = p - previous if previous is not None else 0
-        if exp.mode == "synth" and i:
-            hint = exp.schedule[(i-1) % len(exp.schedule)]
-        elif exp.mode == "full" or exp.mode == "adaptive" and gaps >= 2:
-            hint = 0
-        else:
-            hint = delta if delta in ((1,) if exp.mode == "adjacent" else (1, 2)) else 0
-        hints.append(hint)
-        d = hint if delta == hint else 0
+        if exp.mode in ("adjacent", "both") or exp.mode == "adaptive" and gaps < 2:
+            allowed = (1,) if exp.mode == "adjacent" else (1, 2)
+            hints[i] = delta if delta in allowed else 0
+        d = hints[i] if delta == hints[i] else 0
         gaps = 0 if d else gaps + int(previous is not None)
         previous = p
         n = sum(x < 7 for x in row.values[p:p+8])
@@ -112,28 +113,45 @@ def expected(exp, row):
         if failed:
             break
         published.append(n)
-    # A terminal refusal stops the Lean driver before any padded hint.
-    hints.extend([0]*(len(row.offsets)-len(hints)))
     return hints, trace, published
+
+
+def check_model(tmp, exp, packed):
+    # Binary stdin carries the same bytes as the read-only linker input.
+    # Expanded hints are inputs only for controls without a schedule.
+    generated = exp.mode == "synth"
+    args = []
+    lines = [f"SCHEDULE {list(packed)} {list(exp.schedule)}"] if generated else []
+    lines.append(f"BLOCKS {list(BLOCKS[0])} {list(BLOCKS[1])}")
+    for row in exp.rows:
+        hints, trace, published = expected(exp, row)
+        fields = [row.values, row.offsets, (row.reset, row.fault, row.flips)]
+        if generated:
+            lines.append(f"HINTS {hints}")
+        else:
+            fields.append(hints)
+        args.append("|".join(",".join(map(str, field)) for field in fields))
+        lines.extend(" ".join(map(str, (*r[:4], r[5]))) for r in trace)
+        lines.append(f"{published} {str(row.flips == 2).lower()}")
+    result = subprocess.check_output(
+        ["lean", "-DwarningAsError=true", "--run", LANE / "RollReplay.lean",
+         SOURCE, "synth" if generated else "control", *args],
+        cwd=ROOT, input=packed, timeout=60, env=dict(os.environ, LEAN_PATH=str(tmp))
+    ).decode("ascii")
+    if result == "REFUSED\n":
+        raise ValueError("Lean refused schedule")
+    check(result.splitlines() == lines, "window model disagrees with full rescan")
 
 
 def build_trial(tmp, exp):
     data = exp.fixtures()
-    args = []
-    lines = [f"BLOCKS {list(BLOCKS[0])} {list(BLOCKS[1])}"]
-    for row in exp.rows:
-        hints, trace, published = expected(exp, row)
-        args.append("|".join(",".join(map(str, field)) for field in
-                             (row.values, row.offsets, hints, (row.reset, row.fault, row.flips))))
-        lines.extend(" ".join(map(str, (*r[:4], r[5]))) for r in trace)
-        lines.append(f"{published} {str(row.flips == 2).lower()}")
-    result = command("lean", "-DwarningAsError=true", "--run", LANE / "RollReplay.lean",
-                     SOURCE, *args, env=dict(os.environ, LEAN_PATH=str(tmp)))
-    check(result.splitlines() == lines, "window model disagrees with full rescan")
+    start = perf_counter_ns()
+    check_model(tmp, exp, data.get("schedule", b""))
+    model_ms = (perf_counter_ns() - start) // 1000000
     src = tmp / "windows.S"
     src.write_text(rolling_caller(exp.mode, len(exp.rows)))
     elf, size, reserved = link(tmp, src, dict(zip(("original", "compact"), BLOCKS)), data)
-    return elf, exp.binding(elf), size, reserved
+    return elf, exp.binding(elf), size, reserved, model_ms
 
 
 def validate(exp, output, status):
@@ -167,16 +185,55 @@ def replay(exp, elf, binding):
     return validate(exp, output, status)
 
 
+def schedule_audit(tmp, schedule):
+    exp = Experiment("synth", (TRAIN,), schedule)
+    packed = exp.fixtures()["schedule"]
+    check(packed == bytes.fromhex("03 01 02 00 00"), "unexpected schedule bytes")
+    # Exercise the binary decoder itself, bypassing Python packing for
+    # these malformed fixtures only. None may proceed to the linker.
+    malformed = (bytes(5), bytes([5, 1, 2, 0, 0]), bytes([4, 1, 2, 0, 3]),
+                 bytes([3, 1, 2, 0, 1]), packed[:-1], packed + b"\0")
+    for bad in malformed:
+        try:
+            check_model(tmp, exp, bad)
+        except ValueError as err:
+            check(str(err) == "Lean refused schedule", "unexpected schedule refusal")
+        else:
+            raise RuntimeError("accepted malformed schedule")
+    elf, key, size, reserved, model_ms = build_trial(tmp, exp)
+    costs, records = replay(exp, elf, key)
+    used = [r[1] for r in records[1:]]
+    check(used == [1, 2, 0, 1, 2, 0], "wrong periodic dispatch")
+    print("window schedule", packed.hex(" "), "transitions", used, "Lean refusals",
+          len(malformed), "audit instructions", sum(costs), "image", size, "reserved", reserved,
+          "model ms", model_ms)
+
+
 def recovery(tmp, schedule):
     clean = Experiment("synth", (EXAMPLE,), schedule)
-    elf, binding, _, _ = build_trial(tmp, clean)
+    elf, binding, _, _, _ = build_trial(tmp, clean)
     elf = replace(elf, path=elf.path.rename(tmp / "rolling-clean.elf"))
     before = replay(clean, elf, binding)
     check([r[-1] for r in before[1]] == [4, 3, 4] and
           [r[1] for r in before[1]] == [0, 1, 2], "wrong example")
+    # Replace only the unused third transition in a copy of the checked
+    # ELF. The substitute is canonical and would give the same clean trace.
+    substitute = replace(clean, schedule=bytes([1, 2, 1]))
+    original = clean.fixtures()
+    needle = original["rows"] + original["schedule"]
+    blob = elf.path.read_bytes()
+    check(blob.count(needle) == 1, "expected one rolling fixture")
+    changed = tmp / "substitute.elf"
+    changed.write_bytes(blob.replace(needle, original["rows"] + substitute.fixtures()["schedule"]))
+    try:
+        verify(replace(elf, path=changed), None)
+    except ValueError as err:
+        check(str(err) == "artifact or checked request changed", "unexpected ELF refusal")
+    else:
+        raise RuntimeError("accepted substituted ELF schedule")
     invalid = [replace(clean, schedule=s) for s in
                (b"", bytes([3]), bytes(5), bytes([2, 1, 0]))]
-    invalid += [replace(clean, policy=2), replace(clean, policy=True)]
+    invalid += [substitute, replace(clean, policy=2), replace(clean, policy=True)]
     invalid += [replace(clean, rows=(replace(EXAMPLE, **change),)) for change in (
         dict(offsets=(0, 4)), dict(offsets=(0,)*9), dict(values=(MAX_I64+1,)*11),
         dict(fault=1), dict(reset=2), dict(fault=1, flips=2), dict(offsets=(0, 2, 3)))]
@@ -190,7 +247,7 @@ def recovery(tmp, schedule):
                        ("compound", replace(EXAMPLE, fault=1, flips=2)),
                        ("reset", replace(EXAMPLE, reset=2))):
         exp = replace(clean, rows=(row,))
-        image, key, size, reserved = build_trial(tmp, exp)
+        image, key, size, reserved, _ = build_trial(tmp, exp)
         result = replay(exp, image, key)
         check(result == replay(exp, image, key), "unstable window recovery")
         pub = [r[-1] for r in result[1] if r[-1] != ABSENT]
@@ -198,13 +255,14 @@ def recovery(tmp, schedule):
         print("window", label, "published", pub, "trace", result[1], "image", size,
               "reserved", reserved)
     check(replay(clean, elf, binding) == before, "prior windows changed")
-    print("window clean binding", binding, "refused updates", len(invalid), "replay unchanged")
+    print("window clean binding", binding, "refused updates", len(invalid),
+          "and substituted ELF, replay unchanged")
 
 
 def benchmark(tmp):
     start = perf_counter_ns()
     training = Experiment("full", (TRAIN,))
-    elf, key, train_size, train_ram = build_trial(tmp, training)
+    elf, key, train_size, train_ram, train_model_ms = build_trial(tmp, training)
     profile = replay(training, elf, key)
     check(profile == replay(training, elf, key), "window profile unstable")
     observed = tuple(r[0] for r in profile[1])
@@ -214,18 +272,21 @@ def benchmark(tmp):
     train_cost = sum(profile[0])
     setup = perf_counter_ns() - start
     print("window offsets", observed, "synthesized", list(schedule), "profile instructions",
-          train_cost, "image", train_size, "reserved", train_ram, "host ms", setup//1000000)
+          train_cost, "image", train_size, "reserved", train_ram, "host ms", setup//1000000,
+          "model ms", train_model_ms)
+    schedule_audit(tmp, schedule)
     recovery(tmp, schedule)
     measurements = {}
     for mode in MODES:
         generated = mode == "synth"
         exp = Experiment(mode, HELD, schedule if generated else b"")
-        samples, elapsed = [], []
+        samples, elapsed, checks = [], [], []
         for _ in range(2):
             start = perf_counter_ns()
-            elf, key, size, reserved = build_trial(tmp, exp)
+            elf, key, size, reserved, model_ms = build_trial(tmp, exp)
             costs, _ = replay(exp, elf, key)
             elapsed.append(perf_counter_ns() - start + (setup if generated else 0))
+            checks.append(model_ms)
             if generated:
                 size, reserved = max(size, train_size), max(reserved, train_ram)
             samples.append((size, reserved, sum(costs) + (train_cost if generated else 0), *costs))
@@ -233,5 +294,6 @@ def benchmark(tmp):
         measurements[mode] = (samples[0], tuple(elapsed)) if stable else None
         print("window", mode, "peak image reserved total", *samples[0][:3],
               "rows", [sum(costs[i:i+8]) for i in range(0, 32, 8)],
-              "host ms", [t//1000000 for t in elapsed], "stable", stable, "binding", key)
+              "host ms", [t//1000000 for t in elapsed], "held model ms", checks,
+              "stable", stable, "binding", key)
     return measurements
