@@ -1,10 +1,21 @@
 {
-  "milestone": "First-failure diagnostics for bounded Wasm lifting and VM replay",
-  "commit_title": "Verify bounded Wasm refusal diagnostics and the tight 81-position range",
+  "milestone": "SM83 ADD A,n8 lifting, verified flag specialization and unary Wasm replay",
+  "commit_title": "Verify SM83 immediate ADD and minimize four Wasm flag plans",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "sm83_lift_iff": "AxiomProofs.Recompile.SM83.lift_iff",
+    "sm83_compile_source": "AxiomProofs.Recompile.SM83.compile_source",
+    "sm83_sum_eq": "AxiomProofs.Recompile.SM83.sum_eq",
+    "sm83_run_bits": "AxiomProofs.Recompile.SM83.run_bits",
+    "sm83_baseline": "AxiomProofs.Recompile.SM83.baseline",
+    "sm83_valid_iff": "AxiomProofs.Recompile.SM83.valid_iff",
+    "sm83_choose_correct": "AxiomProofs.Recompile.SM83.choose_correct",
+    "sm83_step_iff": "AxiomProofs.Recompile.SM83.step_iff",
+    "sm83_recompile_iff": "AxiomProofs.Recompile.SM83.recompile_iff",
+    "sm83_emit_size": "AxiomProofs.Recompile.SM83.emit_size",
+    "sm83_minimum": "AxiomProofs.Recompile.SM83.minimum",
     "diagnostic_lift_eq": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.lift_eq",
     "diagnostic_unsupported_sound": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.unsupported_sound",
     "diagnostic_replay_eq": "AxiomProofs.Recompile.Wasm.Wide.Diagnostic.replay_eq",
@@ -294,6 +305,18 @@
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "sm83_bounds": {
+    "scope": "Fixed byte x. Minimize over four H/C emission plans whose Lean eval matches arithmetic for every byte A. No other code changes.",
+    "metric": "Complete standalone unary Wasm module bytes",
+    "U": "54 + [x >= 64] + 12*[x % 16 != 0] + (9 + [x >= 64])*[x != 0]",
+    "L": "54 + [x >= 64] + 12*[x % 16 != 0] + (9 + [x >= 64])*[x != 0]",
+    "gap": 0,
+    "status": "Proved minimum for model-feasible plans. Brackets denote 0/1 indicators. Target execution tested separately.",
+    "search_budget": "Two immediate predicates select one plan. Replay checks all four plans per x.",
+    "evidence": ["sm83_baseline", "sm83_valid_iff", "sm83_choose_correct", "sm83_emit_size", "sm83_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileSM83.md",
+    "unknown": ["general Wasm minimum", "engine correctness", "host latency", "memory", "energy", "area"]
   },
   "diagnostic_bounds": {
     "scope": "All byte lists, contracts and natural fuel budgets producing an instruction refusal in Diagnostic.diagnose.",
@@ -588,6 +611,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "sm83": {
+      "entry": ["Recompile.SM83.stepAddImm", "Recompile.SM83.recompile"],
+      "domain": "Exactly [198,x] with byte x supplied at ordinary instruction entry. All byte A, ZNHC, UInt16 PC and Nat CPU T-cycle counts. Other inputs refuse.",
+      "observation": "Wrapped A, ZNHC, PC+2 mod 65536 and +8 CPU T-cycles. Wasm f takes byte A in i32 and returns packed AF only.",
+      "vm": "Unwrapped integer sum only. One integer byte in slot zero, at least two stack slots and three VM steps. No conversion to CPU time.",
+      "excluded": "Fetch and mapping, HALT anomalies, interrupts, peripherals, host deadlines, whole ROM, browser integration and formal Wasm execution.",
+      "evidence": ["sm83_lift_iff", "sm83_compile_source", "sm83_sum_eq", "sm83_run_bits", "sm83_step_iff", "sm83_recompile_iff"]
+    },
     "diagnostic": {
       "entry": "Recompile.Wasm.Wide.Diagnostic.diagnose",
       "inputs": "Owned closed sums, 155-byte frame limit, 123 instruction bytes, 41 leaves, 1-2 byte signed immediates or standalone canonical 3-byte literal.",
@@ -792,6 +823,12 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileSM83.md, Node v26.13.1 ripple oracle and Lean VM, A and x each 0..255",
+      "bounded_cases": 65536, "passed": 65536, "modules": 1024, "refusal_controls": 6,
+      "baseline_bytes": 19584, "selected_bytes": 19383, "smaller_modules": 16,
+      "mismatches": {"omit_both": 47040, "omit_h": 30720, "omit_c": 32640, "baseline": 0, "selected": 0}
+    },
+    {
       "fixture": "RecompileWasmDiagnostic.md, Node v26.13.1, 6 owned modules x 60 contracts/budgets plus 2 last-add controls",
       "bounded_cases": 362, "passed": 362, "accepted": 58,
       "refusals": {"fuel": 104, "stack": 44, "magnitude": 96, "opcode": 60},
@@ -882,6 +919,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileSM83",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileSM83.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileSM83.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileSM83.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileSM83.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileSM83.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmDiagnostic",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmDiagnostic.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmDiagnostic.lean",
@@ -1011,8 +1053,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "First-failure positions are tight and independent Wasm replay passed. Rotate to offline harness costs. Keep the existing selection policy.",
+  "switch": "ROM-to-Web takes priority after Wasm diagnostics. ADD flag plan bounds meet and byte replay passed. Advance to carry input, retaining offline review in the backlog.",
   "next": [
+    "Check SM83 ADC A,n8 with both input carries, exact flags and post-fetch accounting. Then assess NES 6502 feasibility.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]
