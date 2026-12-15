@@ -1,8 +1,9 @@
 # Compare signed RV64 threshold traces
 
 For a linked COUNT_LT 7 image and monitor comparisons see the
-[ELF audit](#audit-a-shared-count_lt-7-elf) and
-[stack evidence](#compare-stack-evidence-under-changing-load).
+[ELF audit](#audit-a-shared-count_lt-7-elf),
+[stack evidence](#compare-stack-evidence-under-changing-load) and
+[MCU budgets](#audit-flash-and-sram-separately).
 
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
 the matching prebuilt `AxiomLang.RecompileRV64` modules in the normal
@@ -138,7 +139,8 @@ the span from the lowest load address to the last memory end, including
 all placement gaps. `initialized` counts file-backed bytes per load,
 including padding. `zero_fill` counts only the extra memory tails.
 `writable_zero` is the writable subset. This assumes one RAM region.
-Separate flash and RAM, loader behavior and physical fit remain open.
+Use the MCU profile below for split memory. Loader behavior and physical
+fit remain open.
 
 ### Matched load comparison
 
@@ -248,3 +250,74 @@ increases RAM available for admission. Fill-matching or restored bytes,
 transient guard changes and unobserved pointer movement can escape both
 checks. The audit assumes accurate map labels and observations. It supplies
 no worst-case bound or evidence that the reservation can safely shrink.
+
+## Audit flash and SRAM separately
+
+Run from the repository root with the local Lean modules described above.
+
+```sh
+python3 -B cybersprite/rv64/mcu.py --sample | python3 -B cybersprite/rv64/mcu.py
+```
+
+This synthetic shared image needs 144 bytes of flash. Its 16 initialized
+bytes also occupy SRAM. The 32 zeroed bytes hold 16 bytes each of reuse
+and other state. One physical stack includes a 16-byte guard and 240
+usable bytes. Monitoring reserves a further 32 bytes. At the sample
+budget of 336 SRAM bytes both modes fit. Set `sram.budget` to 320 to
+see the two decisions below.
+
+| Mode | Flash bytes | SRAM bytes | SRAM remaining | Fits |
+| --- | ---: | ---: | ---: | --- |
+| off | 144 | 304 | 16 | yes |
+| on | 144 | 336 | −16 | no |
+
+The audit prints a report and exits 0 when both modes fit or 1 when
+either exceeds a budget. Malformed evidence or placement outside physical
+memory exits 2 with empty stdout. A mode's `fits` checks flash, SRAM
+reservations and every supplied peak. Unknown peaks stay null. This
+decision alone cannot establish that a board will run the image.
+
+### MCU input for runtime
+
+Use `rv64-count-lt7-mcu-v1` and `unit` set to `bytes`. Supply one UTF-8
+JSON object with the sample's exact keys, at most 2 MiB. Keep the same
+unsigned 64-bit addresses, lowercase hex ELF up to 256 KiB, 1–32 program
+headers, executable block checks and 30 second Lean timeout. Use the
+stack profile's 1–8 physical stacks totaling at most 16384 bytes,
+snapshots, matched arrivals and 2–512 calls per run across all eight runs.
+
+- Each of `flash` and `sram` gives a physical `base`, byte `size` and
+  positive `budget` no larger than size. Regions must be disjoint.
+  Charge each region from its base through the last occupied byte,
+  including leading and internal placement holes.
+- Use R or RX identity loads backed entirely by flash files. RW loads
+  run in SRAM. Require at least one initialized RW load. For every
+  file-backed load, `p_paddr` names its flash storage address in this
+  specific linker contract. File intervals must be disjoint and so must
+  flash storage intervals. Use eight-byte alignment for copy sources,
+  SRAM load boundaries and the transition to zero-fill.
+- Independently export `copies` as one `[flashSource,sramStart,byteCount]`
+  per initialized RW load and `zeros` as one half-open `[start,end]` per
+  nonempty RW zero-fill tail. Use increasing destination order and exclude
+  empty operations. The audit compares the startup map with program
+  headers. It cannot observe the startup code or authenticate the map.
+- Supply one shared `reuse` interval and up to 62 shared `other` intervals.
+  Each load has `runs` and `monitor`, null off and one extra interval on.
+  Follow the stack profile's disjoint coverage rules. Each reservation
+  lies in one zero-fill tail or beyond the final SRAM load. The zero-fill
+  total describes bytes already covered by these labels or physical stacks.
+  Sum `initialized`, `stack_reserved`, `reuse`, `other`, `monitor` and
+  `gaps` for each SRAM reservation. Flash includes `flash_resident` (R and
+  RX), `initialized` and `flash_gaps`.
+- Record peak allocated SRAM including reservations, or null. For
+  `instructions` use null if unmeasured. Otherwise add a positive
+  `startup` charge for common cold initialization including copying and
+  clearing. Exclude those instructions from `other`. Include dispatch,
+  checking, recovery, reuse, monitoring and the rest through shutdown
+  exactly once. Count the discarded single and retry in the body.
+  Missing totals leave dependent differences null.
+
+Use `python3 -B cybersprite/smoke.py MCUEvidenceChecks` for the focused
+tests. No guest code is executed. The sample's instruction charges and
+stack observations are synthetic. The budget excludes unreported hardware
+reservations, flash erase granularity and any separate boot image.

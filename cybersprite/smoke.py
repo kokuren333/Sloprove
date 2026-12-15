@@ -14,6 +14,7 @@ import bridge
 import export
 from rv64 import compare as rv
 from rv64 import footprint
+from rv64 import mcu
 
 
 # Transparent white, red, green and blue. Preserve the RGB under alpha zero.
@@ -802,6 +803,171 @@ class StackEvidenceChecks(unittest.TestCase):
         result = subprocess.run(cmd, input=bad, capture_output=True, timeout=35)
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"stale threshold", result.stderr)
+
+
+class MCUEvidenceChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blocks = rv.lean_blocks()
+
+    def setUp(self):
+        self.doc = mcu.sample(self.blocks)
+        self.flash = self.doc["flash"]["base"]
+        self.ram = self.doc["sram"]["base"]
+        self.on = self.doc["loads"]["on"]
+
+    def audit(self):
+        return mcu.audit(self.doc, self.blocks)
+
+    def test_separate_budgets(self):
+        self.assertEqual(self.audit()["layout"], dict(
+            elf_bytes=320, pair_file=176, single_file=184, flash_resident=128,
+            initialized=16, zero_fill=32, flash_gaps=0, flash_reserved=144, flash_remaining=0))
+        for budget in (303, 304, 320, 335, 336):
+            self.doc["sram"]["budget"] = budget
+            loads = self.audit()["loads"]
+            for mode, monitor in (("off", 0), ("on", 32)):
+                load = loads[mode]
+                self.assertEqual((load["stack_reserved"], load["reuse"], load["other"],
+                                  load["monitor"], load["gaps"]), (256, 16, 16, monitor, 0))
+                self.assertEqual(load["reserved"], 304 + monitor)
+                self.assertEqual(load["remaining"], budget - 304 - monitor)
+                self.assertEqual(load["fits"], budget >= 304 + monitor)
+        self.doc["flash"]["budget"] = 143
+        report = self.audit()
+        self.assertEqual(report["layout"]["flash_remaining"], -1)
+        self.assertFalse(any(load["fits"] for load in report["loads"].values()))
+
+    def test_placement_gaps(self):
+        # Move only the initialization source and the external monitor.
+        elf = bytearray.fromhex(self.doc["elf"])
+        struct.pack_into("<Q", elf, 144, self.flash + 136)
+        self.doc["elf"] = elf.hex()
+        self.doc["copies"][0][0] += 8
+        self.on["monitor"] = [self.ram + 320, self.ram + 352]
+        report = self.audit()
+        layout, on = report["layout"], report["loads"]["on"]
+        self.assertEqual((layout["flash_gaps"], layout["flash_reserved"]), (8, 152))
+        self.assertEqual((on["gaps"], on["reserved"], on["remaining"]), (16, 352, -16))
+        self.doc["flash"]["budget"] = 152
+        self.doc["sram"]["budget"] = 352
+        self.assertTrue(self.audit()["loads"]["on"]["fits"])
+
+    def test_lld_initialization_ranges(self):
+        # Replay LLD 23.1.1 PT_LOADs without requiring a linker. A 32-byte
+        # property note after BSS makes the whole writable tail file-backed.
+        for length, rx, data, memory in ((9224, 128, 80, 80), (9160, 160, 16, 48),
+                                          (9160, 128, 16, 48)):
+            elf = bytearray.fromhex(self.doc["elf"][:128]).ljust(length, b"\0")
+            struct.pack_into("<II6Q", elf, 64, 1, 5, 4096, self.flash, self.flash, rx, rx, 4096)
+            struct.pack_into("<II6Q", elf, 120, 1, 6, 8192, self.ram, self.flash + rx,
+                             data, memory, 4096)
+            elf[4096:4108] = b"".join(self.blocks)
+            self.doc["elf"] = elf.hex()
+            self.doc["copies"][0][0] = self.flash + rx
+            if data == 80:
+                with self.assertRaisesRegex(ValueError, "copy map"):
+                    self.audit()
+                continue
+            report = self.audit()
+            self.assertEqual(report["layout"]["flash_reserved"], rx + 16)
+            self.assertEqual(report["loads"]["on"]["fits"], rx == 128)
+
+    def test_wrong_startup_or_code(self):
+        for key, value, error in (
+            ("copies", [], "copy map"),
+            ("copies", [[self.flash + 136, self.ram, 16]], "copy map"),
+            ("copies", [[self.flash + 128, self.ram + 8, 16]], "copy map"),
+            ("copies", [[self.flash + 128, self.ram, 8]], "copy map"),
+            ("zeros", [[self.ram + 8, self.ram + 48]], "zero map"),
+            ("zeros", [], "zero map"),
+            ("single", self.flash + 10, "instruction alignment"),
+            ("pair", self.ram, "executable"),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
+                mcu.audit(dict(self.doc, **{key: value}), self.blocks)
+        for offset, fmt, value, error in (
+            (68, "I", 7, "writable SRAM"), (124, "I", 5, "identity"),
+            (128, "Q", 296, "overlapping file"),
+            (136, "Q", self.ram + 4, "segment alignment"),
+            (144, "Q", self.flash + 120, "overlapping flash"),
+            (144, "Q", self.flash + 132, "startup alignment"),
+            (144, "Q", self.flash + 136, "copy map"),
+            (144, "Q", self.flash + 248, "outside flash"),
+            (152, "Q", 12, "startup alignment"), (160, "Q", 47, "startup alignment"),
+            (178, "B", 128, "stale threshold"), (186, "B", 133, "stale threshold"),
+            (176, "B", 0, "ADDI"),
+        ):
+            elf = bytearray.fromhex(self.doc["elf"])
+            struct.pack_into("<" + fmt, elf, offset, value)
+            with self.subTest(offset=offset, value=value), self.assertRaisesRegex(ValueError, error):
+                mcu.audit(dict(self.doc, elf=elf.hex()), self.blocks)
+
+    def test_physical_regions_and_state(self):
+        for key, value, error in (
+            ("sram", dict(self.doc["sram"], base=self.flash), "overlapping regions"),
+            ("flash", dict(self.doc["flash"], base=2**64 - 128), "region bounds"),
+            ("flash", dict(self.doc["flash"], budget=True), "budget"),
+            ("sram", dict(self.doc["sram"], budget=513), "region bounds"),
+            ("reuse", [self.ram, self.ram + 16], "writable zero-fill"),
+            ("reuse", self.doc["other"][0], "overlapping reservations"),
+            ("other", [], "incomplete"),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
+                mcu.audit(dict(self.doc, **{key: value}), self.blocks)
+        for monitor, error in ((None, "monitor reservation"),
+                               ([self.ram + 303, self.ram + 335], "overlapping reservations"),
+                               ([self.ram + 504, self.ram + 536], "outside RAM")):
+            self.on["monitor"] = monitor
+            with self.assertRaisesRegex(ValueError, error):
+                self.audit()
+
+    def test_matched_work_and_full_costs(self):
+        loads = self.audit()["loads"]
+        for policy, total in (("reference", 68), ("fixed", 60), ("adaptive", 66), ("veto", 72)):
+            off, on = (loads[mode]["runs"][policy] for mode in ("off", "on"))
+            self.assertEqual((off["alerts"], off["queue_peak"], off["startup"]), (3, 4, 12))
+            self.assertEqual((off["total"], on["minus_off"], on["minus_fixed"]), (total, 8, total - 60))
+            self.assertIsNone(on["peak_ram"])
+        run = self.on["runs"]["veto"]
+        cost = run["instructions"]
+        for change, error in ((dict(startup=0, other=44), "startup charge"),
+                              (dict(total=68), "instruction total"),
+                              (dict(recovery=0), "instruction total")):
+            run["instructions"] = dict(cost, **change)
+            with self.assertRaisesRegex(ValueError, error):
+                self.audit()
+        run["instructions"] = None
+        run["peak_ram"] = 337
+        on = self.audit()["loads"]["on"]
+        self.assertFalse(on["fits"])
+        veto = on["runs"]["veto"]
+        self.assertEqual(veto["remaining_at_peak"], -1)
+        for key in ("total", "startup", "minus_off", "minus_fixed"):
+            self.assertIsNone(veto[key])
+        run["arrivals"] = [1] * 8
+        with self.assertRaisesRegex(ValueError, "different arrivals"):
+            self.audit()
+        run["arrivals"] = self.on["runs"]["fixed"]["arrivals"]
+        run["calls"][-1]["commit"] *= 2
+        with self.assertRaisesRegex(ValueError, "committed effects"):
+            self.audit()
+
+    def test_mcu_cli(self):
+        cmd = [sys.executable, "-B", mcu.__file__]
+        sample = subprocess.run([*cmd, "--sample"], capture_output=True, timeout=35, check=True)
+        result = subprocess.run(cmd, input=sample.stdout, capture_output=True, timeout=35, check=True)
+        self.assertEqual(json.loads(result.stdout), self.audit())
+        self.doc["sram"]["budget"] = 320
+        result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
+        self.assertEqual(result.returncode, 1)
+        loads = json.loads(result.stdout)["loads"]
+        self.assertTrue(loads["off"]["fits"])
+        self.assertFalse(loads["on"]["fits"])
+        self.doc["copies"] = []
+        result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertIn(b"copy map", result.stderr)
 
 
 if __name__ == "__main__":

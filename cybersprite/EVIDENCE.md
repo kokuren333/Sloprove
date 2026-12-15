@@ -1,63 +1,86 @@
-# Audit RV64 stack depth and RAM headroom under changing load
+# Check RV64 alert count flash and SRAM budgets under changing monitor loads
 
-2026-12-15 · Reviewed the preliminary stack comparison, [research notes](../spec/RecompileResearch.md)
-and [RV64 block contract](../spec/RecompileRV64.md). Independently checked
-the following sources before editing the [offline audit](rv64/README.md#compare-stack-evidence-under-changing-load).
+2026-12-15 · Reviewed the preliminary MCU comparison, [research notes](../spec/RecompileResearch.md)
+and [RV64 contract](../spec/RecompileRV64.md). Independently checked these
+sources before editing the [MCU audit](rv64/README.md#audit-flash-and-sram-separately).
 
-- [Zephyr v4.2.0 setup_thread_stack](https://raw.githubusercontent.com/zephyrproject-rtos/zephyr/v4.2.0/kernel/thread.c)
-  lines 356–465 subtract reserved space, optionally fill the buffer with
-  0xaa, place a four-byte sentinel at its low end and round up the offset
-  for TLS and other top reservations. Separate physical space, low guard,
-  usable bytes and excluded top space. Our fixture uses its own 0xa5 guard.
-- [FreeRTOS Kernel V11.2.0 prvTaskCheckFreeStackSpace](https://raw.githubusercontent.com/FreeRTOS/FreeRTOS-Kernel/V11.2.0/tasks.c)
-  lines 5800–5812 scan fill bytes opposite the growth direction and divide
-  by sizeof(StackType_t). Zephyr describes placement while this helper
-  measures a prefix and loses partial words. Bound the scan to the supplied
-  buffer and retain single-byte precision. Neither detects every allocation.
-- [RISC-V psABI v1.0 §2.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
-  specifies downward growth and 128-bit stack alignment throughout standard
-  procedures. Check the starting top and sampled minimum for 16-byte
-  alignment. Samples cannot establish continuous alignment.
+- [GNU ld §3.6.8.2](https://sourceware.org/binutils/docs/ld/Output-Section-LMA.html)
+  uses `AT` for an exact load address and `AT>` for aligned placement
+  in a region. Its ROM example copies initialized data to its runtime
+  address and clears BSS. Charge the copy in both regions and include
+  holes in each region's span.
+- [riscv-rt 0.18.0 link.x.in](https://docs.rs/crate/riscv-rt/latest/source/link.x.in)
+  takes `__sidata` from `LOADADDR(.data)`, aligns the copy source and
+  data and BSS boundaries to architecture width, and checks stack size
+  across harts. GNU ld explains placement while this startup contract
+  depends on aligned boundaries. Require eight-byte copy and zero ranges
+  on RV64 and account for physical stacks independently. Neither reference
+  establishes guest startup costs, stack depth or correct initialization.
+- [ELF gABI 4.2 §7.1](https://gabi.xinuos.com/v42/elf/07-pheader.html)
+  leaves `p_paddr` unspecified for System V applications. Only the new
+  profile interprets it as flash storage for file bytes. Match each RW
+  source, destination and length and each zero-fill tail against a
+  separately supplied startup map. Keep the identity profiles unchanged.
 
-Keep the original ELF profile. The new profile checks disjoint linker
-intervals against individual writable zero-fill ranges and external RAM.
-Charge the entire span including guards and holes. Reject shrinking a
-reservation from a single high-water number. Compare the deeper of the
-fill scan and optional pointer observation while retaining both readings.
+Reject both ELF file length and the span between unrelated banks as
+footprint estimates. Partition writable zero-fill once across labeled
+state and stacks. Report monitor off and on separately, including any
+shortfall. A reported peak can rule out an otherwise fitting reservation.
+An absent peak stays unknown.
 
-## Checks and results
+## Checks and observations
 
-- `python3 -B cybersprite/smoke.py StackEvidenceChecks` passed 9 tests.
-  `python3 -B cybersprite/smoke.py` passed all 37. The documented
-  `--stack-sample` pipeline exited 0 using the local Lean probe. Controls
-  rejected stale bytes, overlaps, incomplete maps, bad guards, word units,
-  invalid pointers, unmatched arrivals, missing costs and a peak below
-  reservations. The same eight calls also drained queues peaking at 1 and 8.
-- On the synthetic changing queue peaking at 4, fixed showed 768 bytes
-  of depth and 3328 unchanged out of 4096 usable. Adaptive had the same
-  fill depth and a 1024-byte pointer depth. Its extra 256 bytes left
-  3072 usable by observation. A separate untouched buffer showed zero
-  fill depth even with a pointer 2048 bytes below the top.
-- The 16-byte guard raised the physical stack to 4112. Monitor off and
-  on reserved 4144 and 4192 bytes including layout gaps, leaving 80 and
-  32 of 4224. The on layout passed at 4192 and failed at 4191. Peak RAM
-  stayed unknown. Monitoring added 32 observed stack bytes and eight
-  instructions per path by construction. Off totals were 56 reference,
-  48 fixed compact, 54 adaptive and 60 with veto. **Adaptive lost six
-  instructions to fixed and veto lost twelve** in both modes.
+- `python3 -B cybersprite/smoke.py MCUEvidenceChecks` passed 7 tests.
+  `python3 -B cybersprite/smoke.py` passed all 44. The documented MCU
+  sample pipeline exited 0. The local Lean probe supplied
+  `930570003325b500` and `13257500`. Tests rejected stale bytes in
+  either block, bad alignment, incorrect copy and zero maps, overlapping
+  ranges, mismatched arrivals, inconsistent costs and double publication.
+- The 320-byte fixture ELF charged 128 RX plus 16 initialized bytes
+  in flash. SRAM charged 16 initialized, 32 zeroed (16 reuse, 16 other)
+  and a 256-byte physical stack. The monitor added 32 bytes.
+  **At 320 SRAM bytes, off fit with 16 spare and on failed by 16.**
+  The CLI returned both decisions and exit 1. At 336 both fit. At 143
+  flash bytes both failed. Separate placement holes raised flash to 152
+  and monitored SRAM to 352. A 337-byte peak vetoed a 336-byte budget.
+- Local Clang lacked an RV64 target. Used LLD 23.1.1 directly with
+  `-m elf64lriscv`, the three Lean words as linker literals, two
+  PT_LOADs and `.data` in SRAM with `AT>FLASH`. A 32-byte property
+  note after BSS made the RW file and memory sizes both 80. The startup
+  map expecting 16 copied and 32 cleared failed. Moving the note to RX
+  kept 128 bytes of text and required 176 flash bytes. Reducing the
+  synthetic text padding by 32 brought flash to 144. Both latter ELF
+  files were 9160 bytes. The smoke test replays these segment layouts
+  without a linker or saved binary.
+- All eight synthetic runs drained the same changing queue peaking at
+  four and committed three alerts each. Including 12 assigned startup
+  instructions, off totals were 68 reference, 60 fixed compact, 66
+  adaptive and 72 veto. Monitoring added eight per run. **Adaptive lost
+  six to fixed and veto lost twelve** in both modes. These charges and
+  stack observations are fixtures. No peak RAM measurement, boot, timing,
+  model trial or net gain. Lean covers only the restricted block contract.
+  The full repository gate is external.
 
-These are arithmetic fixtures. The supplied runtime report at `f014821`
-lists a 4096-byte stack within 11840 reserved console bytes. That build
-is absent here. Its stack use remains unknown. No guest run, model trial,
-worst-case bound, MCU fit, timing claim or full repository gate. The
-external gate remains pending. Lean covers the restricted blocks only.
+**Runtime handoff.** Export the offline COUNT_LT 7 ELF and independent
+linker copy and zero ranges, including any property note placement.
+Capture startup, monitor and recovery charges through shutdown and
+per-run SRAM peaks on the same bursts. Compare with a dedicated fixed
+compact image as well as the shared binary. The supplied runtime report
+at `e3be89e` still lists 541952 adaptive versus 532362 fixed compact for
+the monitor lifecycle. That revision was unavailable here. No new
+proven transform is needed for this audit.
 
-**Runtime handoff.** Supply linker intervals and matching snapshots for
-the same offline COUNT_LT 7 ELF. Identify guard space within the physical
-budget, sample minimum SP through dispatch and veto recovery, and replay
-the same bursts with monitoring off and on. Include probe overhead in
-cold-through-shutdown totals. Report per-run peak RAM separately. No new
-transform requested.
+## Earlier RV64 stack audit
+
+2026-12-15 · [Zephyr v4.2.0](https://raw.githubusercontent.com/zephyrproject-rtos/zephyr/v4.2.0/kernel/thread.c),
+[FreeRTOS V11.2.0](https://raw.githubusercontent.com/FreeRTOS/FreeRTOS-Kernel/V11.2.0/tasks.c)
+and [RISC-V psABI v1.0](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
+guided physical guards, byte fill scans and 16-byte SP alignment.
+All 37 tests passed. The synthetic adaptive minimum SP showed 1024
+bytes of depth against 768 by fill alone. The 4112-byte stack stayed
+fully charged. Off and on used 4144 and 4192 bytes including gaps.
+An untouched fill missed a 2048-byte excursion. Peak RAM and actual
+runtime snapshots through dispatch and recovery remain open.
 
 ## Earlier RV64 ELF audit
 

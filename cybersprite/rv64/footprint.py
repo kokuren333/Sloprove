@@ -30,36 +30,37 @@ def unsigned(value, name):
     return value
 
 
-def inspect(elf, pair, single, budget, blocks, *, with_ranges=False):
-    """Measure one contiguous RAM reservation without materializing the image."""
+def elf_bytes(raw):
+    rv.require(type(raw) is str and len(raw) <= 2 * MAX_ELF, "ELF hex length")
+    elf = bytes.fromhex(raw)
+    rv.require(elf.hex() == raw, "ELF hex encoding")
+    return elf
+
+
+def load_segments(elf, pair, single, blocks, *, identity=True):
+    """Check the shared ELF structure and locate both emitted blocks by VMA."""
     rv.require(HEADER.size <= len(elf) <= MAX_ELF, "ELF size")
     ident, kind, machine, ver, entry, table, _, flags, size, stride, count, *_ = HEADER.unpack_from(elf)
     rv.require((ident, kind, machine, ver, flags) == (IDENT, 2, 243, 1, 0), "RV64 ELF header")
     rv.require(size == HEADER.size and stride == PROGRAM.size and 1 <= count <= 32
                and table >= size and table % 8 == 0 and table + count * stride <= len(elf),
                "program header table")
-    base = end = None
-    initialized = zero = 0
-    writable = []
+    end = 0
+    segments = []
     executable = []
     for i in range(count):
         tag, perms, offset, addr, phys, data, memory, align = PROGRAM.unpack_from(elf, table + i * stride)
         # Non-loading metadata only, including GNU_STACK and RISC-V attributes.
         if tag in (0, 4, 6, 0x6474E551, 0x70000003):
             continue
-        rv.require(tag == 1 and perms <= 7 and addr == phys, "unsupported segment")
+        rv.require(tag == 1 and perms <= 7 and (not identity or addr == phys), "unsupported segment")
         rv.require(data <= memory and memory > 0 and offset + data <= len(elf)
                    and addr + memory <= 1 << 64, "segment bounds")
         rv.require(align in (0, 1) or (align & (align - 1) == 0 and (addr - offset) % align == 0),
                    "segment alignment")
-        rv.require(end is None or addr >= end, "overlapping or unordered loads")
-        if base is None:
-            base = addr
+        rv.require(addr >= end, "overlapping or unordered loads")
         end = addr + memory
-        initialized += data
-        zero += memory - data
-        if perms & 2 and memory > data:
-            writable.append([addr + data, addr + memory])
+        segments.append((perms, offset, addr, phys, data, memory))
         if perms & 1:
             executable.append((addr, addr + data, offset))
 
@@ -78,6 +79,21 @@ def inspect(elf, pair, single, budget, blocks, *, with_ranges=False):
         rv.decode(code)
         rv.require(code == expected, "different Lean bytes")
         offsets.append(offset)
+    return segments, offsets
+
+
+def inspect(elf, pair, single, budget, blocks, *, with_ranges=False):
+    """Measure one contiguous RAM reservation without materializing the image."""
+    segments, offsets = load_segments(elf, pair, single, blocks)
+    base = segments[0][2]
+    initialized = zero = 0
+    writable = []
+    for perms, _, addr, _, data, memory in segments:
+        end = addr + memory
+        initialized += data
+        zero += memory - data
+        if perms & 2 and memory > data:
+            writable.append([addr + data, end])
     span = end - base
     rv.require(span <= unsigned(budget, "RAM budget"), "resident budget")
     layout = dict(elf_bytes=len(elf), base=base, initialized=initialized, zero_fill=zero,
@@ -165,7 +181,8 @@ def queue_peak(arrivals, count):
     return peak
 
 
-def check_run(run, policy, blocks, inputs, monitored, stack_bytes, reserved, budget, stacks=None):
+def check_run(run, policy, blocks, inputs, monitored, stack_bytes, reserved, budget, stacks=None,
+              *, mcu_profile=False):
     evidence = "stack_used" if stacks is None else "arrivals snapshots"
     rv.fields(run, "calls peak_ram instructions " + evidence)
     calls = run["calls"]
@@ -195,10 +212,13 @@ def check_run(run, policy, blocks, inputs, monitored, stack_bytes, reserved, bud
     cost = run["instructions"]
     total = None
     if cost is not None:
-        rv.fields(cost, "total " + " ".join(CHARGES))
+        charges = CHARGES + ("startup",) if mcu_profile else CHARGES
+        rv.fields(cost, "total " + " ".join(charges))
         total = unsigned(cost["total"], "total")
-        rv.require(body + sum(unsigned(cost[k], k) for k in CHARGES) == total, "instruction total")
+        rv.require(body + sum(unsigned(cost[k], k) for k in charges) == total, "instruction total")
         rv.require(monitored == (cost["monitor"] > 0), "monitor charge")
+        if mcu_profile:
+            rv.require(cost["startup"] > 0, "startup charge")
     result = dict(alerts=alerts, body=body, total=total, peak_ram=peak,
                   remaining_at_peak=None if peak is None else budget - peak)
     if stacks is None:
@@ -206,12 +226,14 @@ def check_run(run, policy, blocks, inputs, monitored, stack_bytes, reserved, bud
         rv.require(used is None or rv.integer(used, 0, stack_bytes), "stack high water")
         result["stack_used"] = used
     else:
-        rv.require(cost is not None, "missing instruction costs")
+        rv.require(mcu_profile or cost is not None, "missing instruction costs")
         snapshots = run["snapshots"]
         rv.require(type(snapshots) is list and len(snapshots) == len(stacks), "snapshot count")
         result["stacks"] = [stack_observation(s, obs) for s, obs in zip(stacks, snapshots)]
         result["queue_peak"] = queue_peak(run["arrivals"], len(calls))
-        result["monitor"] = cost["monitor"]
+        result["monitor"] = None if cost is None else cost["monitor"]
+        if mcu_profile:
+            result["startup"] = None if cost is None else cost["startup"]
     return result
 
 
@@ -227,19 +249,14 @@ def audit(doc, blocks):
     rv.fields(doc, "format elf pair single budget loads" + (" unit stacks" if detailed else ""))
     if detailed:
         rv.require(doc["unit"] == "bytes", "stack unit")
-    raw = doc["elf"]
-    rv.require(type(raw) is str and len(raw) <= 2 * MAX_ELF, "ELF hex length")
-    elf = bytes.fromhex(raw)
-    rv.require(elf.hex() == raw, "ELF hex encoding")
+    elf = elf_bytes(doc["elf"])
     budget = doc["budget"]
     layout = inspect(elf, doc["pair"], doc["single"], budget, blocks, with_ranges=detailed)
     result = dict(layout=layout, loads=None)
     if not detailed and doc["loads"] is None:
         return result
     rv.fields(doc["loads"], "off on")
-    result["loads"] = {}
-    inputs = None
-    arrivals = None
+    reservations = {}
     for mode in ("off", "on"):
         load = doc["loads"][mode]
         if detailed:
@@ -253,14 +270,26 @@ def audit(doc, blocks):
             stack = inside + extra
             reserved = layout["resident"] + extra + unsigned(load["other_extra"], "extra RAM")
             rv.require(reserved <= budget, mode + " reservation exceeds budget")
+        reservations[mode] = dict(stack_reserved=stack, reserved=reserved, remaining=budget - reserved)
+    result["loads"] = compare_runs(doc["loads"], reservations, blocks, budget, doc.get("stacks"))
+    return result
+
+
+def compare_runs(loads, reservations, blocks, budget, stacks, *, mcu_profile=False):
+    """Match all eight runs, after each profile has checked its own memory map."""
+    result = {}
+    inputs = arrivals = None
+    for mode in ("off", "on"):
+        load, memory = loads[mode], reservations[mode]
         rv.fields(load["runs"], " ".join(POLICIES))
         runs = {}
         for policy in POLICIES:
             run = load["runs"][policy]
             try:
                 runs[policy] = check_run(run, policy, blocks, inputs, mode == "on",
-                                         stack, reserved, budget, doc.get("stacks"))
-                if detailed:
+                                         memory["stack_reserved"], memory["reserved"], budget,
+                                         stacks, mcu_profile=mcu_profile)
+                if stacks is not None:
                     if arrivals is None:
                         arrivals = run["arrivals"]
                     rv.expect(run["arrivals"], arrivals, "different arrivals")
@@ -271,18 +300,17 @@ def audit(doc, blocks):
         for policy, run in runs.items():
             run["minus_fixed"] = delta(run, runs["fixed"])
             if mode == "on":
-                before = doc["loads"]["off"]["runs"][policy]["calls"]
+                before = loads["off"]["runs"][policy]["calls"]
                 after = load["runs"][policy]["calls"]
                 rv.require(before == after, policy + " changed with monitor")
-                off = result["loads"]["off"]["runs"][policy]
+                off = result["off"]["runs"][policy]
                 run["minus_off"] = delta(run, off)
-            if detailed:
+            if stacks is not None:
                 for i, obs in enumerate(run["stacks"]):
                     obs["minus_fixed"] = obs["observed"] - runs["fixed"]["stacks"][i]["observed"]
                     if mode == "on":
                         obs["minus_off"] = obs["observed"] - off["stacks"][i]["observed"]
-        result["loads"][mode] = dict(calls=len(inputs), stack_reserved=stack,
-                                     reserved=reserved, remaining=budget - reserved, runs=runs)
+        result[mode] = dict(memory, calls=len(inputs), runs=runs)
     return result
 
 
@@ -346,6 +374,12 @@ def stack_sample(blocks):
     return doc
 
 
+def read_input():
+    raw = sys.stdin.buffer.read(MAX_INPUT + 1)
+    rv.require(len(raw) <= MAX_INPUT, "document exceeds 2 MiB")
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=rv.unique)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     examples = parser.add_mutually_exclusive_group()
@@ -356,9 +390,7 @@ def main():
     args = parser.parse_args()
     try:
         if not args.example:
-            raw = sys.stdin.buffer.read(MAX_INPUT + 1)
-            rv.require(len(raw) <= MAX_INPUT, "document exceeds 2 MiB")
-            doc = json.loads(raw.decode("utf-8"), object_pairs_hook=rv.unique)
+            doc = read_input()
         blocks = rv.lean_blocks()
         if args.example:
             doc = args.example(blocks)
