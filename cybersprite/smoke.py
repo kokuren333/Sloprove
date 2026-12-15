@@ -12,6 +12,7 @@ import zlib
 
 import bridge
 import export
+from rv64 import compare as rv
 
 
 # Transparent white, red, green and blue. Preserve the RGB under alpha zero.
@@ -362,6 +363,129 @@ class Checks(unittest.TestCase):
             result = launch("--png", "-", "--html", data=data)
             self.assertEqual(result.returncode, 2)
             self.assertIn(reason, result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+
+class ThresholdChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blocks = rv.lean_blocks()
+
+    def test_lean_bytes_and_registers(self):
+        pair, single = self.blocks
+        self.assertEqual(pair.hex(), "930570003325b500")
+        self.assertEqual(single.hex(), "13257500")
+        for x, y in ((-2147483648, 1), (-1, 1), (6, 1), (7, 0), (8, 0), (2147483647, 0)):
+            for t in (0, 7, 100, (1 << 64) - 1):
+                self.assertEqual(rv.completion(pair, x, t), [pair.hex(), 2, y, 7])
+                self.assertEqual(rv.completion(single, x, t), [single.hex(), 1, y, t])
+        for code in self.blocks:
+            for bit in range(8 * len(code)):
+                bad = bytearray(code)
+                bad[bit // 8] ^= 1 << (bit % 8)
+                with self.assertRaises(ValueError):
+                    rv.decode(bad)
+            for bad in (code[:-1], code + b"\0", code[::-1]):
+                with self.assertRaises(ValueError):
+                    rv.decode(bad)
+        for stale in ("930580003325b500", "13258500"):
+            with self.assertRaisesRegex(ValueError, "stale threshold"):
+                rv.decode(bytes.fromhex(stale))
+
+    def test_refusal_and_fallback(self):
+        # x=7 distinguishes the stale cutoff 8. A live a1 must become 7.
+        pair, single = (b.hex() for b in self.blocks)
+        for live, fuel, reserve, offer in (
+            (True, 2, 3, single), (False, 1, 3, single), (False, 2, 1, single),
+            (False, 2, 2, single), (False, 2, 3, "13258500"),
+            (False, 2, 3, "unknown"), (False, 2, 3, single[:-2]),
+        ):
+            with self.subTest(policy=(live, fuel, reserve, offer)):
+                admitted = fuel == 2 and reserve >= 2
+                row = {"id": 0, "in": [7, 100, live, fuel, reserve], "offer": None,
+                       "hit": False, "veto": False, "done": [[pair, 2, 0, 7]] if admitted else [],
+                       "commit": [[pair, 0, 7]] if admitted else []}
+                trial = dict(row, offer=offer)
+                doc = dict(format=rv.FORMAT, source=pair, base=dict(calls=[row], cost=None),
+                           trial=dict(calls=[trial], cost=None))
+                self.assertEqual(rv.compare(doc, self.blocks)["commits"], int(admitted))
+                trial.update(done=[[single, 1, 0, 100]], commit=[[single, 0, 100]])
+                with self.assertRaisesRegex(ValueError, "completed blocks"):
+                    rv.compare(doc, self.blocks)
+
+    def test_trace_divergence(self):
+        pair, single = (b.hex() for b in self.blocks)
+        for index, key, bad in (
+            (0, "id", False), (0, "in", [-1, 100, False, 2, 3]),
+            (1, "in", [4294967295, 100, False, 2, 3]), (1, "hit", True),
+            (1, "done", []), (1, "done", [[single, 1, 1, 7]]),
+            (1, "done", [[single, 2, 1, 100]]), (1, "done", [[single, 1, True, 100]]),
+            (3, "done", [["13258500", 1, 0, 100]]), (6, "offer", "13258500"),
+            (7, "done", [[single, 1, 0, 100]]), (7, "commit", []),
+            (7, "commit", [[single, 0, 100]]), (7, "commit", [[pair, 0, 7]] * 2),
+            (7, "done", [[single, 1, 0, 100], [pair, 2, 1, 7]]),
+        ):
+            doc = rv.sample(self.blocks)
+            doc["trial"]["calls"][index][key] = bad
+            with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, f"call {index} "):
+                rv.compare(doc, self.blocks)
+        doc = rv.sample(self.blocks)
+        doc["source"] = "930580003325b500"
+        with self.assertRaisesRegex(ValueError, "source"):
+            rv.compare(doc, self.blocks)
+
+    def test_full_path_accounting(self):
+        # Synthetic counters only. Vary overhead across the six-instruction margin.
+        doc = rv.sample(self.blocks)
+        cost = dict(image=64, peak_ram=96, pair=56, single=None, total=116,
+                    dispatch=8, check=2, recovery=0, reuse=0, other=90)
+        doc["base"]["cost"] = cost
+        with self.assertRaisesRegex(ValueError, "both cost"):
+            rv.compare(doc, self.blocks)
+        for extra in (5, 6, 7):
+            trial = dict(cost, image=68, peak_ram=112, single=64, total=110 + extra,
+                         recovery=2, reuse=2, check=extra - 2)
+            doc["trial"]["cost"] = trial
+            self.assertEqual(rv.compare(doc, self.blocks)["reported_savings"],
+                             dict(total=6 - extra, image=-4, peak_ram=-16))
+        for key, bad in (("total", 116), ("pair", 54), ("single", 60), ("single", 68),
+                         ("peak_ram", 67), ("check", -1), ("reuse", 2.0)):
+            doc["trial"]["cost"] = dict(trial, **{key: bad})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                rv.compare(doc, self.blocks)
+
+    def test_trace_limits_and_reuse_after_veto(self):
+        doc = rv.sample(self.blocks)
+        for path in (doc["base"], doc["trial"]):
+            rows = path["calls"]
+            # Repeat the prior input immediately after the veto, then reuse it.
+            path["calls"] = rows + [dict(rows[5], id=i, hit=path is doc["trial"] and i > 8)
+                                    for i in range(8, 512)]
+        raw = json.dumps(doc, separators=(",", ":")).encode()
+        bounded = rv.parse(raw.ljust(256 * 1024))
+        self.assertEqual(rv.compare(bounded, self.blocks)["hits"], 505)
+        bounded["trial"]["calls"][8]["hit"] = True
+        with self.assertRaisesRegex(ValueError, "call 8 reuse"):
+            rv.compare(bounded, self.blocks)
+        for path in (doc["base"], doc["trial"]):
+            path["calls"].append(dict(path["calls"][-1], id=512))
+        with self.assertRaisesRegex(ValueError, "call count"):
+            rv.compare(doc, self.blocks)
+
+    def test_comparison_cli(self):
+        cmd = [sys.executable, "-B", rv.__file__]
+        sample = subprocess.run([*cmd, "--sample"], capture_output=True, timeout=35, check=True)
+        result = subprocess.run(cmd, input=sample.stdout, capture_output=True, timeout=35)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "calls": 8, "commits": 8, "hits": 2, "rollbacks": 1,
+            "body_instructions": [16, 10], "overhead_at_break_even": 6,
+            "reported_savings": None,
+        })
+        for raw in (b'{"base":0,"base":1}', b" " * (rv.MAX_BYTES + 1),
+                    sample.stdout.replace(b'"hit":true', b'"hit":false', 1)):
+            result = subprocess.run(cmd, input=raw, capture_output=True, timeout=35)
+            self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, b"")
 
 

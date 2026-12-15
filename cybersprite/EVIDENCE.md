@@ -1,58 +1,70 @@
-# Restore indexed PNG from strict GBA tile JSON and check byte recovery
+# Check Lean RV64 threshold bytes and compare paired runtime traces
 
-2026-12-15 · Reviewed the preliminary comparison, then checked these
-primary sources before editing the [bridge](bridge.py).
+2026-12-15 · Reviewed the preliminary comparison and the local
+[RV64 contract](../spec/RecompileRV64.md) before editing. Rechecked
+these primary sources for the [offline comparator](rv64/README.md).
 
-- [CyberSprite 6c7417e, encode_png](https://github.com/kokuren333/CyberSprite/blob/6c7417e/src/cybersprite/formats/png.py#L41-L67)
-  accepts 1–256 entries covering all indices in a 2D uint8 grid. It writes
-  depth 8, type 3, ordered PLTE, trimmed tRNS and filter-zero rows in
-  one stored or level-9 IDAT. Reuse the stored writer for reconstruction.
-  Compressed bytes can differ. The JSON belongs to this bridge.
-- [Nintendo AGB Programming Manual v1.1, §§7.1–7.3](https://device.report/m/992fdfb85cddf170aad00db0129cce1bc49acbe216c078aa4f0073ffb8791afc.pdf#page=73)
-  assigns OBJ transparency to color zero and RGB to bits 0–14.
-  [PNG Third Edition, §11.2.2 PLTE](https://www.w3.org/TR/png-3/#11PLTE)
-  permits repeated and unused entries but forbids indices outside the
-  declared table. Preserve even the RGB under alpha zero, enforce both
-  nibbles against the actual entry count and require bit 15 clear for
-  byte recovery. This last rule is a serialization choice.
-- [Python 3.13 json decoder](https://docs.python.org/3.13/library/json.html#repeated-names-within-an-object)
-  keeps only the last value for repeated keys by default. Use
-  `object_pairs_hook` to reject duplicates before validating the seven
-  fields, including integer types for the four numeric fields.
+- [RISC-V Opcodes rv_i](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv_i)
+  gives ADDI and SLTI opcode 0x13 with funct3 0 and 2. SLT requires
+  0x33, funct3 2 and funct7 0. Decode the little-endian fields and
+  check every register. The table permits many operands outside this
+  contract. [ISA 20260120 §§1.1.4.1–2](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+  defines the signed immediate and signed comparisons. Check negative
+  inputs and both destination registers independently of Lean.
+- [QEMU TCG plugins, Instructions](https://www.qemu.org/docs/master/devel/tcg-plugins.html)
+  describes callbacks before execution and suggests observing the next
+  instruction to confirm completion. Static decoding constrains what
+  could run. A dispatch count still leaves completion and publication
+  unknown. Require ordered fallthrough observations and a separate
+  commit list. Reject result-only comparison because a vetoed attempt
+  and its retry agree on a0 even when both publish.
 
 ## Decision and local results
 
-The original decoder produced the same star after appending a tile byte
-or replacing palette word zero with `0x8000`, tested separately.
-[JSON import](README.md#recover-indexed-png-from-gba-json) now checks
-the 32 KiB input, schema and packed data before decoding. It repacks
-the restored PNG and compares the entire tile record before output.
-Reject masking, padding and deduplication because each can hide byte
-changes even when displayed pixels agree.
+Use the existing Mask compiler, VM encoding and lift, then RV64 emission
+and recompilation with original fuel 2. Reserve three body instructions
+before a trial so a late veto can retry the pair. The one-slot policy
+clears on veto. These are offline trace conventions inspired by
+[Hosted](../spec/RecompileHosted.md) and [Reuse](../spec/RecompileReuse.md).
+Their Neural proofs do not cover these traces.
 
-`python3 -B cybersprite/smoke.py` exited 0 with 11 baseline tests
-and 15 after the change.
+- `LEAN_PATH=.lake/build/lib/lean lean -DwarningAsError=true --run cybersprite/rv64/Threshold.lean`
+  exited 0 with Lean 4.36.0. The emitted pair `930570003325b500` and
+  single `13257500` used two and one instructions. At i32 extrema,
+  −1, 6, 7 and 8 both matched VM results, with a1 respectively 7
+  and 100. Live scratch retained the pair. A valid rewrite for cutoff 8
+  returned 1 at x = 7 where the requested rewrite returned 0.
+- `python3 -B cybersprite/smoke.py` exited 0 with 15 tests before
+  and 21 after. All 96 individual bit flips failed decoding. Tests
+  covered low fuel, retry reserve, malformed and unknown offers,
+  stale source and reuse, wrong scratch, missing retry, duplicate
+  publication and layout errors. A 512-call trace padded to 262144
+  bytes passed. One extra call or byte failed.
+- The [sample pipeline](rv64/README.md) exited 0. Eight paired calls,
+  two hits and one injected veto yielded eight commits and 16 versus
+  10 body instructions. Six additional overhead instructions break
+  even. Synthetic counter tests at five, six and seven extra gave
+  +1, 0 and −1 instructions saved. Keeping both blocks needs at least
+  12 aligned bytes against 8 for a pair alone.
 
-- All 256 GBA sheet sizes passed PNG → JSON → PNG → JSON with identical
-  compact JSON. Independent fixture bytes, PLTE, tRNS, scanlines, both
-  preview downloads and the embedded PNG matched. All 16 palette lengths
-  preserved every entry. Setting bit 15 in each position was refused.
-- Rejected short and long tiles, out-of-range low and high nibbles,
-  malformed palettes and hex, missing, repeated and extra keys, incorrect
-  metadata and invalid documents. A 32,768-byte padded input passed.
-  At 32,769 bytes the CLI exited 2 with empty stdout.
-- The [sample pipeline](README.md#recover-indexed-png-from-gba-json)
-  ran locally. The CLI recovered the exact stored star PNG, JSON and
-  HTML. Import rejected GBC JSON and the 24×24 star in single-OBJ mode.
+No guest boot, runtime instrumentation, actual peak RAM, full-path gain,
+model run or full verification gate here. CLI, counter integrity and
+rollback are outside the block proof. The full gate is external.
 
-One synthetic pattern per size. Tests cover this adapter and serialized
-assets only. No external writer, project import, browser, hardware, Lean
-proof or full gate ran here. Verification before commit is external.
+**Runtime lane recommendation** — emit the paired trace from cold,
+network-free runs with actual post-block registers, one veto at x = 7,
+publication provenance, linker offsets, RAM high-water mark and
+independent instruction totals. Compare identical inputs with reuse
+offered on consecutive calls. No new transform is required.
 
-**Research lane recommendation** — prove that decoding then repacking
-one little-endian RGB555 word recovers both bytes iff bit 15 is clear,
-including palette slot zero. Pair this with the earlier address proof
-request. No new production transform is needed.
+## Earlier indexed PNG recovery
+
+2026-12-15 · The [GBA JSON bridge](README.md#recover-indexed-png-from-gba-json)
+preserves ordered palette entries and rejects duplicate keys, invalid
+indices and bit 15. All 256 sheet sizes and 16 palette lengths passed
+byte recovery. The 32768-byte limit held and CLI failures left stdout
+empty. The earlier proof request covered little-endian RGB555 recovery
+iff bit 15 is clear, including slot zero.
 
 ## Earlier GBA sprite dimensions
 
