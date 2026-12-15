@@ -55,6 +55,7 @@ import AxiomProofs.RecompilePareto
 import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
+import AxiomProofs.RecompileRV64Link
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileSweep
 import AxiomProofs.RecompileWasm

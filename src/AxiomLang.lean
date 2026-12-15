@@ -16,6 +16,7 @@ import AxiomLang.RecompilePareto
 import AxiomLang.RecompilePrefix
 import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
+import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm

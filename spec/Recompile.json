@@ -1,10 +1,17 @@
 {
-  "milestone": "Bound hosted Neural preflight on all calls and preserve full dispatch receipts with one reference decode",
-  "commit_title": "Verify single-decode hosted preflight and tight replay bounds",
+  "milestone": "Decide RV64I mask shortening from caller bytes and prove minimum linked size for two prefix forms",
+  "commit_title": "Verify RV64 mask linking with exact scratch checks and fuel preservation",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "rv64_link_validity": "AxiomProofs.Recompile.RV64.Link.validity",
+    "rv64_link_fallthrough": "AxiomProofs.Recompile.RV64.Link.fallthrough",
+    "rv64_link_joined": "AxiomProofs.Recompile.RV64.Link.joined",
+    "rv64_link_inspect_iff": "AxiomProofs.Recompile.RV64.Link.inspect_iff",
+    "rv64_link_iff": "AxiomProofs.Recompile.RV64.Link.link_iff",
+    "rv64_link_accepted_iff": "AxiomProofs.Recompile.RV64.Link.accepted_iff",
+    "rv64_link_optimal": "AxiomProofs.Recompile.RV64.Link.link_optimal",
     "preflight_parse_spec": "AxiomProofs.Recompile.Hosted.Preflight.parse_spec",
     "preflight_scan_eq": "AxiomProofs.Recompile.Hosted.Preflight.scan_eq",
     "preflight_scan_bound": "AxiomProofs.Recompile.Hosted.Preflight.scan_bound",
@@ -212,6 +219,17 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "rv64_link_bounds": {
+    "scope": "Fixed accepted mask, continuation of B bytes, continuation fuel and original form. Compare only pair and single for the same mask with the unchanged continuation.",
+    "metric": "uncompressed linked bytes",
+    "pair_independent_or_original_single": {"U": "B+4", "L": "B+4", "gap": 0, "witness": "single"},
+    "pair_dependent": {"U": "B+8", "L": "B+8", "gap": 0, "witness": "pair"},
+    "status": "Proved optimum within these two forms. Scratch independence is decided exactly for the supported continuations.",
+    "search_budget": "One bounded lift, at most four caller runs of up to eight words each. No external search.",
+    "evidence": ["rv64_link_inspect_iff", "rv64_link_optimal", "rv64_exec_charge"],
+    "reproduce": "targeted_checks.passed and RecompileRV64Link.md",
+    "unknown": ["arbitrary prefix minimum", "fewest probes", "latency", "peak memory", "energy", "area"]
+  },
   "preflight_bounds": {
     "scope": "Least uniform ceilings for fixed Preflight.run over all policies, integer inputs, jobs, journals and vetoes, including all refusals.",
     "decoder": {"metric": "decodeInstr attempts", "U": 21, "L": 21, "gap": 0},
@@ -387,6 +405,13 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_link": {
+      "entry": "Recompile.RV64.Link.link",
+      "inputs": "Owned canonical RV64 mask, signed i32 in a0, arbitrary a1, separate 0 through 32 byte suffix of complete RV64.step words. Screen at 33 bytes.",
+      "observation": "Fresh aligned fallthrough at relocated end. Both registers and spare fuel. No absolute PC, timing, intermediate observations, asynchronous traps or deployment.",
+      "budget": "Require original prefix cost plus n enough for the full suffix. Assign selected prefix cost plus n. Reject invalid inputs without execution authority.",
+      "evidence": ["rv64_link_validity", "rv64_link_fallthrough", "rv64_link_joined", "rv64_link_iff", "rv64_link_accepted_iff"]
+    },
     "preflight": {
       "entry": "Recompile.Hosted.Preflight.run",
       "inputs": "Hosted policy and jobs. Screen at 257 bits before parsing reference or comparing proposal. At most 256 accepted per stream.",
@@ -531,6 +556,11 @@
     }
   },
   "measurements": [
+    {
+      "fixture": "RecompileRV64Link.md, QEMU 10.2.1 virt, 6 cutoffs x 6 continuations x 5 inputs x 3 scratch values",
+      "bounded_cases": 1080, "passed": 1080, "forced_single_controls": 270, "different_register_pairs": 165, "different_a0": 85,
+      "images": 36, "baseline_bytes": 720, "conservative_bytes": 672, "linked_bytes": 648
+    },
     {"fixture": "RecompilePreflight.md, Node v26.13.1, 9 pairs, 5 inputs, 7 caps, both veto outcomes", "bounded_cases": 630, "passed": 630, "refused": 332, "reference": 14, "committed": 142, "retried": 142, "baseline_decoder_attempts_model": 34842, "decoder_attempts": 9744, "simulated_steps": 10654, "binary32_control": [27.999998092651367,28]},
     {"fixture": "RecompileRV64.md, QEMU 10.2.1 virt, 128 cutoffs x 5 signed i32 inputs x 2 forms", "bounded_cases": 1280, "passed": 1280, "a1_differences": 640, "signedness_controls": 3, "lift_refusals": 11, "pair_bytes_total": 1024, "single_bytes_total": 512},
     {"fixture": "RecompileWasmPrint.md, Node v26.13.1, two chain directions, six signed pairs", "bounded_cases": 484, "passed": 484, "engine_valid": 476, "local_success": 474, "grid_cases": 472, "grid_original_cells": 655582, "grid_accumulator_cells": 29962, "extra_controls": 12},
@@ -557,6 +587,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Link",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Link.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Link.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Link.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileRV64Link.lean | python3 -c \"$(sed -n '/^mask = /,/^cases = /p' spec/RecompileRV64.md | sed '$d'; sed -n '/^```python$/,/^```$/p' spec/RecompileRV64Link.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePreflight",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePreflight.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePreflight.lean",
@@ -641,9 +676,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Hosted preflight ceilings meet and independent replay passed. Switch to RV64 caller obligations before runtime placement. Retain hosted and Wasm incumbents.",
+  "switch": "The two RV64 prefix bounds meet with a checked caller and independent replay. Switch to offline harness evaluation using Pareto selection. Retain hosted and Wasm incumbents.",
   "next": [
-    "Validate scratch use and fallthrough through a bounded RV64 continuation, including a caller that observes a1.",
+    "Check ordered partitioning of validated frontiers on synthetic review alternatives. Test lost tradeoffs when retaining only local winners.",
     "Before any harness adoption, measure actual tokens, latency, rare-case quality and lifetime costs on representative workloads.",
     "Revisit hosted adoption only with whole-call measurements including validation, fallback and late veto frequency."
   ]
