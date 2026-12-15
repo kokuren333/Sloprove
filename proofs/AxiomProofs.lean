@@ -65,6 +65,7 @@ import AxiomProofs.RecompileRV64Link
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileReuse
 import AxiomProofs.RecompileSM83
+import AxiomProofs.RecompileSM83ADC
 import AxiomProofs.RecompileSweep
 import AxiomProofs.RecompileWasm
 import AxiomProofs.RecompileWasmDiagnostic

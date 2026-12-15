@@ -1,10 +1,26 @@
 {
-  "milestone": "SM83 ADD A,n8 lifting, verified flag specialization and unary Wasm replay",
-  "commit_title": "Verify SM83 immediate ADD and minimize four Wasm flag plans",
+  "milestone": "SM83 ADC A,n8 through typed IR, post-fetch accounting and binary Wasm replay",
+  "commit_title": "Verify SM83 immediate ADC and minimize signed Wasm offsets",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "adc_lift_iff": "AxiomProofs.Recompile.SM83.ADC.lift_iff",
+    "adc_compile_source": "AxiomProofs.Recompile.SM83.ADC.compile_source",
+    "adc_sum_eq": "AxiomProofs.Recompile.SM83.ADC.sum_eq",
+    "adc_execute": "AxiomProofs.Recompile.SM83.ADC.execute",
+    "adc_run_bits": "AxiomProofs.Recompile.SM83.ADC.run_bits",
+    "adc_add32_exact": "AxiomProofs.Recompile.SM83.ADC.add32_exact",
+    "adc_valid_iff": "AxiomProofs.Recompile.SM83.ADC.valid_iff",
+    "adc_baseline": "AxiomProofs.Recompile.SM83.ADC.baseline",
+    "adc_signed_correct": "AxiomProofs.Recompile.SM83.ADC.signed_correct",
+    "adc_post_fetch": "AxiomProofs.Recompile.SM83.ADC.post_fetch",
+    "adc_step_iff": "AxiomProofs.Recompile.SM83.ADC.step_iff",
+    "adc_recompile_iff": "AxiomProofs.Recompile.SM83.ADC.recompile_iff",
+    "adc_emit_size": "AxiomProofs.Recompile.SM83.ADC.emit_size",
+    "adc_frame_fits": "AxiomProofs.Recompile.SM83.ADC.frame_fits",
+    "adc_savings": "AxiomProofs.Recompile.SM83.ADC.savings",
+    "adc_minimum": "AxiomProofs.Recompile.SM83.ADC.minimum",
     "sm83_lift_iff": "AxiomProofs.Recompile.SM83.lift_iff",
     "sm83_compile_source": "AxiomProofs.Recompile.SM83.compile_source",
     "sm83_sum_eq": "AxiomProofs.Recompile.SM83.sum_eq",
@@ -305,6 +321,16 @@
     "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
+  },
+  "adc_bounds": {
+    "scope": "Fixed x, ADC.emit with accumulator offset k in [-8192,8191] and fixed unsigned flag thresholds. Lean AF equality for all byte A and both carries.",
+    "metric": "Standalone Wasm module bytes. b(0)=0, b(other in [-64,63])=3, b(rest)=4. s=x for x<128 and x-256 otherwise.",
+    "U": "76 + b(s) + b(x % 16) + b(x)", "L": "76 + b(s) + b(x % 16) + b(x)", "gap": 0,
+    "status": "Proved minimum among model-equivalent offsets. One byte saved over k=x iff x>=192.",
+    "search_budget": "One signed conversion. Analytic coverage of 16384 offsets per x. Execute baseline and selected only.",
+    "evidence": ["adc_valid_iff", "adc_baseline", "adc_signed_correct", "adc_emit_size", "adc_frame_fits", "adc_minimum", "adc_savings"],
+    "reproduce": "targeted_checks.passed and RecompileSM83ADC.md",
+    "unknown": ["general Wasm minimum", "engine correctness", "latency", "memory", "energy", "area"]
   },
   "sm83_bounds": {
     "scope": "Fixed byte x. Minimize over four H/C emission plans whose Lean eval matches arithmetic for every byte A. No other code changes.",
@@ -611,6 +637,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "adc": {
+      "entry": ["Recompile.SM83.ADC.stepAdcImm", "Recompile.SM83.ADC.postFetch", "Recompile.SM83.ADC.recompile"],
+      "domain": "Exactly [206,x] at ordinary instruction entry, arbitrary byte A, ZNHC, UInt16 PC and Nat CPU T-cycles. Other lists refuse.",
+      "observation": "Wrapped A, ZNHC, PC+2 mod 65536 and +8 CPU T-cycles. Post-fetch replaces AF alone. Wasm f requires i32 A in 0..255 and old carry in 0..1, returns packed AF.",
+      "vm": "Wide sum only. Two integer inputs A and carry, two or more stack slots, five steps plus arbitrary spare fuel. No translation to CPU time.",
+      "excluded": "Memory fetch, interrupts, HALT anomalies, peripherals, host timing, browser integration and formal Wasm execution.",
+      "evidence": ["adc_lift_iff", "adc_compile_source", "adc_sum_eq", "adc_execute", "adc_run_bits", "adc_add32_exact", "adc_post_fetch", "adc_step_iff", "adc_recompile_iff"]
+    },
     "sm83": {
       "entry": ["Recompile.SM83.stepAddImm", "Recompile.SM83.recompile"],
       "domain": "Exactly [198,x] with byte x supplied at ordinary instruction entry. All byte A, ZNHC, UInt16 PC and Nat CPU T-cycle counts. Other inputs refuse.",
@@ -823,6 +857,12 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileSM83ADC.md, Node v26.13.1 ripple oracle and Lean VM, all A, x and carry bits",
+      "bounded_cases": 131072, "passed": 131072, "modules": 512, "refusal_controls": 6,
+      "baseline_bytes": 22090, "selected_bytes": 22026, "smaller_modules": 64,
+      "mismatches": {"drop_carry": 65536, "wrapped_immediate": 4096, "baseline": 0, "selected": 0}
+    },
+    {
       "fixture": "RecompileSM83.md, Node v26.13.1 ripple oracle and Lean VM, A and x each 0..255",
       "bounded_cases": 65536, "passed": 65536, "modules": 1024, "refusal_controls": 6,
       "baseline_bytes": 19584, "selected_bytes": 19383, "smaller_modules": 16,
@@ -919,6 +959,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileSM83ADC",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileSM83ADC.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileSM83ADC.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileSM83ADC.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileSM83ADC.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileSM83ADC.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileSM83",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileSM83.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileSM83.lean",
@@ -1053,9 +1098,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "ROM-to-Web takes priority after Wasm diagnostics. ADD flag plan bounds meet and byte replay passed. Advance to carry input, retaining offline review in the backlog.",
+  "switch": "ADC offset bounds meet and the full carry replay passed. Advance from SM83 to NES feasibility. Keep browser execution and offline review separate.",
   "next": [
-    "Check SM83 ADC A,n8 with both input carries, exact flags and post-fetch accounting. Then assess NES 6502 feasibility.",
+    "Assess NES 6502 feasibility with owned mapper-zero fixtures. Prove exact PRG/CHR layout through EOF, including empty CHR, and test one-byte-short inputs before lifting instructions.",
     "Measure full and incremental offline review on held-out changes, including policy edits and rare escalations. Account for context recovery and uncertain break-even reuse.",
     "Use distinct body byte offsets and VM instruction indices in the product CLI. Preserve originals and translated fuel when evaluating proposals."
   ]

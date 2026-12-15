@@ -26,6 +26,7 @@ import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileReuse
 import AxiomLang.RecompileSM83
+import AxiomLang.RecompileSM83ADC
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
 import AxiomLang.RecompileWasmDiagnostic
