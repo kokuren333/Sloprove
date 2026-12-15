@@ -1,0 +1,59 @@
+import AxiomProofs.RecompileRV64
+
+open Recompile Recompile.RV64
+
+def spec : Mask := ⟨7, rfl⟩
+def reference := emit spec .pair
+def candidate := emit spec .single
+
+theorem admission : recompile reference false 2 = some (candidate, 1) := by decide
+open AxiomProofs.Recompile.RV64 in
+theorem approved : ∃ p f k, Meets p f false reference 2 k ∧ Meets p f false candidate 1 k := by
+  obtain ⟨p,f,k,_,_,_,a,b,_,_⟩ := recompile_sound admission
+  exact ⟨p,f,k,a,b⟩
+example : recompile reference true 2 = some (reference, 2) := by decide
+example : recompile reference false 1 = none := by decide
+example : recompile (reference ++ [0]) false 2 = none := by decide
+example : recompile reference false 2 ≠ some (emit ⟨8,rfl⟩ .single, 1) := by decide
+
+-- Decision oracle for the optional proposal experiment. A rejection with
+-- insufficient source fuel means no execution, not permission to retry.
+def decision (live : Bool) (fuel : Nat) : String :=
+  match recompile reference live fuel with
+  | none => "refuse"
+  | some (b, _) => if b == candidate then "replace" else "keep"
+
+#guard decision false 0 == "refuse"
+#guard decision false 2 == "replace"
+#guard decision true 4 == "keep"
+
+-- OS policy: a job enters the low-credit window with 6 or fewer turns left.
+def approveText (text : String) : Option Mask := do
+  let ["COUNT_LT", n] := text.splitOn " " | none
+  let k ← n.toInt?
+  guard (toString k = n)
+  let p ← Mask.ofCut k
+  guard (p = spec)
+  return p
+
+#guard (approveText "COUNT_LT 6").isNone
+#guard (approveText "COUNT_LT 7 extra").isNone
+#guard (approveText "COUNT_LT 7") == some spec
+
+theorem low_credit (x : Int) : spec.value x = if x ≤ 6 then 1 else 0 := by
+  rw [AxiomProofs.Recompile.Mask.value_eq]
+  have h : x < spec.cut ↔ x ≤ 6 := by change x < 7 ↔ _; omega
+  simp only [h]
+
+def main (args : List String) : IO Unit := do
+  if args == ["--decisions"] then
+    for live in [false,true] do
+      for fuel in [0,2,4,8] do
+        IO.println s!"{live} {fuel} {decision live fuel}"
+    return
+
+  let [text] := args | throw (IO.userError "one policy required")
+  let some p := approveText text | throw (IO.userError "policy refused")
+  let src := emit p .pair
+  let some (dst,1) := recompile src false 2 | throw (IO.userError "no plan")
+  IO.println s!"BLOCKS {src} {dst}"
