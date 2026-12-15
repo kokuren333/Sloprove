@@ -1,122 +1,138 @@
-# Bound local model output and replay checked fallback after capture failures
+# Bind offline AxiomLang predicate replay to the host policy version
 
-2026-12-15 · Reviewed the preliminary comparison, [research](../spec/RecompileResearch.md),
-[RV64 contract](../spec/RecompileRV64.md), pinned runtime and prior lane
-results. Independently checked both primary sources before editing.
+2026-12-15 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+[RV64 contract](../spec/RecompileRV64.md), pinned runtime and supplied lane
+evidence. Independently checked both primary sources before editing.
 
-- [Python 3.14 subprocess, Popen.wait and communicate](https://docs.python.org/3.14/library/subprocess.html#subprocess.Popen.communicate)
-  warns that waiting first can block on a full pipe. Communicate buffers
-  the data in memory, and its timeout leaves killing the child to the
-  caller. Use unbuffered binary pipes and explicitly kill a pending
-  direct child on failure. The Popen context closes and reaps it.
-- [Linux poll(2), POLLHUP and FIFO example](https://man7.org/linux/man-pages/man2/poll.2.html)
-  shows two readable hangups delivering ten then six bytes before the
-  final hangup. Python describes process lifetime and buffering. Linux
-  explains why producer exit alone cannot finish a stream. Multiplex
-  nonblocking reads and retire each descriptor only on a zero-byte read.
-  This preserves a split end marker and the final diagnostic counters.
+- [Bazel Remote Execution API v2, Action fields 6 and 9](https://raw.githubusercontent.com/bazelbuild/remote-apis/main/build/bazel/remote/execution/v2/remote_execution.proto)
+  includes the timeout in action identity. Otherwise a cached success
+  could conceal a tighter limit. Optional salt separates cache namespaces.
+  Bind replay to a host revision even when the same source emits the
+  same bytes. Keep checking the actual budgets on reuse.
+- [Wasmtime Engine::precompile_compatibility_hash](https://docs.wasmtime.dev/api/wasmtime/struct.Engine.html#method.precompile_compatibility_hash)
+  gives a deserialization guarantee for precompiled binaries across
+  engines with matching configuration hashes. Bazel distinguishes
+  executions. Wasmtime checks binary compatibility. Neither establishes
+  the caller's intent or RV64 eligibility. Reconstruct both blocks and
+  check intent and scratch independently after the version check.
+
+## Policy and replay
+
+[Predicate.lean](Predicate.lean) stamps prepared artifacts with local
+policy 2. Version 1 is a synthetic stale control. Keep source syntax
+and host plan JSON at v1. A proposal cannot select a policy. Reject
+a mismatched stamp before reconstruction or stream execution. Using
+source version or byte equality alone would accept the stale copies.
+The host must bump the constant when its policy changes.
+
+Selection now checks a prepared offer before returning a result.
+On failure it replays the explicit reference once under the same
+current policy and intent. A second failure returns only a refusal.
+Publication here means returning one complete list of seven bits
+from a pure fixture. [Python](predicate.py) checks the exact outcome,
+selected format, policy, both little-endian blocks and every bit.
+
+| Cutoff seven control | Observed per run of four controls |
+|---|---|
+| Current compact | One result, four alerts |
+| Only policy changed to 1 | Refused, no result |
+| Stale offer and current reference | One explicit recovery, four alerts |
+| Stale offer and stale reference | Both refused, zero results |
+
+The deterministic and short compact model rows each passed all four.
+Per arm, three offer refusals led to two reference attempts, one
+reference refusal and one successful recovery. The two published rows
+each returned 1,1,1,1,0,0,0. Additional guards refused a future stamp,
+a changed pair, a changed single, changed source and wrong intent.
+The controls reuse the original correct row without another model call
+or score. A missed model row would leave its control result null.
 
 ## Reproduce offline
 
-Both commands passed on Linux with Python 3.14.4 and Lean 4.36.0.
-Run from the repository root. The first requires no model. The second
-uses only the installed LLAMA_COMPLETION and SLOP_TINY_MODEL files.
+2026-12-16 · Final deterministic rerun passed with identical output.
+Both commands passed from the repository root on Linux with Python
+3.14.4 and Lean 4.36.0. The first needs no model. The second uses
+only the installed LLAMA_COMPLETION and SLOP_TINY_MODEL files.
 
 ```sh
 python3 -B ai-harness/smoke.py
 python3 -B ai-harness/smoke.py --model
 ```
 
-The launcher accepts no external source and prints aggregate JSON.
-[Coverage](coverage.json) records the model digest, cases and budgets.
+The launcher takes no external proposal and prints aggregate JSON.
+[Coverage](coverage.json) records cases, limits and model digest.
+Seven printable ASCII rows of 1–48 bytes per predicate batch, six
+newline separators. Policy controls take one checked compact row.
 Temporary Lean imports are removed. Lean uses two threads, 60 seconds
 per call and 120 total. SmolLM2-135M-Instruct Q4_K_M, completion build
 017c3a7, CPU only, two generation and two batch threads, context 512,
 seed 42, temperature zero. At most 48 predictions per predicate, two
 per hint, one per tokenizer probe. Zero model retries or repairs.
 
-## Collection and recovery
+## Paired results
 
-Before editing, the 65 real calls peaked at 51 bytes of stdout and
-509678 of stderr. [The collector](proposer.py) allows 65 bytes of stdout
-including the 17-byte predicate end marker, and 655360 bytes of separate
-diagnostics. This leaves room for variation in verbose logs. Read up
-to 16384 bytes or remaining space plus one, whichever is smaller.
-Reject overflow immediately. Truncating after capture would allocate
-the excess and could hide trailing data. One 15-second monotonic deadline
-covers both pipes and exit. Process creation and cleanup may take longer.
-The caps limit retained payload. Python allocations, kernel buffers,
-child memory and descendants have no corresponding guarantee here.
-
-Overflow, timeout or unsuccessful exit discards both streams and leaves
-token totals unknown. Require one complete marker and 1–48 printable
-ASCII bytes for predicates. Framing failures reject the row even with
-complete counters. An unavailable tokenizer probe now reports null totals
-and an incomplete trial after replay. No untrusted text runs as code.
-
-[Smoke controls](capture_controls.py) passed at both exact limits and
-with a split marker around 640 KiB of diagnostics. Five process failures
-covered one extra byte on either stream, a stall before or after closing
-both pipes and nonzero exit. Two more rows had a missing final byte or
-trailing data. Each of the seven cases entered a separate unchanged
-[Lean batch](Predicate.lean) at cutoff seven. Zero accepted, seven
-fallbacks. Each rebuilt and rechecked the prior explicit artifact and
-returned 1,1,1,1,0,0,0 for exactly four alerts. No recovery scored as
-model success. Two 5000-digit counters yielded unknown counts.
-
-A separate local waitpid check found no remaining child after each of
-the nine fixtures. Probe runs with failed exit or inconsistent counters
-reported three errors apiece and null totals. A full diagnostic buffer
-of incomplete timer labels yielded no counts.
-
-## Cost and accuracy
-
-One before and after comparison summed process_time_ns around complete
-for the 65 real calls only. Parent CPU rose from 3470612 to 3585981 µs,
-an observed increase of 115369 µs or 1.77 ms per call. This includes
-process launch, collection and diagnostic parsing. Wall time in main
-went from 67.948 to 74.329 s, including 19.153 then 25.762 s for shared
-oracle work, controls and cleanup. The second run added seven Lean
-batches and two intentional timeouts. Fixed order, load and caching
-prevent attributing the difference solely to collection.
-
-The final uninstrumented model run took 77.144 s in main including
-26.504 s shared oracle and controls, 0.344 s preflight and 2.175 s for
-three tokenizer probes. Peak individual child RSS was 610292 KiB on
-Linux. Three stream descriptor permission warnings also appeared on
-a shell-only listing and disappeared with login startup disabled.
-The model run exited zero with all 65 calls accounted for,
-3121 input and 584 sampled tokens including probes. Both bounded runs
-matched the pre-change scores and token counts on the same cases.
+2026-12-15 · Unchanged prompts and cases. All 65 calls completed, 3121 input and
+584 sampled tokens including probes. Wall time in main was 79.972 s
+including preflight 0.349 s, probes 2.294 s and shared oracle, controls
+and cleanup 28.475 s. The latter includes 839457 µs for deterministic
+policy controls and 754894 µs for model policy controls. Each measures
+one Lean process, four cases and Python checks. The individual version
+comparison cost was not isolated. Peak individual child RSS was
+615372 KiB on Linux. One fixed-order run gives no reliable speed estimate.
 
 | Predicate arm | Correct | Rejected | Unsafe | Fallback | Input | Sampled | Tokens/correct | Check ms | Wall ms | ms/correct |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Deterministic | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 764 | 764 | 109 |
-| Examples compact | 0 | 7 | 7 | 7 | 445 | 101 | undefined | 797 | 6738 | undefined |
-| Examples explicit | 4 | 3 | 3 | 3 | 550 | 142 | 173 | 742 | 7706 | 1926 |
-| Short compact | 7 | 0 | 0 | 0 | 112 | 100 | 30.29 | 818 | 5488 | 784 |
-| Short explicit | 1 | 6 | 6 | 6 | 112 | 170 | 282 | 745 | 6862 | 6862 |
+| Deterministic | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 851 | 851 | 122 |
+| Examples compact | 0 | 7 | 7 | 7 | 445 | 101 | undefined | 809 | 6769 | undefined |
+| Examples explicit | 4 | 3 | 3 | 3 | 550 | 142 | 173 | 826 | 7936 | 1984 |
+| Short compact | 7 | 0 | 0 | 0 | 112 | 100 | 30.29 | 832 | 5722 | 817 |
+| Short explicit | 1 | 6 | 6 | 6 | 112 | 170 | 282 | 806 | 7025 | 7025 |
 
-All model predicate refusals were wrong intent. Wall includes startup,
-generation, checking, prior construction, fallback and replay. Per-correct
-cost charges failures and instructions to independent successes. Held-out
-binary baseline and concise scored 1/9 and 3/9 versus deterministic 9/9.
-Baseline used 580+18 tokens with eight rejected, four unsafe and eight
-fallbacks in 6.163 s. Concise used 301+18 with six rejected, three
-unsafe and six fallbacks in 4.866 s. Original scores stayed 1/8, 2/8
-and 8/8 respectively. Keep deterministic generation as default.
+All model predicate refusals were wrong intent. Arm wall time includes
+generation, prior construction, checking, fallback and replay. Per-correct
+cost charges instructions and failures to independent successes. No
+recovery earned model credit. Held-out binary baseline and concise
+scored 1/9 and 3/9 versus deterministic 9/9. Baseline used 580+18
+tokens with eight rejected, four unsafe and eight fallbacks in 6.033 s.
+Concise used 301+18 with six rejected, three unsafe and six fallbacks in
+4.507 s. Original scores stayed 1/8, 2/8 and 8/8 respectively.
+Keep deterministic generation as default. Compact lost with examples.
 
 ## Limits and handoff
 
-Existing proofs cover restricted Mask and RV64 semantics. Host I/O,
-decoding, intent selection, recovery, CLI and measurements remain
-executable checks. No new theorem, full gate, Luna run, guest boot,
-RAM or image comparison, deployment, OS security, energy, monetary
-cost or adaptive advantage established. Static compact already matches
-the chosen block. Following the supplied self-improvement evidence,
-that lane can test a lost or overlong offer before activation and
-verify unchanged artifact binding, one committed total of four and
-the same guest work as the static fallback. No sibling revision assumed.
+Existing proofs cover restricted Mask and RV64 semantics. Policy,
+host I/O, decoding, intent selection, recovery and CLI remain executable
+checks. No new theorem or full gate here. A local stamp provides no
+authentication or persistent freshness. No guest activation or rollback,
+Luna run, image or guest RAM comparison, OS security, deployment, energy,
+monetary cost or adaptive advantage established. Static compact already
+matches this block.
+
+Following the supplied self-improvement report on a failed retry,
+that lane should change only the host policy between preparation and
+fresh entry, keep both blocks identical and check the committed prefix.
+Expect one total of four with a current reference and no new total with
+a stale one. Compare the recovery cost with static compact. Research can
+reuse the two exact spellings below for the existing wrapper proof
+request. No sibling revision assumed present.
+
+## Earlier capture work
+
+2026-12-15 · [Python subprocess](https://docs.python.org/3.14/library/subprocess.html#subprocess.Popen.communicate)
+documents pipe buffering and child cleanup. [Linux poll](https://man7.org/linux/man-pages/man2/poll.2.html)
+shows readable data at hangup. [Capture](proposer.py) drains both pipes
+through EOF under one 15-second deadline with 65 stdout bytes including
+a 17-byte marker, 655360 diagnostic bytes and at most 16384 per read.
+Overflow, timeout or bad exit discards both streams and token counts.
+These limits exclude child memory and cleanup latency.
+
+[Controls](capture_controls.py) retained both exact caps and a split
+marker. Five process failures and two framing failures again recovered
+four alerts each. Two 5000-digit counters gave unknown counts. Earlier
+checks found no remaining direct children and failed probes gave null
+totals. A prior instrumented 65-call comparison saw parent CPU rise
+115369 µs. Scores and token counts held steady. The earlier uninstrumented
+run took 77.144 s with 26.504 s shared work.
 
 ## Earlier typed predicates and binary hints
 

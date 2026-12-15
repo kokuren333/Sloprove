@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "date": "2026-12-15",
-  "scope": "Host only, bounded local completion capture, fixed synthetic binary eligibility and typed predicate replay",
+  "date": "2026-12-16",
+  "scope": "Host only, bounded local completion capture, fixed synthetic binary eligibility and policy-bound typed predicate replay",
   "smoke": "python3 -B ai-harness/smoke.py",
   "paired": "python3 -B ai-harness/smoke.py --model",
   "lean": {
@@ -45,7 +45,8 @@
     "live_a1": false,
     "stream_ref": "contract.stream",
     "expected_counts": [1, 1, 1, 2, 4, 6, 6],
-    "recovery": "recheck prior explicit source and exact bytes for the same intent",
+    "policy": {"owner": "Predicate.currentPolicy", "version": 2, "model_supplied": false, "match": "exact before reconstruction"},
+    "recovery": "recheck prior explicit source, policy and exact bytes for the same intent once, otherwise withhold result",
     "persistent_state": false
   },
   "contract": {
@@ -89,7 +90,17 @@
       "fallbacks": 7,
       "alerts_per_recovery": 4
     },
-    "predicate_recheck": ["wrong intent", "changed bytes", "changed source"],
+    "predicate_recheck": ["wrong intent", "changed pair", "changed single", "changed source", "future policy", "stale policy"],
+    "policy_controls": {
+      "threshold": 7,
+      "stale_version": 1,
+      "mutation": "only the policy field on a prepared artifact",
+      "smoke_arms": ["deterministic"],
+      "paired_arms": ["deterministic", "short_compact"],
+      "outcomes": ["current compact published", "stale refused alone", "current explicit recovered", "both stale refused"],
+      "per_arm": {"cases": 4, "offer_refusals": 3, "reference_attempts": 2, "reference_refusals": 1, "recovered": 1, "publications": 2, "alerts_per_publication": 4, "terminal_publications": 0},
+      "extra_model_calls": 0
+    },
     "predicate_bounds": ["i32 extremes", "i32 overflow", "mask overflow", "wrong operand type"]
   },
   "model": {
@@ -126,28 +137,30 @@
       "scope": "one instrumented pair, includes launch and parsing, no causal timing inference"
     },
     "paired_run": {
-      "wall_us_in_main": 77143906,
-      "oracle_and_controls_us": 26503760,
-      "model_preflight_us": 343687,
-      "max_child_rss_kib_linux": 610292,
+      "date": "2026-12-15",
+      "wall_us_in_main": 79972087,
+      "oracle_and_controls_us": 28474542,
+      "model_preflight_us": 348983,
+      "max_child_rss_kib_linux": 615372,
       "all_input_tokens": 3121,
       "all_sampled_tokens": 584,
       "process_errors": 0,
-      "unattributed_stream_fd_warnings": 3,
+      "policy_control_us_within_oracle_and_controls": {"deterministic": 839457, "short_compact": 754894},
+      "tokenizer_probe": {"input": 245, "sampled": 3, "wall_us": 2294140},
       "held_out": {
-        "deterministic": {"correct": 9, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0},
-        "baseline": {"correct": 1, "rejected": 8, "unsafe": 4, "fallback": 8, "input": 580, "sampled": 18},
-        "concise": {"correct": 3, "rejected": 6, "unsafe": 3, "fallback": 6, "input": 301, "sampled": 18}
+        "baseline": {"correct": 1, "rejected": 8, "unsafe": 4, "fallback": 8, "input": 580, "sampled": 18, "wall_us": 6033331},
+        "concise": {"correct": 3, "rejected": 6, "unsafe": 3, "fallback": 6, "input": 301, "sampled": 18, "wall_us": 4507140},
+        "deterministic": {"correct": 9, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0, "wall_us": 535}
       }
     },
     "predicate_measurements": {
       "canonical_tokens": {"compact": 84, "explicit": 137},
-      "deterministic": {"correct": 7, "rejected": 0, "fallback": 0, "input": 0, "sampled": 0},
-      "examples_compact": {"correct": 0, "rejected": 7, "fallback": 7, "input": 445, "sampled": 101},
-      "examples_explicit": {"correct": 4, "rejected": 3, "fallback": 3, "input": 550, "sampled": 142},
-      "short_compact": {"correct": 7, "rejected": 0, "fallback": 0, "input": 112, "sampled": 100},
-      "short_explicit": {"correct": 1, "rejected": 6, "fallback": 6, "input": 112, "sampled": 170}
+      "deterministic": {"correct": 7, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 0, "sampled": 0, "check_and_replay_us": 851116, "wall_us": 851165},
+      "examples_compact": {"correct": 0, "rejected": 7, "unsafe": 7, "fallback": 7, "input": 445, "sampled": 101, "check_and_replay_us": 808844, "wall_us": 6768749},
+      "examples_explicit": {"correct": 4, "rejected": 3, "unsafe": 3, "fallback": 3, "input": 550, "sampled": 142, "check_and_replay_us": 825867, "wall_us": 7936093},
+      "short_compact": {"correct": 7, "rejected": 0, "unsafe": 0, "fallback": 0, "input": 112, "sampled": 100, "check_and_replay_us": 831850, "wall_us": 5722406},
+      "short_explicit": {"correct": 1, "rejected": 6, "unsafe": 6, "fallback": 6, "input": 112, "sampled": 170, "check_and_replay_us": 806417, "wall_us": 7024992}
     }
   },
-  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "process and pipe handling", "fixture checks", "composition", "recovery", "timing", "guest and hardware"]
+  "outside_proof": ["text decoding", "intent selection", "liveness input", "Python", "CLI", "model", "process and pipe handling", "fixture checks", "policy freshness", "composition", "recovery", "timing", "guest and hardware"]
 }

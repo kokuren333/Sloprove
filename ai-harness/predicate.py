@@ -86,6 +86,14 @@ def propose(command, style, short=False):
     return rows, stats, perf_counter_ns() - start
 
 
+def expected_replay(k):
+    # Reconstruct both little-endian blocks independently of the Lean emitter.
+    imm = (k & 4095) << 20
+    pair = list((imm | 0x593).to_bytes(4, "little")) + [51, 37, 181, 0]
+    single = list((imm | 0x52513).to_bytes(4, "little"))
+    return pair, single, [int(x < k) for x in STREAM]
+
+
 def evaluate(lean, style, batch, timed=False):
     rows, stats, generation_ns = batch
     start = perf_counter_ns()
@@ -98,11 +106,7 @@ def evaluate(lean, style, batch, timed=False):
         check(status in ("ok", "invalid", "intent"), "unverified replay")
         correct = status == "ok"
         check(correct == (raw == source(style, k)), "intent or format disagreement")
-        # Reconstruct both little-endian blocks independently of the Lean emitter.
-        imm = (k & 4095) << 20
-        pair = list((imm | 0x593).to_bytes(4, "little")) + [51, 37, 181, 0]
-        single = list((imm | 0x52513).to_bytes(4, "little"))
-        expected = [int(x < k) for x in STREAM]
+        pair, single, expected = expected_replay(k)
         check(result == f"{k} {pair} {single} {expected}", "artifact or result mismatch")
         stats["cases"] += 1
         stats["correct"] += correct
@@ -123,6 +127,27 @@ def evaluate(lean, style, batch, timed=False):
         stats["tokens_per_correct"] = sum(tokens) / n if n and None not in tokens else None
         stats["us_per_correct"] = stats["wall_us"] / n if n else None
     return dict(stats)
+
+
+def policy_controls(lean, row, timed=False):
+    """Replay a checked compact row without resampling or crediting another success."""
+    start = perf_counter_ns()
+    check(row == source("compact", 7), "policy controls require the original correct row")
+    lines = lean("--run", LANE / "Predicate.lean", "policy", data=row)
+    pair, single, bits = expected_replay(7)
+    result = f"{pair} {single} {bits}"
+    check(sum(bits) == 4 and lines == [
+        f"current ok published 2 true {result}",
+        "alone refused policy",
+        f"retry policy published 2 false {result}",
+        "terminal policy refused policy",
+    ], "policy refusal, publication or recovery mismatch")
+    stats = {"cases": len(lines), "offer_refusals": 3, "reference_attempts": 2,
+             "reference_refusals": 1, "recovered": 1, "publications": 2,
+             "alerts_per_publication": sum(bits), "terminal_publications": 0}
+    if timed:
+        stats["check_and_replay_us"] = (perf_counter_ns() - start) // 1000
+    return stats
 
 
 def predicate_controls(lean):

@@ -7,7 +7,7 @@ from time import perf_counter_ns
 
 from capture_controls import capture_controls
 from oracle import HELD_OUT, ORIGINAL, STREAM, check, lean_fixture, oracle
-from predicate import CUTS, FORMS, evaluate, predicate_controls, propose, source_tokens
+from predicate import CUTS, FORMS, evaluate, policy_controls, predicate_controls, propose, source_tokens
 from proposer import deterministic, digit, envelope, infer, local_command, prompt, token_counts
 
 
@@ -177,6 +177,13 @@ def main():
                       for name, (style, batch) in batches.items()}
         after = perf_counter_ns()
         check(predicates["deterministic"]["correct"] == len(CUTS), "compact predicate failed")
+        policy = report["policy"] = {}
+        arms = ("deterministic", "short_compact") if args.model else ("deterministic",)
+        for name in arms:
+            # Never substitute a fallback for a missed model row in the controls.
+            _, (rows, _, _) = batches[name]
+            policy[name] = (policy_controls(lean, rows[CUTS.index(7)], args.model)
+                            if predicates[name]["seven_correct"] else None)
     report["predicates"] = predicates
     if args.model:
         report["tokenizer_probe"] = calibration
