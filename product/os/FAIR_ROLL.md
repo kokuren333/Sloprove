@@ -16,9 +16,84 @@ and `--proposal` for deterministic compact recounts. The regression command
 is `python3 -B product/smoke.py`. See `fair_roll` in the
 [machine-readable fixtures and limits](os1.json).
 
+## Learn across two phases
+
+Run one offline session with a synthetic proposal and 32 signed samples.
+Both jobs have nine windows. After four invocations the queues exchange
+their start lists for four more. The phase length belongs to the operator.
+
+```sh
+printf '%s\n' 'os1:0000000a:COUNT_LT:7:ROLL:8' | python3 -B product/os/app.py fair-roll 0000000a 7 6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7 0,3,6,9,12,15,18,21,24 0,1,2,3,4,5,6,7,8 0A9,0B9 0add,0enable,18revert --session 4 --proposal
+```
+
+Expect **144 published counts of four**. Before replay the launcher prints
+the decoded mask, pinned intent, sum width, permitted effects (none),
+eligibility and both checked blocks as JSON on stderr. A missing or
+undecodable offer has a null expression. The final stdout report repeats
+this under `review`. Only the complete final report gives the outcome.
+The learned policy costs 8,267 modeled units against 7,920 fixed.
+Removing the pipe and `--proposal` costs 8,768 with compact direct service.
+Append `--veto A:8` to the proposal run for a private original recount
+at tick 15 of invocation eight and exit 1. There are 145 attempts,
+144 publications and no preference changes on the vetoed invocation.
+
+Place `--session N` before any other flags. N is one digit from 1 to 4.
+Both lists must have equal length. Use exactly `0add,0enable,Trevert`
+where T is their combined length in canonical decimal. Each invocation
+starts at tick zero with the same releases, samples and controls. A veto
+applies only in the last invocation. All other input limits below apply.
+Omitting `--session` preserves the single trial, including staged controls.
+The proposal format and 33-byte limit are unchanged.
+
+The simulator checks the pinned threshold, width, wait, exact block
+bytes and fuel at every invocation, reusing one Lean reference computed
+for this stream. The new session starts both jobs at stride2 only
+with an eligible offer. The first attempt for each job always recounts
+eight samples. Fixed and learned reuse seed every miss. Session mode
+disables lookahead. With no eligible offer the selected service
+stays direct and learns nothing.
+
+After a successful invocation, score each job separately from its
+completed starts. Let n count windows, a count gaps of one and b count
+gaps of two. The table gives savings over compact direct service.
+
+| Option | Modeled savings |
+| --- | ---: |
+| direct | 0 |
+| rolling | 18a − (2n + 1) |
+| stride2 | 18a + 12b − (2n + 1) |
+
+Each avoided call saves a load, instruction and addition. Reuse costs
+n probes, n stores and one clear. Other service charges are common
+within this decision. Pick the first maximum in table order for the
+next invocation. The fifth invocation still uses direct A and rolling B.
+Invocations six through eight use rolling A and direct B. A veto discards both jobs'
+observations and preserves the last completed choices until session end.
+No cache, gap count or preference survives process exit.
+
+The [cost model](#costs-and-bounds) adds one queue reset per invocation
+for every trial. Learning charges one preference read and observation
+reset per job, one observation per publication before rollback and,
+on success, two scores and one preference write per job. This includes
+the last successful invocation. Admission and offer checks recur each
+time. See `selected.invocations` for policies used, retained choices,
+counts and traces. Compare `selected.prefix_units` with each of the
+72 `fixed[].prefix_units` arrays. Each fixed row keeps its configuration
+across the exchange. `prefix_best_indices` uses zero-based row numbers.
+`prefix_delta_units` subtracts the lowest cumulative cost at each prefix.
+
+At most eight invocations give 912 publications, 913 attempts and
+29,216 modeled block instructions **per trial**, including checks.
+Two three-way choices fit in four bits across invocations. During
+service two previous starts and four gap counters fit in six bytes
+in addition to the two rolling pairs. These are possible payload
+sizes. Host diagnostics keep selected traces and fixed summaries
+separately and never supply observations. No packed implementation,
+guest memory measurement or cross-process storage is provided.
+
 ## Pinned input and eligibility
 
-`app.py fair-roll GEN 7 CSV STARTS_A STARTS_B ARRIVALS CONTROLS [--proposal] [--veto JOB:INDEX]`
+`app.py fair-roll GEN 7 CSV STARTS_A STARTS_B ARRIVALS CONTROLS [--session N] [--proposal] [--veto JOB:INDEX]`
 
 The operator supplies all arguments. The proposal can describe only the
 existing COUNT_LT app and ROLL option. The operator chooses the FAIR
@@ -37,7 +112,7 @@ profile, workload, actions and fault independently.
   reachable releases in order, up to 111 bytes. For example, `1B4`
   releases B's next four windows after one publication. Totals must
   match each job's own list length. At each tick process releases first,
-  then up to eight ordered actions across the entire trial, up to 79
+  then up to eight ordered actions per invocation, up to 79
   bytes. Use `-` for none. Start and end empty. Only an admitted offer
   permits actions. Every action ends a grant and clears both saved pairs,
   even a disable and enable at the same tick.
@@ -74,8 +149,9 @@ of the grant. This bounds neither time nor the delay behind its own FIFO.
 
 [Combined replay](fair_roll.py) keeps one volatile start and count per
 job. On a hit, [ROLL](roll.py) subtracts departing bits and adds entering
-bits for strides one and two. On a miss, recount all eight and seed
-only if the next pinned start of that job is within two positions.
+bits for strides one and two. On a miss, recount all eight. In the
+single adaptive trial, seed only if the next pinned start of that job
+is within two positions.
 This can inspect a start before release. There is no arrival prediction.
 Only an accepted result can populate a cache. Every attempt must agree
 with the Lean original count, even if a veto is scheduled.
@@ -108,7 +184,7 @@ host imports, testing alternatives and JSON output. [Evidence](../EVIDENCE.md)
 gives separate end-to-end launcher observations.
 
 At most 114 grants and publications, 115 attempts and 3,680 modeled
-block instructions per trial including checks. Packed payloads need at
+block instructions per invocation including checks. Packed payloads need at
 most 256 sample bytes, 114 start bytes and four cache bytes with a
 reserved invalid start. The RV64 blocks total 12 bytes. These sizes
 exclude scheduling state, releases, actions, code surrounding the blocks,

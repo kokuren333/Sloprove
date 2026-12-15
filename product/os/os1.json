@@ -73,6 +73,34 @@
     "uneven": {
       "args": ["fair-roll", "00000009", "7", "-8,-1,0,6,7,8,9,10,5,11,6,7,-8,-1,0,6,7,8,9,10,5,11,6,7", "0,3,6,9,12,15", "0,1,3,4", "0A6,1B4", "0add,0enable,10revert"],
       "proposal": "os1:00000009:COUNT_LT:7:ROLL:8"
+    },
+    "session": {
+      "scope": "Host simulation only. Learning, scores, reset and prefix comparisons are outside the block proof.",
+      "limits": {
+        "phases": 2,
+        "invocations_per_phase": [1, 4],
+        "equal_queue_lengths": true,
+        "active_whole_invocation": true,
+        "veto_final_invocation_only": true,
+        "max_preferences": 2,
+        "max_retained_windows": 0,
+        "max_publications": 912,
+        "max_attempts": 913,
+        "max_block_steps": 29216,
+        "max_fixed_rows": 72
+      },
+      "policies_in_tie_order": ["direct", "rolling", "stride2"],
+      "cold_policy": "stride2",
+      "args": ["fair-roll", "0000000a", "7", "6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7,6,7", "0,3,6,9,12,15,18,21,24", "0,1,2,3,4,5,6,7,8", "0A9,0B9", "0add,0enable,18revert", "--session", "4"],
+      "proposal": "os1:0000000a:COUNT_LT:7:ROLL:8",
+      "count_per_window": 4,
+      "publications": 144,
+      "veto": "A:8",
+      "retry_tick": 15,
+      "prefix_units": [1032, 2045, 3058, 4071, 5228, 6241, 7254, 8267],
+      "best_prefix_units": [971, 1942, 2913, 3884, 4950, 5940, 6930, 7920],
+      "veto_units": 8339,
+      "veto_best_units": 7992
     }
   },
   "roll": {

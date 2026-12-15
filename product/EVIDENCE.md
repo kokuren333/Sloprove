@@ -1,84 +1,96 @@
-# Replay mixed stride RV64 rolling counts across two fair queues
+# Learn per job RV64 rolling policies across changing FAIR 2 workloads
 
-2026-12-15 · [Offline launcher](os/FAIR_ROLL.md) · [Pinned fixtures](os/os1.json)
+2026-12-15 · [Offline session](os/FAIR_ROLL.md#learn-across-two-phases) ·
+[Machine-readable fixture and bounds](os/os1.json)
 
-Reviewed the preliminary comparison, local recompilation research and
-RV64 contract. Independently checked both primary sources before editing.
+Reviewed the preliminary comparison, local recompilation research, RV64
+contract and supplied sibling evidence. Checked both primary sources
+independently before editing.
 
-- [Kafka Streams architecture, Local State Stores and Fault Tolerance](https://kafka.apache.org/documentation/streams/architecture/)
-  assigns each local store instance a dedicated changelog partition
-  and restores the corresponding state before processing resumes.
-  Keep one saved start and count per job. Reject a shared last window.
-  In the continuous trial B starts at 0 between A's starts 2 and 4.
-  Using B's start would turn A's stride-two hit into a miss. A volatile
-  veto clears both stores because the whole extension is being reverted.
-  No replicated log or recovery across restarts is available here.
-- [SQLite window functions §5](https://www.sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
-  shows `sumint` removing 4 with `xInverse`, adding 8 with `xStep` and
-  returning 16 with `xValue` before final cleanup by `xFinal`. Kafka
-  informs state ownership. SQLite informs how to update and observe
-  that state. Subtract and add the changed RV64 bits in a private
-  value, then check it before changing either job's saved pair.
-  Neither source establishes correctness of this replay or its costs.
+- [PostgreSQL 18 PREPARE, Notes](https://www.postgresql.org/docs/18/sql-prepare.html)
+  describes session-scoped plans. In auto mode it averages estimated
+  custom costs for five executions and compares a generic plan, allowing
+  for replanning expense. Keep a session-local preference and charge
+  reconsideration. Reject five warmup runs because the first four already
+  exhaust one phase. Use only the last completed invocation per job.
+- [SQLite statement status parameters](https://www.sqlite.org/c3ref/c_stmtstatus_counter.html)
+  count a RUN on the first step of a reset cycle. VM_STEP is a work
+  proxy with undefined results above 2,147,483,647. MEMUSED estimates
+  heap bytes and ignores reset. PostgreSQL informs selection. SQLite
+  informs reporting. Separate invocation counts, cumulative work and
+  retained state. Neither source predicts RV64 retirement or MCU RAM.
 
-## Offline results
+## Results under changing work
 
-`python3 -B product/smoke.py` passed six groups with Python 3.14.4
-and Lean 4.36.0. [Stream.lean](os/Stream.lean) round-tripped the Mask,
-ran `Recompile.RV64.recompile` at fuel 2 with dead a1 and executed both
-blocks. Every tentative window, including a vetoed attempt and its
-replacement, had to match the Lean sum of original bits. Smoke also
-counted from signed input and reconstructed waits and cache charges
-for selected and winning fixed traces.
+`python3 -B product/smoke.py` passed all seven groups with Python 3.14.4
+and Lean 4.36.0. The unchanged [Lean entry](os/Stream.lean) compiled and
+recovered the typed Mask, ran `Recompile.RV64.recompile` at fuel 2 with
+dead a1 and executed both forms. Each attempt, discarded work included,
+had to equal the direct Lean count. The CLI showed the signed predicate,
+width, empty effects and both artifacts before replay. Each invocation
+rechecked the two blocks and reset both windows.
 
-The sample published A **2, 0, 2** and B **2, 1, 1**. The staged order
-was A B B A B A. Veto A:2 discarded a four-call update at tick 5 and
-retried start 4 privately with eight original calls. Seven attempts,
-six publications, two stores and 172 modeled block steps including
-checks. All six veto positions recovered. The longest ready wait was
-two peer publications. With both caches live, a veto or same-tick
-deactivation and reactivation cleared both. Separately corrupting
-sample 11 in the compact update and original retry stopped each run
-with `inconsistent_replay`. Stale, malformed, oversized, wrong threshold,
-wrong width and overbudget offers fell back. The maximum trial reached
-114 publications, 115 attempts and 3,680 modeled block steps.
+The synthetic offer ran four invocations with gaps of three for A and
+one for B, then four with starts exchanged. Both jobs began at stride2.
+Invocation two used direct A and adjacent B. Invocation five still used
+those choices. Six through eight used adjacent A and direct B. All 144
+published counts were four. Below, each fixed minimum holds one of 72
+configurations constant over that entire prefix.
 
-| Work | Selected | Both direct | Both adjacent | Both stride2 | Best fixed | Excess |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sample without offer | 369 | 369 | 365 | 329 | 329 | 40 |
-| Enabled throughout | 339 | 369 | 365 | 329 | 329 | 10 |
-| Disable at 1, enable at 3 | 382 | 369 | 365 | 329 | 329 | 53 |
-| Same with A:2 veto | 448 | 444 | 437 | 413 | 413 | 35 |
-| Uneven releases and gaps | 595 | 608 | 594 | 582 | 569 | 26 |
+| Invocations | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Learned | 1032 | 2045 | 3058 | 4071 | 5228 | 6241 | 7254 | 8267 |
+| Best fixed | 971 | 1942 | 2913 | 3884 | 4950 | 5940 | 6930 | 7920 |
+| Excess | 61 | 103 | 145 | 187 | 278 | 301 | 324 | 347 |
 
-Each fixed column minimizes [modeled units](os/FAIR_ROLL.md#costs-and-bounds)
-over both blocks and caps 1–4. Best fixed allows separate policies per
-job, 72 choices overall. With `fair_roll.uneven`, A advances by three
-and B by one or two. Compact cap 2, direct A and stride2 B saved 13
-over the best uniform choice by avoiding six probes, six stores and
-one clear. Continuous service on the sample saved 30 against direct
-but lost ten to fixed stride2 from one offer check, three actions,
-four grant decisions and two lookaheads. **No adaptive advantage.**
+**Every prefix lost to fixed service.** Against the 8,768-unit no-offer
+direct default, learning saved 501. Against compact cap 2 with both jobs
+adjacent, fewer probes, stores and clears saved 133. Missing eight
+adjacent hits after the exchange cost 144. Learning added 224 and
+offer, lifecycle and grant decisions added 112. The net loss was 347.
+These are [modeled units](os/FAIR_ROLL.md#costs-and-bounds).
 
-GNU time observed the launcher including imports, checks, comparisons
-and JSON. No offer, staged synthetic offer and A:2 veto exited 0, 0, 1
-in 12.58, 12.38, 12.22 seconds with peak host RSS of 646792, 666148,
-653200 KiB respectively. Invalid B:3 exited 2 with no plan. These
-single host observations do not predict guest costs. The RV64 blocks
-occupy 12 bytes. Packed samples, starts and two saved pairs need at
-most 256, 114 and 4 bytes respectively. Only the fresh block has the
-referenced local proof. No proof of intent, CLI, scheduling, reuse,
-recovery or cost. No model evaluation, guest boot, image or RAM
-measurement, persistent state, full gate or deployment.
+A fresh run vetoed A:8 in invocation eight at tick 15. One private
+eight-call original retry gave 145 attempts and the same 144 publications.
+Cost rose to 8,339 versus 7,992 fixed. Vetoing the first invocation
+after exchange in a shorter run preserved both previous preferences.
+A varied stream required a fresh seed at start 3 after A ended at 2.
+The new checks reconstructed all 72 cumulative rows from single runs.
+A corrupt retry and swapped artifact failed separately. Absent, malformed,
+oversized, stale, wrong threshold and overbudget offers kept direct service.
+Phase length 5 exited 2 with no plan. The maximum case reached 912
+publications, 913 attempts and 29,216 modeled block steps.
 
-**Runtime handoff.** The supplied Runtime `fa6adb45` and Research
-`92efd934` reports are separate evidence. Replay `fair_roll.uneven`
-against direct A and stride2 B at cap 2. Measure retired instructions,
-image and peak RAM including dispatch, checking and clearing both
-caches. Repeat the staged fixture with A:2, recording publication
-tick 5 and the single original retry. Research should check whether
-the reported queue result covers a same-tick reset with two live
-caches and a veto before either cursor advances.
+GNU time observed the launcher including imports, reference, comparisons
+and JSON once per case. Direct, learned and veto exited 0, 0, 1 in
+12.17, 12.33, 12.09 seconds with peak host RSS of 658348, 656628,
+653708 KiB. The 12 block bytes, four bits for two possible preference
+fields, six bytes of observation scratch and four bytes of window state
+are payload figures. Only the blocks were emitted. Python retains bounded
+diagnostic records. No guest image, RAM, timing, model or token trial.
+Only the restricted fresh block carries the local proof. Intent, CLI,
+learning, scheduling, costs and recovery remain empirical. No full gate,
+deployment or persistent storage.
+
+**Handoff.** The supplied Runtime `1a7932be` and Research `bac973b7`
+reports are separate evidence. Runtime should replay `fair_roll.session`
+against compact cap 2 with both jobs adjacent, measuring instructions,
+image and peak RAM including the fifth invocation and final A:8 recovery.
+Research should check whether its lifecycle result covers discarding
+both pending preferences on veto while clearing both windows and
+preserving each FIFO projection.
+
+## Earlier mixed stride FAIR 2 replay
+
+2026-12-15 · [Kafka Streams](https://kafka.apache.org/documentation/streams/architecture/)
+motivated independent state and [SQLite window callbacks](https://www.sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+informed private subtraction and addition. The staged sample gave A
+2, 0, 2 and B 2, 1, 1 at 382 versus 329 fixed. All six vetoes recovered.
+A:2 retried at tick 5 at 448 versus 413. Continuous service cost 339,
+direct 369. Uneven work cost 595 versus 569 fixed, with direct A and
+stride2 B saving 13 over uniform. The maximum trial reached 114
+publications, 115 attempts and 3,680 block steps. Earlier launches took
+12.22–12.58 seconds. Same-tick resets cleared both caches.
 
 ## Earlier stride two replay
 

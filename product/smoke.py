@@ -866,6 +866,160 @@ def check_fair_roll(env):
             raise AssertionError(bad)
 
 
+def check_session(env):
+    contract = json.loads(Path("product/os/os1.json").read_text(encoding="utf-8"))["fair_roll"]
+    f = contract["session"]
+    limits, args, good = f["limits"], f["args"], f["proposal"].encode()
+    assert args[3] == ",".join(["6", "7"] * 16)
+    assert args[4:6] == ["0,3,6,9,12,15,18,21,24", "0,1,2,3,4,5,6,7,8"]
+    assert f["veto"] == "A:8" and f["count_per_window"] == 4
+    assert limits["max_preferences"] == 2 and limits["max_retained_windows"] == 0
+    assert f["policies_in_tie_order"] == ["direct", "rolling", "stride2"]
+
+    def invoke(offer=good, pin=args, veto=None, reason=None):
+        flags = ["--proposal"] if offer is not None else []
+        if veto:
+            flags.extend(["--veto", veto])
+        source, reviews = BytesIO(offer if offer is not None else b"ignored"), []
+        result = app.run(pin + flags, source, env, preview=reviews.append)
+        assert source.tell() == (0 if offer is None else min(34, len(offer)))
+        assert result["status"] == ("refused" if reason else "accepted") and result["reason"] == reason
+        review = result["review"]
+        assert reviews == [review] and review["allowed_effects"] == []
+        assert review["intent"] == dict(mask="if x < 7 then 1 else 0", sum_width=8)
+        assert review["eligible"] == (offer is not None and reason in (None, "rollback"))
+        if review["eligible"]:
+            assert review["decoded"] == review["intent"]
+        assert review["compact"] == dict(hex="13257500", fuel=1)
+        assert review["original"] == dict(hex="930570003325b500", fuel=2)
+        return result
+
+    # Reconstruct each fixed prefix from the existing single-invocation service.
+    # Charge a reset on every row, even with no live windows.
+    def fixed_costs(swapped, veto=None):
+        pins = args[:8]
+        if swapped:
+            pins[4:6] = pins[4:6][::-1]
+        pin, _, _ = app.requirement(pins)
+        rows = app.fair_roll.compare(pin, blocks, None, veto, False)["fixed"]
+        return [r["units"] + 1 for r in rows]
+
+    pin, _, _ = app.requirement(args)
+    blocks = app.checked_blocks(pin, None, env)
+    before, after, fault = fixed_costs(False), fixed_costs(True), fixed_costs(True, ("A", 8))
+    cold = dict(A="stride2", B="stride2")
+    first, second = dict(A="direct", B="rolling"), dict(A="rolling", B="direct")
+    assert f["cold_policy"] == "stride2"
+    clean = invoke()
+    failed = invoke(veto=f["veto"], reason="rollback")
+    assert clean["plan"]["policy"] == "ROLL" and failed["plan"]["policy"] == "DIRECT"
+    assert failed["plan"]["block"] == failed["review"]["original"]
+    for report, vetoed in ((clean, False), (failed, True)):
+        s, fixed = report["selected"], report["fixed"]
+        assert len(fixed) == limits["max_fixed_rows"] == 72
+        assert s["publications"] == f["publications"] == 144 and s["attempts"] == 144 + vetoed
+        assert s["costs"]["reset"] == len(s["invocations"]) == 8
+        assert s["costs"]["preference_writes"] == 16 - 2 * vetoed
+        assert s["costs"]["observations"] == 144 - 3 * vetoed
+        assert s["units"] == sum(s["costs"].values())
+        totals, selected = [0] * 72, 0
+        for i, row in enumerate(s["invocations"]):
+            recovered = vetoed and i == 7
+            assert row["policies"] == (cold if i == 0 else first if i <= 4 else second)
+            assert row["retained"] == (first if i < 4 else second)
+            assert row["counts"] == dict(A=[4] * 9, B=[4] * 9)
+            assert row["max_wait"] <= 2 and not row["occupied"]
+            assert row["costs"]["checks"] == row["attempts"] == 18 + recovered
+            assert row["costs"]["commits"] == 18 and row["costs"]["reset"] == 1
+            assert row["units"] == sum(row["costs"].values())
+            for j in "AB":
+                items = [x for g in row["trace"] if g["job"] == j for x in g["items"]]
+                assert items[0]["previous"] is None and items[0]["calls"] == 8
+                assert [x["start"] for x in items] == list(range(0, 27, 3) if (j == "A") == (i < 4)
+                                                           else range(9))
+            selected += row["units"]
+            assert s["prefix_units"][i] == selected == (f["veto_units"] if recovered else f["prefix_units"][i])
+            costs = fault if recovered else before if i < 4 else after
+            totals = [a + b for a, b in zip(totals, costs)]
+            assert [r["prefix_units"][i] for r in fixed] == totals
+            assert min(totals) == (f["veto_best_units"] if recovered else f["best_prefix_units"][i])
+            assert report["prefix_best_indices"][i] == totals.index(min(totals))
+            assert report["prefix_delta_units"][i] == selected - min(totals)
+        assert report["best_fixed"] == fixed[totals.index(min(totals))]
+        assert report["delta_units"] == selected - min(totals) == 347
+        assert all(r["units"] == sum(r["costs"].values()) == r["prefix_units"][-1] for r in fixed)
+    assert clean["selected"]["invocations"][:7] == failed["selected"]["invocations"][:7]
+    last = failed["selected"]["invocations"][-1]
+    assert last["retry"] == dict(job="A", index=8, tick=15, block="original", start=8,
+                                 previous=None, mode="direct", calls=8, value=4)
+    assert last["trace"][-2]["items"][-1]["mode"] == "update" and f["retry_tick"] == 15
+    assert last["trace"][-1]["block"] == "original"
+
+    # A veto immediately after the exchange would otherwise replace both choices.
+    short = args[:-1] + ["1"]
+    aborted = invoke(pin=short, veto="A:8", reason="rollback")["selected"]["invocations"]
+    assert aborted[0]["retained"] == aborted[1]["policies"] == aborted[1]["retained"] == first
+    assert aborted[1]["costs"]["preference_writes"] == aborted[1]["costs"]["scores"] == 0
+    # An old A window at 2 would be eligible for an erroneous hit at 3.
+    varied = args[:3] + ["-1,7,8,9,10,11,12,13,6,6,6,6,6,6,6", "0,1,2", "3,5,7",
+                         "0A3,0B3", "0add,0enable,6revert", "--session", "1"]
+    x, y = invoke(pin=varied)["selected"]["invocations"]
+    assert x["counts"] == dict(A=[1, 1, 2], B=[3, 5, 7])
+    assert y["counts"] == dict(A=[3, 5, 7], B=[1, 1, 2])
+    assert y["policies"] == dict(A="rolling", B="stride2")
+    assert y["trace"][0]["items"][0]["previous"] is None
+    assert y["trace"][0]["items"][0]["mode"] == "seed"
+    # One adjacent hit saves 18 units. Eight windows cost 17 to cache, nine cost 19.
+    assert app.fair_roll.preference(8, 1, 0) == "rolling"
+    assert app.fair_roll.preference(9, 1, 0) == "direct"
+    assert app.fair_roll.preference(9, 1, 1) == "stride2"
+
+    baseline = invoke(None)
+    for offer, reason in [(b"bad", "malformed_proposal"), (good * 2, "proposal_too_large"),
+                          (good.replace(b"0a", b"09"), "stale_generation"),
+                          (good.replace(b":7:", b":8:"), "wrong_threshold"),
+                          (good[:-1] + b"9", "over_budget")]:
+        refused = invoke(offer, reason=reason)
+        assert refused["plan"] == baseline["plan"] and refused["plan"]["policy"] == "DIRECT"
+        assert refused["selected"]["units"] == baseline["selected"]["units"] + 8
+        for row, base in zip(refused["selected"]["invocations"], baseline["selected"]["invocations"]):
+            assert "retained" not in row and row["trace"] == base["trace"] and not row["events"]
+        if reason == "wrong_threshold":
+            assert refused["review"]["decoded"]["mask"] == "if x < 8 then 1 else 0"
+    for bad in [args[:-1] + [s] for s in ("0", "5", "01", "x")] + [
+            args[:7] + ["-"] + args[8:], contract["uneven"]["args"] + ["--session", "2"]]:
+        try:
+            app.requirement(bad)
+        except ValueError as error:
+            assert str(error) == "invalid_session"
+        else:
+            raise AssertionError(bad)
+
+    # Isolate the selected service so a fixed original trial cannot catch this first.
+    swapped, _, _ = app.requirement(args[:4] + args[4:6][::-1] + args[6:])
+    broken = dict(blocks, pair_bits=blocks["pair_bits"].copy())
+    broken["pair_bits"][15] = 1
+    try:
+        app.fair_roll.replay(swapped, broken, ("A", 8), second, offered=True, learn=True)
+    except ValueError as error:
+        assert str(error) == "inconsistent_replay"
+    else:
+        raise AssertionError("corrupt private retry")
+    try:
+        app.fair_roll.compare(pin, dict(blocks, compact=blocks["original"]),
+                              app.roll.Extension(7, 8), None, True)
+    except ValueError as error:
+        assert str(error) == "inconsistent_reference"
+    else:
+        raise AssertionError("wrong compact artifact")
+    full = invoke(pin=args[:3] + [",".join(["6", "7"] * 32), "all", "all", "0A57,0B57",
+                                  "0add,0enable,114revert", "--session", "4"],
+                  veto="B:56", reason="rollback")
+    assert full["selected"]["publications"] == limits["max_publications"] == 912
+    assert full["selected"]["attempts"] == limits["max_attempts"] == 913
+    assert max(r["costs"]["block_steps"] for r in full["fixed"]) == limits["max_block_steps"] == 29216
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
@@ -877,9 +1031,11 @@ if __name__ == "__main__":
         check_fair(env)
         check_roll(env)
         check_fair_roll(env)
+        check_session(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
     print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")
     print("PASS Sloprove OS — COUNT_LT creation, cooperative service, fixed baselines and recovery checked")
     print("PASS Sloprove OS — FAIR 2 staging, two FIFO queues, fixed grants and private retry checked")
     print("PASS Sloprove OS — ROLL 8 creation, stride two, gaps, fixed crossover and private retry checked")
     print("PASS Sloprove OS — FAIR 2 over ROLL 8, private caches, fixed pairs and rollback checked")
+    print("PASS Sloprove OS — changing FAIR 2 work, per-job preferences, prefixes and recovery checked")

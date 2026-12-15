@@ -48,6 +48,11 @@ def requirement(args):
     cut = integer(threshold, -64, 63, "unsupported_threshold")
     if profile is not schedule:
         pin = profile.requirement(generation, cut, samples, *work)
+        if profile is fair_roll and flags[:1] == ["--session"]:
+            if len(flags) < 2:
+                raise ValueError("invalid_session")
+            pin = fair_roll.session(pin, flags[1])
+            flags = flags[2:]
     else:
         if len(fields) != len(ready) or not re.fullmatch("[01]+", ready):
             raise ValueError("invalid_stream")
@@ -81,7 +86,7 @@ def proposal(pin, stdin):
     if len(data) > MAX_OFFER:
         raise ValueError("proposal_too_large")
     policy = {fair.Intent: b"FAIR", roll.Intent: b"ROLL", fair_roll.Intent: b"ROLL",
-              schedule.Intent: b"COOP"}[type(pin)]
+              fair_roll.Session: b"ROLL", schedule.Intent: b"COOP"}[type(pin)]
     m = re.fullmatch(rb"os1:([0-9a-f]{8}):COUNT_LT:(0|-?[1-9][0-9]?):"
                      + policy + rb":([1-9])\n?", data)
     if not m:
@@ -124,7 +129,7 @@ def checked_blocks(pin, candidate, env):
     return blocks
 
 
-def run(args, stdin, env=None):
+def run(args, stdin, env=None, preview=None):
     pin, offered, veto = requirement(args)
     candidate = reason = None
     if offered:
@@ -134,14 +139,21 @@ def run(args, stdin, env=None):
             reason = str(error)
     with (imports(COMMON + RV64) if env is None else nullcontext(env)) as local:
         blocks = checked_blocks(pin, candidate, local)
+    review = None
+    if isinstance(pin, fair_roll.Session):
+        review = fair_roll.review(pin, candidate, blocks)
+        if preview is not None:
+            preview(review)
     if not blocks["matched"]:
         reason = "wrong_threshold"
         if isinstance(pin, WINDOW_INTENTS) and candidate.width != pin.width:
             reason = "over_budget" if candidate.width > pin.width else "wrong_width"
         candidate = None
     profile = {fair.Intent: fair, roll.Intent: roll, fair_roll.Intent: fair_roll,
-               schedule.Intent: schedule}[type(pin)]
+               fair_roll.Session: fair_roll, schedule.Intent: schedule}[type(pin)]
     comparison = profile.compare(pin, blocks, candidate, veto, offered)
+    if review is not None:
+        comparison["review"] = review
     matched = (candidate is not None) if offered else None
     if veto is not None:
         candidate, reason = None, reason or "rollback"
@@ -164,7 +176,8 @@ def run(args, stdin, env=None):
 
 def main():
     try:
-        report = run(sys.argv[1:], sys.stdin.buffer)
+        report = run(sys.argv[1:], sys.stdin.buffer,
+                     preview=lambda data: print(json.dumps(data), file=sys.stderr, flush=True))
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError):
         report = dict(status="refused", reason="reference_unavailable", plan=None)
     except ValueError as error:
