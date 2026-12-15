@@ -8,6 +8,9 @@ For an owned `.nes` file, open [the offline NES inspector](nes/index.html)
 in a local browser. See the [mapper 0 profile and JSON interface](nes/README.md).
 This separate tool needs neither Lean nor Python.
 
+For the original Crossing GBA maze, use [Sloprove Retro Harness](retro/README.md)
+to export a Godot data pack, edit the board and rebuild the game offline.
+
 ## Quickstart
 
 From a clean checkout, run at the repository root with Python 3.8+ (standard

@@ -1,0 +1,175 @@
+"""Offline black-box tests for the source-only Retro Harness. Run at repo root."""
+
+import hashlib
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+CLI = [sys.executable, "-B", "product/retro/harness.py"]
+PROFILE = dict(schema="board-v1", template="crossing-v1", width=8, height=8)
+ROWS = ["...#....", ".#.#.##.", ".#...#..", ".###.#.#",
+        "...#...#", "##.###.#", "...#...#", ".###.#.."]
+SAMPLE = dict(PROFILE, start=0, goal=63, cells=ROWS)
+
+
+def invoke(action, *paths, reason=None, code=0):
+    original = paths[0].read_bytes() if len(paths) == 2 and paths[0].is_file() else b""
+    dst = paths[-1]
+    prior = dst.read_bytes() if dst.is_file() else None
+    proc = subprocess.run([*CLI, action, *paths], capture_output=True, timeout=10)
+    assert proc.returncode == code and not proc.stderr, (action, proc)
+    report = json.loads(proc.stdout)
+    if original:
+        assert paths[0].read_bytes() == original
+    if code:
+        assert report == dict(status="refused" if code == 1 else "error", reason=reason), report
+        if prior is None:
+            assert not dst.exists()
+        else:
+            assert dst.read_bytes() == prior
+        return
+    output = dst.read_bytes()
+    assert report == dict(status="accepted", action=action, input_bytes=len(original),
+                          output_bytes=len(output), **PROFILE), report
+    return output
+
+
+def inspect_pack(pack, expected):
+    # Walk the Godot 4.3 directory independently of the writer.
+    assert len(pack) == 352
+    assert struct.unpack_from("<4s5I", pack) == (b"GDPC", 2, 4, 3, 0, 0)
+    base, = struct.unpack_from("<Q", pack, 24)
+    assert base == 160 and pack[32:96] == bytes(64)
+    count, length = struct.unpack_from("<II", pack, 96)
+    assert count == 1 and pack[104:104 + length] == b"res://board.json"
+    offset, size, digest, flags = struct.unpack_from("<QQ16sI", pack, 104 + length)
+    assert offset == flags == 0 and pack[140 + length:base] == bytes(4)
+    payload = pack[base + offset:base + offset + size]
+    assert digest == hashlib.md5(payload, usedforsecurity=False).digest()
+    assert pack[base + size:] == bytes((-size) % 32)
+    assert payload == json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+    return payload
+
+
+def with_payload(pack, payload):
+    # Give invalid JSON and invalid boards a matching digest and directory size.
+    result = bytearray(pack)
+    struct.pack_into("<Q", result, 128, len(payload))
+    result[136:152] = hashlib.md5(payload, usedforsecurity=False).digest()
+    result[160:] = payload.ljust(192, b"\0")
+    return bytes(result)
+
+
+def changed(data, offset, value):
+    return data[:offset] + bytes([value]) + data[offset + 1:]
+
+
+def check(root):
+    src, pack, dst = (root / name for name in ("my maze.gba", "board.pck", "copy.gba"))
+    rom = invoke("sample", src)
+    # Pin v1 including its instructions. Changing the game needs a new template.
+    assert hashlib.sha256(rom).hexdigest() == (
+        "364ecd6c4b89d1b45f47604df16d38b0ddd173ced3f704d447b1740b9572033d"
+    )
+    assert len(rom) == 1024 and rom[:4] == bytes.fromhex("2e 00 00 ea")
+    assert rom[4:160] == bytes(156) and rom[178] == 0x96
+    assert (sum(rom[160:190]) + 25) % 256 == 0
+    assert rom[760:770] == b"BOARD\x01\x08\x08\x00\x3f"
+    assert rom[770:834] == bytes(c == "#" for c in "".join(ROWS))
+    pck = invoke("export", src, pack)
+    payload = inspect_pack(pck, SAMPLE)
+    assert len(payload) == 185 and invoke("import", pack, dst) == rom
+    assert invoke("export", dst, root / "again.pck") == pck
+    text = root / "board.json"
+    editable = invoke("unpack", pack, text)
+    assert json.loads(editable) == SAMPLE
+    assert invoke("pack", text, root / "same.pck") == pck
+
+    # Open the wall at (3,0). Only cell 3 changes, including after re-export.
+    edited = root / "edit.pck"
+    edit_rom = root / "edit.gba"
+    text.write_bytes(editable.replace(b"...#....", b"........"))
+    new_pack = invoke("pack", text, edited)
+    inspect_pack(new_pack, dict(SAMPLE, cells=["........", *ROWS[1:]]))
+    new_rom = invoke("import", edited, edit_rom)
+    assert rom[773] == 1 and new_rom == changed(rom, 773, 0)
+    assert invoke("export", edit_rom, root / "check.pck") == new_pack
+
+    # A second, independently constructed board exercises two-digit starts.
+    fresh = dict(SAMPLE, start=62, goal=10, cells=["........"] * 8)
+    text.write_bytes(json.dumps(fresh).encode().ljust(2048))
+    fresh_pack = root / "fresh.pck"
+    inspect_pack(invoke("pack", text, fresh_pack), fresh)
+    expected = rom[:768] + bytes([62, 10]) + bytes(64) + rom[834:]
+    assert invoke("import", fresh_pack, root / "fresh.gba") == expected
+
+    count = 0
+
+    def refuse(action, data, reason):
+        nonlocal count
+        path = root / "bad"
+        path.write_bytes(data)
+        invoke(action, path, root / "absent", code=1, reason=reason)
+        assert path.read_bytes() == data
+        count += 1
+
+    for offset in (0, 4, 189, 200, 761, 767, 834, 1023):
+        refuse("export", changed(rom, offset, rom[offset] ^ 1), "unknown_template")
+    refuse("export", rom[:-1], "gba_size")
+    refuse("export", rom + b"\0", "too_large")
+    refuse("export", changed(rom, 770, 2), "board_cells")
+    refuse("export", changed(rom, 768, 3), "board_endpoints")
+    refuse("export", changed(rom, 769, 64), "board_endpoints")
+    refuse("export", changed(changed(rom, 771, 1), 778, 1), "no_route")
+
+    for offset, value, reason in [
+        (0, 0, "pck_version"), (4, 3, "pck_version"), (12, 4, "pck_version"),
+        (20, 1, "pck_flags"), (152, 1, "pck_flags"), (24, 0, "pck_layout"),
+        (96, 2, "pck_layout"), (100, 99, "pck_layout"), (104, 46, "pck_layout"),
+        (120, 1, "pck_layout"), (127, 255, "pck_layout"), (135, 255, "pck_size"),
+        (156, 1, "pck_layout"), (351, 1, "pck_layout"), (160, 0, "pck_digest"),
+    ]:
+        refuse("import", changed(pck, offset, value), reason)
+    refuse("import", pck[:-1], "pck_size")
+    refuse("import", pck + b"\0", "too_large")
+    refuse("unpack", pck[:160], "pck_size")
+    for bad, reason in [
+        (b" " + payload, "noncanonical_board"),
+        (payload.replace(b"crossing-v1", b"crossing-v2"), "board_profile"),
+        (payload.replace(b"#", b"x", 1), "board_cells"),
+        (payload.replace(b'"start":0', b'"start":3'), "board_endpoints"),
+        (b"\xff" + payload[1:], "invalid_json"),
+    ]:
+        refuse("import", with_payload(pck, bad), reason)
+
+    for patch, reason in [
+        (dict(extra=1), "board_fields"), (dict(width=8.0), "board_profile"),
+        (dict(start=False), "board_endpoints"), (dict(goal=0), "board_endpoints"),
+        (dict(start=-1), "board_endpoints"), (dict(cells=ROWS[:-1]), "board_cells"),
+        (dict(cells=["......."] * 8), "board_cells"),
+        # The only apparent step wraps from the end of row 0 to row 1.
+        (dict(start=7, goal=8, cells=["#######.", ".#######"] + ["########"] * 6),
+         "no_route"),
+    ]:
+        refuse("pack", json.dumps(dict(SAMPLE, **patch)).encode(), reason)
+    refuse("pack", b'{"goal":1,' + payload[1:], "duplicate_field")
+    refuse("pack", b"[" * 2048, "invalid_json")
+    refuse("pack", payload.ljust(2049), "too_large")
+    invoke("pack", root, root / "absent", code=1, reason="regular_file_required")
+    invoke("export", src, src, code=2, reason="output_exists")
+    invoke("import", pack, dst, code=2, reason="output_exists")
+    invoke("sample", src, code=2, reason="output_exists")
+    assert src.read_bytes() == dst.read_bytes() == rom and pack.read_bytes() == pck
+    print(f"PASS Crossing v1 | 1024 -> 352 -> 1024 bytes | edit at 0x305 | "
+          f"{count} invalid files refused | existing files preserved")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("smoke checks require Python assertions")
+    with tempfile.TemporaryDirectory(dir="product/retro", prefix="smoke-") as tmp:
+        check(Path(tmp))

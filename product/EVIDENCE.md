@@ -1,65 +1,87 @@
-# Add an offline NES cartridge layout inspector for mapper 0
+# Round trip an original GBA maze through a Godot board data pack
 
-2026-12-15 · Reviewed the preliminary comparison and checked both primary
-works before implementing the [local inspector](nes/README.md).
+2026-12-15 · [Retro Harness v0.1](retro/README.md). Reviewed the preliminary
+comparison and checked these primary works before editing.
 
-- [JSNES ROM loader](https://raw.githubusercontent.com/bfirsh/jsnes/master/src/rom.js)
-  accepts typed arrays. `ROM.load` tests byte 7 with mask 0x0c against
-  0x08 for NES 2.0 and skips 512 bytes for a trainer. Its bank copies
-  stop at EOF and can leave zero-filled tails before setting `valid`.
-  `_loadINES1Header` drops the upper mapper nibble if bytes 8–15 contain
-  nonzero data. We refuse those headers and require exact length before
-  exposing any ranges. Emulator acceptance cannot establish completeness.
-- [FCEUX iNES Header Editor](https://fceux.com/web/help/InesHeaderEditor.html)
-  exposes mapper, mirroring, RAM and region, with Restore and Save As
-  for correcting old headers. Its documentation warns that edits can
-  break loading. We display declared fields and decline repair. Neither
-  workflow establishes authenticity or playability.
-- [iNES layout](https://www.nesdev.org/wiki/INES) specifies a 16-byte header,
-  16 KiB PRG units and 8 KiB CHR units, with optional trailers and extensions.
-  This profile excludes them, including legitimate region metadata.
+- [Godot 4.3 stable PCKPacker](https://github.com/godotengine/godot/blob/4.3-stable/core/io/pck_packer.cpp)
+  defaults to 32-byte alignment. `flush` pads UTF-8 paths to four bytes,
+  writes 64-bit relative offsets and lengths, and pads even the final file.
+  [PackedSourcePCK](https://github.com/godotengine/godot/blob/4.3-stable/core/io/file_access_pack.cpp)
+  adds the data base to the entry offset and rejects unsupported format
+  versions. We pin format 2 and engine 4.3.0, reconstruct the single-entry
+  directory and check every byte including MD5 and padding. A readable pack
+  alone says nothing about board semantics or authorship.
+- [devkitPro gbafix v1.05](https://github.com/devkitPro/gba-tools/blob/master/src/gbafix.c)
+  computes `HeaderComplement` as the low byte of minus 0x19 minus the sum
+  over 0xA0 through 0xBC. Its `-p` option pads to a power of two with 0xFF.
+  A changed game instruction or board can leave that complement intact.
+  Use a fixed 1,024-byte template and compare every byte outside the
+  66-byte board. No header repair or extra padding is accepted.
+- [mGBA 0.10.5 GBAIsROM](https://github.com/mgba-emu/mgba/blob/0.10.5/src/gba/gba.c)
+  checks 0xEA at byte 3 and 0x96 at 0xB2 on its ordinary cartridge path.
+  Recognition does not establish BIOS boot. The generated game leaves
+  logo bytes zero and targets direct cartridge entry only.
 
-Chose one layout function shared by byte views and a bounded File slice.
-Reading only the header and size avoids loading game data. Rejected an
-emulator fallback. The first-use priority is opening an owned file offline
-without installation. The marketing fuel 4 versus 5 regression with normal
-Lean imports remains in the backlog.
+## Decision and local results
 
-## Local checks
+No matching harness appeared in this checkout or the targeted public
+search. Unpublished work remains unknown. Used the handoff's first-use
+priority for a cold offline CLI test. The marketing replay suggestion
+concerns the separate GB/GBC runtime and remains with that lane.
 
-- `node product/nes/smoke.js` exited 0 on Node 26.13.1. Both byte views
-  and Blobs passed 16 accepted and 63 refused cases. The 24,592-byte
-  fixture gave offsets 16 and 16,400. Removing one byte gave `truncated`.
-  Setting byte 6 to 0x10 gave `unsupported_mapper`. A simulated file over
-  8 GiB requested only bytes [0, 16). Read failures gave `read_error`.
-  A separate Node check matched the documented JSON and varied bytes 6
-  and 7 across all 65,536 combinations on this fixture. Only byte 6 in
-  0–3 with byte 7 zero passed. Local HTML asset and ID checks also passed.
-- Node File objects and a DOM stand-in exercised the picker handler,
-  both example buttons, table clearing and a late read after reselection.
-  Chrome could not start under the workspace sandbox and automatic review
-  rejected the retry. Native picker behavior, local script permissions
-  and rendering remain untested. No owned cartridge was needed or run.
-- `python3 -B product/smoke.py` exited 0 on Python 3.14.4 and Lean 4.36.0.
-  The CLI folded 38 to 36 bytes with result 8192 and fuel 79. Refusals,
-  limits and preservation of existing files passed. No Wasm was executed.
+Export only canonical `board-v1` JSON as `res://board.json` and rebuild
+from the local `crossing-v1` source. Rejected embedding a recovery ROM
+because it could mask a broken board decoder. Each endpoint has its own
+byte, followed by 64 row-major floor or wall bytes. Require a walkable
+route and fresh output names.
 
-This JavaScript checks header declarations and file size only. It has no
-Lean proof. No full verification gate, deployment, performance or adoption
-assessment was run here.
+- `python3 -B product/retro/smoke.py` exited 0 on Python 3.14.4. A fresh
+  GBA → PCK → GBA yielded 1,024 → 352 → 1,024 bytes with identical ROMs.
+  Re-export and unchanged JSON repacking reproduced the pack. Opening
+  (3, 0) changed exactly byte 0x305 from 1 to 0. An independent directory
+  read found 185 JSON bytes. The CLI accepted a second level with a
+  2,048-byte JSON input and refused 48 invalid files without output,
+  including truncation, changed instructions, extra entries, encryption
+  flags, bad offsets, invalid cells with a correct MD5 and a blocked goal
+  route. Existing destinations survived. All six guide actions passed in
+  temporary storage.
+- Additional in-memory checks round-tripped all 4,032 ordered distinct
+  endpoint pairs on an open board. Packed JSON spanned 184–186 bytes.
+  Flipping bit zero separately at all 958 fixed ROM positions gave
+  `unknown_template` each time.
+- One-off local LLVM disassembly decoded all 67 ARM instructions. A small
+  independent instruction model on the generated source fixture checked
+  tile colors, blocked moves, edge handling, reaching the goal, movement
+  lock, reset and the shortcut. These development checks are outside
+  the portable smoke test. No engine, emulator, stock BIOS or physical
+  console was run. A compatible Godot host is still required.
+- `python3 -B product/smoke.py` exited 0 with Lean 4.36.0. The optimizer
+  folded 38 to 36 bytes with result 8192 and passed its refusal checks.
+  `node product/nes/smoke.js` exited 0 with Node 26.13.1, 16 accepted and
+  63 refused cases through both byte and Blob interfaces. Some shell
+  invocations printed sandbox stream warnings without failing.
 
-## Handoff
+No supplied code was executed. No Lean proof covers the harness, game,
+pack compatibility or CLI. Full verification and commit remain external.
 
-The checkout had no NES inspector. Public branch lookup did not list
-`web/rom-lab` and its evidence lookup returned 404. Its current contents
-and integration remain unconfirmed. That lane can route an NES File to
-`inspectNESFile` and consume [nes-layout-v1](nes/README.md#integration)
-without coupling this tool to GB/GBC execution or Boolean operations.
+**Research request** — prove decode after encode for a 66-byte record with
+two bounded endpoint bytes and 64 binary cells. For a legal change at
+index i below 64, prove bytes other than 2 + i are unchanged. Keep route
+search, file envelopes and gameplay outside this first lemma.
 
-**Research request** — specify exact-length admission for one or two PRG
-banks and zero or one CHR bank. Prove the two half-open segments are
-contiguous, in bounds and end at EOF, including the empty CHR case.
-Please supply a one-byte-short counterexample for each bank combination.
+## Earlier NES inspector
+
+2026-12-15 · [JSNES](https://raw.githubusercontent.com/bfirsh/jsnes/master/src/rom.js)
+can leave short banks zero-filled and drops the upper mapper nibble on
+dirty legacy headers. [FCEUX](https://fceux.com/web/help/InesHeaderEditor.html)
+allows header edits and warns they may break loading. The
+[offline inspector](nes/README.md) reads 16 header bytes and file size,
+requires exact mapper 0 layout and declines repair. The earlier flag sweep
+accepted only byte 6 values 0–3 with byte 7 zero. A 24,592-byte fixture
+gave offsets 16 and 16,400. A DOM stand-in exercised selection changes,
+but native browser operation and playability remain untested. ROM Lab can
+consume `inspectNESFile` and `nes-layout-v1`. Integration is unconfirmed.
+A later proof could establish contiguous banks ending exactly at EOF.
 
 ## Earlier optimizer increment
 

@@ -1,0 +1,152 @@
+"""Crossing board-v1 validation and deterministic data formats."""
+
+import hashlib
+import json
+import struct
+
+import crossing
+
+
+PROFILE = dict(schema="board-v1", template="crossing-v1", width=8, height=8)
+SAMPLE = dict(PROFILE, start=0, goal=63, cells=[
+    "...#....",
+    ".#.#.##.",
+    ".#...#..",
+    ".###.#.#",
+    "...#...#",
+    "##.###.#",
+    "...#...#",
+    ".###.#..",
+])
+TEMPLATE = crossing.template()
+RESOURCE = b"res://board.json"
+BASE = 160
+JSON_LIMIT = 2048
+PACK_LIMIT = 352
+
+
+class Refusal(ValueError):
+    """A stable diagnostic for data outside the profile."""
+
+
+def check(board):
+    if type(board) is not dict or board.keys() != SAMPLE.keys():
+        raise Refusal("board_fields")
+    for key, expected in PROFILE.items():
+        if type(board[key]) is not type(expected) or board[key] != expected:
+            raise Refusal("board_profile")
+    rows = board["cells"]
+    if (type(rows) is not list or len(rows) != 8 or
+            any(type(row) is not str or len(row) != 8 or set(row) - {".", "#"}
+                for row in rows)):
+        raise Refusal("board_cells")
+    cells = "".join(rows)
+    start, goal = board["start"], board["goal"]
+    if start == goal or any(type(i) is not int or not 0 <= i < 64 or cells[i] != "."
+                            for i in (start, goal)):
+        raise Refusal("board_endpoints")
+
+    seen = {start}
+    pending = [start]
+    while pending:
+        i = pending.pop()
+        if i == goal:
+            return board
+        y, x = divmod(i, 8)
+        for col, row in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= col < 8 and 0 <= row < 8:
+                j = row * 8 + col
+                if j not in seen and cells[j] == ".":
+                    seen.add(j)
+                    pending.append(j)
+    raise Refusal("no_route")
+
+
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise Refusal("duplicate_field")
+    return obj
+
+
+def from_json(data):
+    try:
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique_fields)
+    except Refusal:
+        raise
+    except (ValueError, RecursionError):
+        raise Refusal("invalid_json") from None
+    return check(obj)
+
+
+def to_json(board):
+    return json.dumps(check(board), sort_keys=True, separators=(",", ":")).encode()
+
+
+def editable_json(board):
+    return (json.dumps(check(board), sort_keys=True, indent=2) + "\n").encode()
+
+
+def to_gba(board):
+    check(board)
+    payload = bytes([board["start"], board["goal"]])
+    payload += bytes(ch == "#" for ch in "".join(board["cells"]))
+    offset = crossing.BOARD
+    return TEMPLATE[:offset] + payload + TEMPLATE[offset + len(payload):]
+
+
+def from_gba(data):
+    offset = crossing.BOARD
+    if len(data) != crossing.SIZE:
+        raise Refusal("gba_size")
+    if data[:offset] != TEMPLATE[:offset] or data[offset + 66:] != TEMPLATE[offset + 66:]:
+        raise Refusal("unknown_template")
+    start, goal = data[offset:offset + 2]
+    cells = data[offset + 2:offset + 66]
+    if max(cells) > 1:
+        raise Refusal("board_cells")
+    flat = "".join(".#"[v] for v in cells)
+    return check(dict(PROFILE, start=start, goal=goal,
+                      cells=[flat[i:i + 8] for i in range(0, 64, 8)]))
+
+
+def aligned(data, alignment):
+    return data + bytes(-len(data) % alignment)
+
+
+def pack_payload(payload):
+    # Godot 4.3 PCK v2, standalone, one unencrypted resource at relative offset 0.
+    path = aligned(RESOURCE, 4)
+    header = struct.pack("<4s5IQ64xI", b"GDPC", 2, 4, 3, 0, 0, BASE, 1)
+    directory = struct.pack("<I", len(path)) + path
+    digest = hashlib.md5(payload, usedforsecurity=False).digest()
+    directory += struct.pack("<QQ16sI", 0, len(payload), digest, 0)
+    return aligned(header + directory, 32) + aligned(payload, 32)
+
+
+def to_pck(board):
+    return pack_payload(to_json(board))
+
+
+def from_pck(data):
+    # Never follow supplied paths or offsets. Reconstruct the complete envelope,
+    # including padding and MD5, before interpreting any JSON.
+    if len(data) != PACK_LIMIT:
+        raise Refusal("pck_size")
+    if data[:20] != struct.pack("<4s4I", b"GDPC", 2, 4, 3, 0):
+        raise Refusal("pck_version")
+    if any(data[20:24]) or any(data[152:156]):
+        raise Refusal("pck_flags")
+    size = struct.unpack_from("<Q", data, 128)[0]
+    if not 0 < size <= len(data) - BASE:
+        raise Refusal("pck_size")
+    payload = data[BASE:BASE + size]
+    expected = pack_payload(payload)
+    if data[:136] != expected[:136] or data[152:] != expected[152:]:
+        raise Refusal("pck_layout")
+    if data[136:152] != expected[136:152]:
+        raise Refusal("pck_digest")
+    board = from_json(payload)
+    if payload != to_json(board):
+        raise Refusal("noncanonical_board")
+    return board
