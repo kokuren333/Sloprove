@@ -1,10 +1,24 @@
 {
-  "milestone": "Verify staged RV64 COUNT_LT 7 releases, dynamic grants and terminal recovery",
-  "commit_title": "Verify staged RV64 count replay and bounded grants",
+  "milestone": "Verify rolling RV64 COUNT_LT 7 disable, failed enable, revert and fresh reseeding",
+  "commit_title": "Verify RV64 rolling cache lifecycle and checked reseeding",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "cache_controls": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.controls",
+    "cache_confirmed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.confirmed",
+    "cache_fresh": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.fresh",
+    "cache_reseed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.reseed",
+    "cache_preserved": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.preserved",
+    "cache_terminal": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.terminal",
+    "cache_lockstep": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.lockstep",
+    "cache_simulation": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.simulation",
+    "cache_denial": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.denial",
+    "cache_publication": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.publication",
+    "cache_job_bounds": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.job_bounds",
+    "cache_clock": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.clock",
+    "cache_break_even": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.break_even",
+    "cache_checked_seed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.checked_seed",
     "staged_schedule": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.schedule",
     "staged_admission": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.admission",
     "staged_binding": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.binding",
@@ -857,6 +871,16 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_predicate_lifecycle_bounds": {
+    "scope": "limits.rv64_predicate_lifecycle. Clean p from (0,15) after shared m. Same fixed-four yield application marks and grants. Score and control telemetry charged where performed.",
+    "metric": "Staged illustrative units plus policy polls, clearing, private probes and score work. Separate body words include diagnostics.",
+    "search_budget": "Lifecycle, fixed rolling, fixed compact. Fixed rolling best found in all 18 rows. No optimality proof.",
+    "clean": {"U":2524,"L":null,"gap":null,"body_words":{"U":61,"L":null,"gap":null}},
+    "break_even": "Lifecycle loses 662 units to fixed rolling on clean p. No number of repeated cold p requests repays additional acquisition costs.",
+    "evidence": ["cache_simulation","cache_publication","cache_job_bounds","cache_break_even"],
+    "reproduce": "RecompileRV64PredicateLifecycle.md and targeted_checks.passed",
+    "unknown": ["denial cost","development overhead","guest instructions","image","peak RAM","latency","energy","area","lifetime savings"]
+  },
   "rv64_predicate_staged_bounds": {
     "scope": "limits.rv64_predicate_staged. Cold m then p stops on 5,6,12,13,28,29 then recovery on 13. Compare identical effects within each route only.",
     "metric": "Illustrative total units including admission, scheduling, switching, checking, recovery and reuse. Separate executed predicate body words.",
@@ -1282,6 +1306,18 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_predicate_lifecycle": {
+      "entry": "Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.replayLifecycle",
+      "domain": "Staged admission, fixed four, yield at 12. Two rolling jobs, no learned selection. Only the 8 score bits cross invocations.",
+      "observation": "Denied or signed staged prefix, retry flags, terminal refusal, tickets and waits. Audit each mode, control event and both retained slots. Only complete requests publish scores.",
+      "after_publication": {"12":"disable and clear both","14":"reject reordered diagnostic bits, preserve pause and undo","16":"confirm rolling with empty slots"},
+      "width":8, "jobs":2, "tickets_max":32, "ready_head_peer_publications_max":2, "private_retries_per_ticket_max":1,
+      "application_per_job":{"calls_max":256,"body_reserve":512,"selector_checks_max":16},
+      "additional_diagnostic_reserve":{"validations":2,"calls":4,"body_words":4},
+      "logical_slots":2, "bits_per_slot":263, "mode_bits":1, "block_bytes":12,
+      "excludes":["guest stores and scheduler","diagnostic correspondence","concurrency","crash recovery","arbitrary corruption","post-publication rollback"],
+      "evidence":["cache_controls","cache_confirmed","cache_fresh","cache_reseed","cache_preserved","cache_terminal","cache_lockstep","cache_simulation","cache_denial","cache_publication","cache_job_bounds","cache_clock","cache_break_even","cache_checked_seed","staged_binding","count_attempt_exact","rv64_recompile_sound"]
+    },
     "rv64_predicate_staged": {
       "entry": "Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.replayStaged",
       "domain": "rv64_predicate_scores preflights. Exactly two immutable 16-window jobs. Caller chooses dynamic or fixed four and optional yield after publication 12. Only scores cross requests.",
@@ -1740,6 +1776,14 @@
   },
   "measurements": [
     {
+      "fixture":"RecompileRV64PredicateLifecycle.md. Lean p after m. QEMU 10.2.1 application blocks only on retry 17.",
+      "policies":["lifecycle","fixed rolling","fixed compact"], "rows":["clean","no credit 17","retry 17","stop 17","stop 32"],
+      "units":[[3186,2524,4994],[3334,2524,4994],[3470,2724,5194],[2261,1706,2940],[3377,2717,5187]],
+      "body_words":[[102,61,256],[116,61,256],[124,77,272],[89,54,152],[118,77,272]],
+      "recovery_and_stop_tickets":[12,13,14,15,16,17,19,32], "denials":8, "qemu_register_pairs_matched":112,
+      "model_runs":0, "tokens":null, "monetary_cost":null
+    },
+    {
       "fixture": "RecompileRV64PredicateStaged.md. Lean. Each route passed 6 boundary recoveries and 6 stops, first and last refusal and last veto. QEMU 10.2.1 replays only the dynamic predicate blocks on stop 13.",
       "routes": ["dynamic","dynamic_yield12","four","four_yield12"], "policies": ["learned","RR"],
       "units": [[18352,14768],[18216,14706],[18150,14566],[18078,14568]],
@@ -2033,6 +2077,12 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateLifecycle",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateLifecycle.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateLifecycle.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64PredicateLifecycle.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64PredicateLifecycle.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileRV64PredicateLifecycle.lean blocks | python3 -c \"$(sed -n '/^mask = /,/^cases = /p' spec/RecompileRV64.md | sed '$d'; sed -n '/^```python$/,/^```$/p' spec/RecompileRV64PredicateLifecycle.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateStaged",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateStaged.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateStaged.lean",
@@ -2316,9 +2366,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Staged waits, score retention and failed prefixes proved. RR won all four comparisons. Move to lifecycle cache transitions and guest evidence before further selection work.",
+  "switch": "Lifecycle chronology and checked reseeding proved. Fixed rolling won every tested row. Switch to guest store correspondence before selector tuning.",
   "next": [
-    "Use RecompileRV64PredicateStaged.md fixed-four yield trace to check disable at 12, failed probe at 14 and revert at 16. Verify cleared slots, no hidden reseed, terminal prefixes and guest stores against fixed controls.",
+    "Compare guest stores to RecompileRV64PredicateLifecycle.md at 12, 14, 16 and first seeds 17 and 19. Resolve diagnostic and cold retry retention differences. Measure complete guest costs against fixed rolling and compact.",
     "Runtime handoff in RecompileRV64PredicateCountReplay.md. Verify actual guest denial, retry, terminal prefix, slot and selector, instructions, image and RAM versus fixed rolling and compact. Include reset from RecompileRV64CountRecovery.md.",
     "Replay RecompileRV64Recovery.md on the isolated guest. Check both reached faults, prefix, selector and terminal refusal against fixed full and early, including grouped and alternating instructions, image and peak RAM.",
     "Replay RecompileRV64Poll.md in offline guest COUNT_LT 7. Check exact-limit retirement, excess events, discarded suffix, veto recovery, instructions, image and peak RAM versus fixed compact.",

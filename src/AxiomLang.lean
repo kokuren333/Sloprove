@@ -42,6 +42,7 @@ import AxiomLang.RecompileRV64Poll
 import AxiomLang.RecompileRV64Predicate
 import AxiomLang.RecompileRV64PredicateCountReplay
 import AxiomLang.RecompileRV64PredicateInterleave
+import AxiomLang.RecompileRV64PredicateLifecycle
 import AxiomLang.RecompileRV64PredicateScores
 import AxiomLang.RecompileRV64PredicateStaged
 import AxiomLang.RecompileRV64Probe
