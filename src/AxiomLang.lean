@@ -14,6 +14,7 @@ import AxiomLang.RecompileFactor
 import AxiomLang.RecompileHosted
 import AxiomLang.RecompileMask
 import AxiomLang.RecompileNeural
+import AxiomLang.RecompilePacket
 import AxiomLang.RecompilePareto
 import AxiomLang.RecompilePartition
 import AxiomLang.RecompilePrefix

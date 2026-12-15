@@ -1,10 +1,17 @@
 {
-  "milestone": "Lift signed clamps and minimize Wasm bytes under exact operand ceilings",
-  "commit_title": "Verify signed clamp lifting and stack-constrained Wasm reordering",
+  "milestone": "Minimum whole-event responses for exact offline review with repeated demand",
+  "commit_title": "Verify minimum weighted review replies and replay held-out Wasm decisions",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "packet_request_spec": "AxiomProofs.Recompile.Review.Packet.request_spec",
+    "packet_lookup_eq": "AxiomProofs.Recompile.Review.Packet.lookup_eq",
+    "packet_review_eq": "AxiomProofs.Recompile.Review.Packet.review_eq",
+    "packet_necessary": "AxiomProofs.Recompile.Review.Packet.necessary",
+    "packet_minimum": "AxiomProofs.Recompile.Review.Packet.minimum",
+    "packet_bounded_iff": "AxiomProofs.Recompile.Review.Packet.bounded_iff",
+    "packet_review_bounded": "AxiomProofs.Recompile.Review.Packet.review_bounded",
     "clamp_value_eq": "AxiomProofs.Recompile.Clamp.value_eq",
     "clamp_compile_source": "AxiomProofs.Recompile.Clamp.compile_source",
     "clamp_execute_vm": "AxiomProofs.Recompile.Clamp.execute_vm",
@@ -261,6 +268,16 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "packet_bounds": {
+    "scope": "Fixed valid archive a and successful full recovery of msg. Any whole-event list decoded by recover with the same ordered result, no prior detail.",
+    "metric": "sum of fixed natural event weights w per reply",
+    "U": "cost w (packet a msg)", "L": "cost w (packet a msg)", "gap": 0,
+    "status": "Proved optimum for this decoder, including unit weights and additive payload charges.",
+    "search_budget": "One request deduplication, archive filter and ordered expansion. For q requests, d distinct, n archived, at most q*q + n*d + q*d header comparisons.",
+    "evidence": ["packet_request_spec", "packet_necessary", "packet_minimum", "packet_bounded_iff"],
+    "reproduce": "targeted_checks.passed and RecompilePacket.md",
+    "unknown": ["other codecs", "total traffic optimum", "actual tokens", "live latency", "host memory", "energy", "area", "lifetime break-even"]
+  },
   "clamp_bounds": {
     "scope": "Each fixed signed clamp, all equivalent canonical nested, eager and reordered modules at the same operand cap",
     "metric": "Complete Wasm bytes minimized, then peak operand slots on ties",
@@ -509,6 +526,14 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "packet": {
+      "entry": "Recompile.Review.Window.review", "lookup": "Recompile.Review.Packet.bounded",
+      "inputs": "Synthetic immutable snapshots with faithful transport, v1 scan and Window demand. Sender retains full history. No cross-round detail cache.",
+      "observation": "Exact optional report under sufficient reply cap. Missing detail, ambiguity, collision or short budget blocks publication. No execution authority.",
+      "budget": "Only additive response payload. Test weight is compact event JSON UTF-8 bytes plus one. Construction and full archive storage unbounded across rounds.",
+      "probe": "Owned canonical closed Wasm sums. Two VM slots, magnitude 65, explicit fuel, permitted, unobserved steps. Refusals retained.",
+      "evidence": ["packet_lookup_eq", "packet_review_eq", "packet_review_bounded", "packet_bounded_iff"]
+    },
     "clamp": {
       "entry": "Recompile.Clamp.recompile",
       "inputs": "Owned f(i32) -> i32 modules up to 57 bytes. Strict -64 <= lo < hi <= 63. Reject over-cap source, unsupported bytes and out-of-range host calls.",
@@ -686,6 +711,14 @@
   },
   "measurements": [
     {
+      "fixture": "RecompilePacket.md, Node v26.13.1, two held-out synthetic 16-round traces",
+      "bounded_cases": 32, "passed": 32, "stopped_each": 4, "records_each": 11,
+      "modes": ["full", "ordered", "packet"], "messages_each": [48,70,70],
+      "single": {"json_bytes": [18288,10621,10612], "median_js_ms": [2.248,2.093,2.139], "accepted": 7, "refused": 9},
+      "tripled": {"json_bytes": [24216,21319,16540], "median_js_ms": [2.856,2.834,2.817], "accepted": 17, "refused": 19},
+      "timing": "21 in-process samples per mode after three warmups. Overlapping quartiles. No token or speed claim."
+    },
+    {
       "fixture": "RecompileClamp.md, Node v26.13.1, 21 intervals x 260 signed inputs",
       "bounded_cases": 5460, "passed": 5460, "engine_calls_against_oracle": 16380,
       "nested_bytes": 1197, "reordered_bytes": 1071, "wrapping_subtraction_errors": 30,
@@ -752,6 +785,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePacket",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePacket.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePacket.lean",
+      "lake env lean -DwarningAsError=true tests/RecompilePacket.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompilePacket.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompilePacket.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileClamp",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileClamp.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileClamp.lean",
@@ -861,10 +899,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Clamp byte bounds meet under each feasible slot cap and all three schedules passed engine replay. Rotate to offline harness quality and cost.",
+  "switch": "Whole-record response bounds meet. Repeats reduced bytes, single reads saved only nine bytes and timing quartiles overlap. Keep offline and rotate to Neural.",
   "next": [
-    "Compare full and compact review on held-out synthetic cases with rare edits, detail failures and ambiguity. Track actual tokens if available, latency, quality and lifecycle break-even separately.",
-    "Then rotate to a synthetic Neural transformation with a finite-precision boundary and a hosted rollback check.",
-    "Revisit hosted reuse only with whole-call measurements including lookup, validation, fallback, veto frequency and churn."
+    "Test a synthetic Neural graph rewrite beyond identical twins and rank-one readouts, with exact typed VM replay and a finite-precision counterexample.",
+    "Then check hosted admission and rollback for the new artifact under peak and fuel constraints.",
+    "Revisit offline packets with representative repeat rates, actual token accounting and measured lifecycle costs."
   ]
 }
