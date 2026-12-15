@@ -50,6 +50,31 @@ def inspect(path, reason=None):
     return report
 
 
+def compare(before, after, *, side=None, reason=None, code=0):
+    originals = {p: p.read_bytes() for p in (before, after) if p.is_file()}
+    files = set(before.parent.iterdir())
+    proc = subprocess.run([*CLI, "compare", before, after], capture_output=True, timeout=10)
+    assert proc.returncode == code and not proc.stderr, proc
+    assert set(before.parent.iterdir()) == files
+    assert all(p.read_bytes() == data for p, data in originals.items())
+    report = json.loads(proc.stdout)
+    if code:
+        assert report == dict(status="refused" if code == 1 else "error",
+                              side=side, reason=reason), report
+    return report
+
+
+def comparison(before, after, delta, cells=(), **endpoints):
+    def route(start, goal, directions):
+        return dict(start=start, goal=goal, shortest_moves=len(directions),
+                    directions=directions)
+
+    return dict(status="accepted", action="compare", **PROFILE,
+                same_board=not cells and not endpoints, changed_endpoints=endpoints,
+                changed_cells=list(cells), before=route(*before), after=route(*after),
+                move_delta=delta)
+
+
 def check_route(level, expected, *paths):
     for path in paths:
         report = inspect(path)
@@ -108,6 +133,15 @@ def check_detour(root):
         invoke("import", pack, rom)
         check_route(level, route, text, pack, rom)
 
+    long_way, direct = (0, 2, "DRRU"), (0, 2, "RR")
+    assert compare(root / "detour.pck", text) == comparison(
+        long_way, direct, -2, [dict(index=1, row=0, column=1, before="#", after=".")])
+    assert compare(text, root / "detour.gba") == comparison(
+        direct, long_way, 2, [dict(index=1, row=0, column=1, before=".", after="#")])
+    text.write_bytes(json.dumps(dict(clear, goal=1)).encode())
+    assert compare(root / "clear.pck", text) == comparison(
+        direct, (0, 1, "R"), -1, goal=dict(before=2, after=1))
+
     # Isolate start with walls at 1 and 8, leaving a diagonal floor at 9.
     blocked = dict(clear, cells=[".#......", "#......."] + ["........"] * 6)
     payload = json.dumps(blocked, sort_keys=True, separators=(",", ":")).encode()
@@ -126,6 +160,26 @@ def check_detour(root):
     unknown = root / "level.bin"
     unknown.write_bytes(text.read_bytes())
     inspect(unknown, "unsupported_extension")
+    compare(unknown, text, side="before", reason="unsupported_extension", code=1)
+    compare(text, root / "missing.gba", side="after", reason="input_error", code=2)
+    compare(text, pack, side="after", reason="no_route", code=1)
+    assert compare(root / "clear.gba", text) == comparison(
+        direct, (8, 7, "RRRRRRRU"), 6,
+        start=dict(before=0, after=8), goal=dict(before=2, after=7))
+
+
+def check_all_cells(root):
+    # Opposite halves are walkable. Both routes spell R, but every cell differs.
+    first, second = root / "top.json", root / "bottom.json"
+    rows = ["........"] * 4 + ["########"] * 4
+    first.write_bytes(json.dumps(dict(SAMPLE, start=0, goal=1, cells=rows)).encode())
+    second.write_bytes(json.dumps(dict(SAMPLE, start=32, goal=33, cells=rows[::-1])).encode())
+    changes = [dict(index=i, row=i // 8, column=i % 8,
+                    before="." if i < 32 else "#", after="#" if i < 32 else ".")
+               for i in range(64)]
+    assert compare(first, second) == comparison(
+        (0, 1, "R"), (32, 33, "R"), 0, changes,
+        start=dict(before=0, after=32), goal=dict(before=1, after=33))
 
 
 def check(root):
@@ -149,6 +203,13 @@ def check(root):
     assert json.loads(editable) == SAMPLE
     assert invoke("pack", text, root / "same.pck") == pck
     check_route(SAMPLE, "RRDDRRDDRRDDDR", text, pack, src)
+    original = (0, 63, "RRDDRRDDRRDDDR")
+    for before in (src, pack, text):
+        for after in (src, pack, text):
+            assert compare(before, after) == comparison(original, original, 0)
+    extra = root / "unused.gba"
+    usage = subprocess.run([*CLI, "compare", src, pack, extra], capture_output=True, timeout=10)
+    assert usage.returncode == 2 and not usage.stdout and usage.stderr and not extra.exists()
 
     # Open the wall at (3,0). Only cell 3 changes, including after re-export.
     edited = root / "edit.pck"
@@ -161,7 +222,12 @@ def check(root):
     assert rom[773] == 1 and new_rom == changed(rom, 773, 0)
     assert invoke("export", edit_rom, root / "check.pck") == new_pack
     check_route(opened, "RRRRDDDDRRDDDR", text, edited, edit_rom)
+    for after in (text, edited, edit_rom):
+        assert compare(src, after) == comparison(
+            original, (0, 63, "RRRRDDDDRRDDDR"), 0,
+            [dict(index=3, row=0, column=3, before="#", after=".")])
     check_detour(root)
+    check_all_cells(root)
 
     # A second, independently constructed board exercises two-digit starts.
     fresh = dict(SAMPLE, start=62, goal=10, cells=["........"] * 8)
@@ -184,6 +250,10 @@ def check(root):
         named = path.with_suffix(suffix)
         named.write_bytes(data)
         inspect(named, reason)
+        if count % 2:
+            compare(src, named, side="after", reason=reason, code=1)
+        else:
+            compare(named, pack, side="before", reason=reason, code=1)
         count += 1
 
     for offset in (0, 4, 189, 200, 761, 767, 834, 1023):
@@ -229,13 +299,15 @@ def check(root):
     refuse("pack", b"[" * 2048, "invalid_json")
     refuse("pack", payload.ljust(2049), "too_large")
     invoke("pack", root, root / "absent", code=1, reason="regular_file_required")
+    invoke("export", root / "missing.gba", root / "absent", code=2, reason="input_error")
     invoke("export", src, src, code=2, reason="output_exists")
     invoke("import", pack, dst, code=2, reason="output_exists")
     invoke("sample", src, code=2, reason="output_exists")
     assert src.read_bytes() == dst.read_bytes() == rom and pack.read_bytes() == pck
     print(f"PASS Crossing v1 | 1024 -> 352 -> 1024 bytes | edit at 0x305 | "
-          f"routes 14 -> 14 and 4 -> 2 | {count} invalid files refused by conversion "
-          f"and inspection | existing files preserved")
+          f"routes 14 -> 14 and 4 -> 2 | comparisons up to 64 changes | "
+          f"{count} invalid files refused by conversion, inspection and comparison | "
+          f"existing files preserved")
 
 
 if __name__ == "__main__":

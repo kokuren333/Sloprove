@@ -23,32 +23,53 @@ files, run these commands with fresh output names.
 python3 -B product/retro/harness.py sample product/retro/maze.gba
 python3 -B product/retro/harness.py inspect product/retro/maze.gba
 python3 -B product/retro/harness.py export product/retro/maze.gba product/retro/maze.pck
+python3 -B product/retro/harness.py compare product/retro/maze.gba product/retro/maze.pck
 python3 -B product/retro/harness.py import product/retro/maze.pck product/retro/copy.gba
 python3 -B product/retro/harness.py unpack product/retro/maze.pck product/retro/maze.json
 ```
 
-Expect **1,024 → 352 → 1,024 bytes** and identical GBA files. The shortest
-route takes 14 moves. In `maze.json`, open the wall at column 3 by changing
+Expect **1,024 → 352 → 1,024 bytes** and identical GBA files. The comparison
+reports `"same_board": true` across the two formats. The shortest route
+takes 14 moves. In `maze.json`, open the wall at column 3 by changing
 the first row from `"...#...."` to `"........"`. Save as UTF-8, then run
 
 ```sh
-python3 -B product/retro/harness.py inspect product/retro/maze.json
+python3 -B product/retro/harness.py compare product/retro/maze.gba product/retro/maze.json
 python3 -B product/retro/harness.py pack product/retro/maze.json product/retro/edit.pck
-python3 -B product/retro/harness.py inspect product/retro/edit.pck
 python3 -B product/retro/harness.py import product/retro/edit.pck product/retro/edit.gba
+python3 -B product/retro/harness.py compare product/retro/maze.gba product/retro/edit.gba
 ```
 
-Only byte `0x305` changes from 1 to 0. The route changes from
+Both comparisons report one changed cell at index 3, row 0, column 3
+(`#` to `.`). Only GBA byte `0x305` changes from 1 to 0. The route changes from
 `RRDDRRDDRRDDDR` to `RRRRDDDDRRDDDR`. Both take **14 moves**, the minimum
 possible between opposite corners. Keep generated files out of source control.
 
 ## Measure an edit
 
+Use `compare BEFORE AFTER` with any two supported files, including two
+of the same format. Each suffix selects its own decoder and size limit.
+The command writes one JSON report to stdout and accepts no destination.
+**Exit 0 means both boards were valid.** Read `same_board` to check equality.
+
+| Field | Meaning |
+| --- | --- |
+| `same_board` | True when all cells and both endpoints match. File format and editable JSON spacing do not affect equality. |
+| `changed_endpoints` | Only the changed keys (`start`, `goal`), each with `before` and `after` indices. Empty object if unchanged. |
+| `changed_cells` | Up to 64 entries in row-major order with zero-based `index`, `row`, `column` and the `before` and `after` characters. |
+| `before`, `after` | Each board's `start`, `goal`, `shortest_moves` and `directions`, as in `inspect`. |
+| `move_delta` | After minus before in moves. Negative means shorter. Check for moved endpoints before attributing the difference to walls. |
+
+Inputs are checked left to right. The first refusal (exit 1) or input
+error (exit 2) reports `side` (`before` or `after`) and `reason`. No partial
+comparison is returned. A missing file with a supported suffix gives
+`input_error`. An existing directory gives `regular_file_required`.
+
 To try a shorter route, keep `start` at 0, set `goal` to 2 and make all eight
-rows `"........"` except the first, `".#......"`. Run the JSON inspection
-above. It reports `"shortest_moves": 4` and `"directions": "DRRU"`. Open
-the wall at index 1 and inspect again for **2 moves** (`RR`). Blocking both
-1 and 8 isolates the start and gives `no_route` with exit 1.
+rows `"........"` except the first, `".#......"`. Save a second copy with
+the wall at index 1 open. Comparing these JSON files gives `DRRU` → `RR`
+and `"move_delta": -2`. Blocking both 1 and 8 isolates the start and gives
+`no_route` with exit 1.
 
 `inspect` takes one regular file and prints JSON to stdout. The final suffix
 selects the decoder (`.gba`, `.pck` or `.json`, case insensitive). Unknown
