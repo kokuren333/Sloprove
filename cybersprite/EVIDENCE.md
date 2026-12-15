@@ -1,78 +1,100 @@
-# Check compact AxiomLang predicates against RV64 bytes and MCU budgets
+# Measure compact RV64 predicate recovery and stack depth in QEMU
 
-2026-12-15 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-[RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
-Independently checked both primary sources before editing.
+2026-12-16 · Reviewed the supplied preliminary comparison, lane reports,
+[local research](../spec/RecompileResearch.md) and
+[RV64 contract](../spec/RecompileRV64.md). Independently checked
+these primary references before editing.
 
-- [CEL-Go codelab, compile lines 363–370](https://raw.githubusercontent.com/cel-expr/cel-go/master/codelab/solution/codelab.go)
-  checks `env.Compile` errors and compares `ast.OutputType()` with a
-  separately supplied type. Require Bool from `infer [.int]`. Both 7
-  and 8 type-check, so compare the erased conditional to the fixed
-  Mask before the unary VM encoder sees the submitted literal.
-- [Wasmtime Module::deserialize, Unsafety](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
-  lightly validates serialized modules and relies on the caller for
-  unchanged serializer or precompiler output. A version match alone
-  cannot establish that property. CEL checks source shape and type.
-  Executable identity needs another check. Bind the source and local
-  policy to both Lean blocks and recheck the full owned ELF, including
-  padding, before simulated use. Neither source certifies RV64 behavior.
+- [QEMU system invocation, TCG accelerator](https://www.qemu.org/docs/master/system/invocation.html)
+  specifies that `one-insn-per-tb=on` puts one guest instruction in
+  each translation block and slows emulation. Local 10.2.1 help
+  describes `-d cpu` as the register state before block entry.
+  Compare the successor PC and both registers at fallthrough. A
+  dispatch alone gives no completion result. Across 30 exploratory
+  boots only entry sometimes repeated. Collapse consecutive identical
+  entry PC and integer register frames and report the repeat count.
+- [RISC-V psABI v1.0 §2.1](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html)
+  requires downward stack growth and 128-bit alignment throughout
+  standard procedure execution. QEMU gives samples while the ABI
+  supplies the alignment criterion. Require 16-byte alignment from
+  SP setup to shutdown. Neither source gives peak bytes touched.
+  Reject adding an analyzer thread with its own stack to this comparison.
+- [QEMU generic loader](https://www.qemu.org/docs/master/system/generic-loader.html)
+  accepts up to eight bytes per data write, little-endian by default.
+  A separate address with CPU number sets PC. Use those operations
+  for the owned flat image and fixed data. The local Clang lacked
+  an RV64 assembler target. Link two checked Lean slots into annotated
+  caller words in memory and pin the whole image digest before each boot.
 
-Compile the inferred expression itself. Reject model-supplied bytes
-and sample-only agreement as admission criteria. Use the bounded
-[local fixture](rv64/README.md#replay-one-compact-predicate) until an
-exact sibling byte string is available. The supplied product and AI
-harness reports describe related checks. Interoperability is open.
+## Cold boot results
 
-## Offline results
+[Fixture and limits](rv64/README.md#boot-the-compact-predicate)
 
 ```sh
-printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/predicate.py
+printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/boot.py
 python3 -B cybersprite/smoke.py PredicateChecks
 python3 -B cybersprite/smoke.py
 ```
 
-The sample exited 0. All six focused and all 67 lane tests passed.
-The 16-byte input has a 26-byte cap, three Raw nodes and depth two.
-Lean 4.36.0 checked six VM instructions in 39 bits at three slots and
-fuel six under a 30 second process timeout. The independent decoder
-matched `930570003325b500` and `13257500` with source fuel two.
-Both registers agreed with their respective expectations on signed
-i32 extrema, −1, 6, 7 and 8. The pair left a1 at 7 and the single at 100.
+Sample exited 0. All nine focused and all 70 lane tests passed.
+The 16-byte proposal has a 26-byte cap, three Raw nodes and depth
+two. Lean uses six VM instructions, 39 bits, three slots and fuel
+six under a 30 second timeout. Require dead a1, source fuel two
+and reserve three. Wrong intent, malformed input, stale bytes,
+changed caller, live scratch, insufficient fuel or reserve and
+excess memory failed before execution. Trace controls caught wrong
+registers, SP, missing successor and missing, extra or wrong output.
 
-Wrong intent including the minimum i32 literal, out-of-range data,
-stale format or policy, malformed input, changed blocks, padding or
-copied data, live scratch, low fuel and insufficient retry reserve
-were refused. Two repeats of the maximum gave two decision hits.
-A flipped final private bit was discarded. One pair retry restored
-zero and retained the pair selection. The stream published three once.
-A second mismatch stopped before publication.
+| Cold case | Block steps | Through shutdown store | Extra over fixed | UART bytes |
+| --- | ---: | ---: | ---: | --- |
+| Fixed single | 8 | 123 | 0 | 03 |
+| Reference pair | 16 | 131 | 8 | 03 |
+| Adaptive | 9 | 159 | 36 | 03 |
+| Veto | 11 | 174 | 51 | 03 |
+| Retry failed | 11 | 170 | — | none |
 
-The synthetic 320-byte ELF reserves 144 bytes of flash. Stack, state
-and initialized data reserve 304 SRAM bytes. Adding the 32-byte monitor
-exceeded the 320-byte SRAM budget by 16 and blocked replay for that load.
-Observed peak and proved RAM bound remain unknown.
+Fixed compact won. Two repeated inputs hit, yet reuse cost 28,
+dispatch added seven and the first pair added one. Veto flipped
+the last private zero to one and retried the same input with the
+pair once. A second flip aborted before publication. The trace
+covers startup, dispatch, reuse, checking and injection, retry,
+accumulation, publication and shutdown up to the successor WFI.
+Host preparation and final WFI execution are excluded.
 
-| Monitor off | Block instructions | Assigned total | Extra over fixed |
-| --- | ---: | ---: | ---: |
-| Reference pair | 16 | 68 | 8 |
-| Fixed single | 8 | 60 | 0 |
-| Trial | 9 | 66 | 6 |
-| Veto | 11 | 72 | 12 |
+The 144-byte executable has zero padding. Single and pair begin
+at offsets 56 and 64. External data and alignment reserve 48 SRAM
+bytes and stack reserves 256. Adding the monitor raises 304 to
+336 and fails the unchanged 320-byte budget. All cases set SP
+directly 16 bytes below top and kept it there. Peak RAM and proved
+RAM bounds remain unknown. QEMU virt actually maps 32 MiB of RAM,
+with one TCG hart, no BIOS or NIC, ten seconds per boot and trace
+acceptance capped at 192 frames and 512 KiB after capture.
 
-Static compact won. The MCU fixture assigns 12 startup, eight dispatch
-and 32 other instructions to each run. Trial adds three checking and
-two reuse. Veto adds four recovery plus the two retry instructions.
-No host overhead is priced. No model or token comparison, QEMU boot,
-measured total, physical fit, speed or OS security result. Lean covers
-restricted block semantics. Parsing, intent binding, replay, recovery
-and memory admission are executable checks. No new theorem or change
-to proof coverage. Full verification and commits remain external.
+This is a fixed stream with reset s3 zero and a zero sentinel for
+nonzero inputs. The guest check shares SLTI with the compact block.
+The independent signed oracle and artifact admission run on the host.
+Lean covers the restricted transform. No new proof, model, token
+comparison, speed claim, physical MCU fit, persistent activation,
+OS security result or deployment. Repository verification is external.
 
-**Handoff.** Product should supply the exact versioned predicate bytes,
-including the terminator rule and one wrong-cutoff fixture. Runtime
-can then compare the same eight inputs, a1 values and last-call veto
-against both fixed and staged runs with linked flash and SRAM maps,
-peak evidence and whole-run counters. No new transform required.
+**Handoff.** Runtime should compare its published two-fault recovery
+path with these final two attempts, each at index seven. Require
+fallthrough (a0,a1) of (0,100) then (0,7), private bits (1,1)
+and no new publication. Preserve any earlier committed prefix.
+Measure that hook against fixed compact on changing windows before
+promoting reuse. The sibling runtime is absent here. No new
+transform requested.
+
+## Earlier compact predicate replay
+
+2026-12-15 · [CEL-Go compile and result type](https://raw.githubusercontent.com/cel-expr/cel-go/master/codelab/solution/codelab.go)
+and [Wasmtime deserialization](https://docs.wasmtime.dev/api/wasmtime/struct.Module.html#method.deserialize)
+guided separate type, intent and image checks. All 67 tests passed.
+[Host replay](rv64/README.md#replay-one-compact-predicate) matched
+`930570003325b500` and `13257500`. The synthetic 320-byte ELF charged
+144 flash and 304 or 336 SRAM bytes. Assigned reference, fixed,
+adaptive and veto totals were 68, 60, 66 and 72. Keep these separate
+from the new cold boots. Product serialization remains unconfirmed.
 
 ## Earlier rolling retention audit
 

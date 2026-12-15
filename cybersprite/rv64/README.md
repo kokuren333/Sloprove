@@ -1,7 +1,8 @@
 # Compare signed RV64 threshold traces
 
-Start with [compact predicate replay](#replay-one-compact-predicate) for
-the local source, intent, machine bytes, memory and recovery check.
+Start with [the cold boot](#boot-the-compact-predicate) for the local
+source, intent, machine bytes, memory and recovery check. The
+[host replay](#replay-one-compact-predicate) also works without QEMU.
 
 For a linked COUNT_LT 7 image and monitor comparisons see the
 [ELF audit](#audit-a-shared-count_lt-7-elf),
@@ -13,7 +14,7 @@ For a linked COUNT_LT 7 image and monitor comparisons see the
 From the repository root, use Python 3, local Lean 4.36.0 on PATH and
 the matching prebuilt `AxiomLang.RecompileRV64` and `AxiomLang.Surface` modules in the normal
 Lake build tree. Each command runs [Threshold.lean](Threshold.lean)
-with a 30 second timeout. No builds, downloads or guest execution.
+with a 30 second timeout. Only the cold boot and its tests need QEMU.
 
 ```sh
 python3 -B cybersprite/rv64/compare.py --sample | python3 -B cybersprite/rv64/compare.py
@@ -25,6 +26,80 @@ diagnostic on stderr. The sample has eight commits, two reuse hits, one
 late veto and 16 versus 10 completed block instructions. Full costs
 are unknown. Use `python3 -B cybersprite/smoke.py ThresholdChecks` for
 the focused suite.
+
+## Boot the compact predicate
+
+From the repository root with local `qemu-system-riscv64` on PATH
+(tested on 10.2.1), run
+
+```sh
+printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/boot.py
+```
+
+The [host replay](#replay-one-compact-predicate) runs first. The same
+26-byte limit, canonical ASCII grammar, independent intent, policy and
+block budgets apply. Only the exact 16 bytes above are eligible.
+No model, parameters, guest source or instruction input. A failed check,
+tool failure or timeout exits 2 without a JSON report. Exit 0 means
+all five comparisons passed, including the expected refusal.
+
+[boot.py](boot.py) places the Lean output in a fixed flat caller,
+decodes it, checks the slots and pins the SHA-256 of all 36 words before
+each run. The QEMU generic loader sets PC and writes little-endian
+values up to eight bytes directly into emulated RAM. Each case starts
+fresh on one TCG virt hart with 32 MiB, no BIOS, disk, NIC or monitor,
+and a ten second timeout. There is no guest toolchain or model.
+
+| Offset from entry | Bytes | Purpose |
+| ---: | ---: | --- |
+| 0 | 144 | Code including single at 56, pair at 64, no padding |
+| 144 | 32 | Eight signed i32 inputs supplied by the fixture |
+| 176 | 8 | Local dispatch mode and one fault bit per attempt |
+| 184 | 8 | Reserved for alignment to the 16-byte stack boundary |
+| 192 | 256 | Reserved stack including the low 16-byte guard allowance |
+
+Flash here charges the complete executable. External inputs and test
+controls arrive directly in SRAM. This map has no startup copy and
+differs from the synthetic ELF below. SRAM reserves 304 of 320 bytes.
+Adding the 32-byte monitor fails preflight at 336. The stack pointer
+is set directly to offset 432, a 16-byte displacement from the top.
+Only trial paths use the four-byte slot there. The loader seeds it
+with zero, a sentinel specific to the nonzero stream with distinct
+first two values. Require reset s3 = 0. No guard readback, stack fill
+scan, total RAM peak, hardware memory protection or proved RAM bound.
+
+Read `runs[case].attempts` as arrays of input index, block steps, a0
+and a1 at fallthrough, then private a0 after fault injection. One step
+identifies the single and two the pair. Trial uses the pair first.
+On repeats it reuses the choice and recomputes the bit. Only a
+successful stream reaches the harness UART store. Veto disables reuse,
+returns to the pair and reloads the same input once. A second failed
+check exits without publishing. Selection is volatile within one boot.
+
+`-accel tcg,thread=single,one-insn-per-tb=on -d cpu,nochain` exposes
+pre-dispatch frames. Compare every PC through the successor of the
+finisher store. Count the path from entry through that store, including
+the caller checks and fault instrumentation. Exclude the final WFI.
+Consecutive identical entry PC and integer registers count once,
+with duplicates recorded in `entry_repeats`. Refuse other repeated
+PCs without a successor change. Trace parsing accepts at most 192
+frames and 512 KiB after capture. Host peak memory is unmeasured.
+
+| Case | Block | Dispatch | Reuse | Check and fault | Recovery | Total | Minus fixed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| fixed | 8 | 40 | 0 | 40 | 0 | 123 | 0 |
+| reference | 16 | 40 | 0 | 40 | 0 | 131 | 8 |
+| adaptive | 9 | 47 | 28 | 40 | 0 | 159 | 36 |
+| veto | 11 | 52 | 28 | 45 | 3 | 174 | 51 |
+| refuse | 11 | 52 | 28 | 45 | 4 | 170 | — |
+
+Totals also include five startup, 24 accumulation, two publication
+and four shutdown instructions. Refusal has 21 accumulation and
+zero publication. The retry contributes to each applicable category.
+These observations compare policies in the same image. They exclude
+host elaboration, image binding and loader setup. They establish no
+speedup, target timing, general OS properties or sibling integration.
+Run `python3 -B cybersprite/smoke.py PredicateChecks` for the controls.
 
 ## Replay one compact predicate
 

@@ -13,6 +13,7 @@ import zlib
 
 import bridge
 import export
+from rv64 import boot
 from rv64 import compare as rv
 from rv64 import footprint
 from rv64 import mcu
@@ -499,6 +500,78 @@ class PredicateChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.checked = predicate.check(b"v1 i32->bool x<7")
+
+    def test_cold_boot_paths(self):
+        cmd = [sys.executable, "-B", boot.__file__]
+        result = subprocess.run(cmd, input=predicate.INTENT, capture_output=True,
+                                timeout=85, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["blocks"], [code.hex() for code in self.checked.blocks])
+        layout = report["layout"]
+        self.assertEqual((layout["flash_bytes"], layout["padding"], layout["pair_offset"],
+                          layout["single_offset"]), (144, 0, 64, 56))
+        self.assertEqual((layout["static_sram"], layout["stack_reserved"],
+                          layout["sram_reserved"], layout["with_monitor"]), (48, 256, 304, 336))
+        self.assertFalse(layout["monitor_fits"])
+        self.assertIsNone(report["proved_ram_bound"])
+        runs = report["runs"]
+        for name, steps, total, hits in (("fixed", 8, 123, 0), ("reference", 16, 131, 0),
+                                         ("adaptive", 9, 159, 2), ("veto", 11, 174, 2),
+                                         ("refuse", 11, 170, 2)):
+            run = runs[name]
+            refused = name == "refuse"
+            self.assertEqual((run["body"], run["total"], run["hits"]), (steps, total, hits))
+            self.assertEqual(sum(run["costs"].values()), total)
+            self.assertEqual(run["costs"]["body"], steps)
+            self.assertEqual(run["costs"]["publish"], 0 if refused else 2)
+            self.assertEqual(run["costs"]["check_and_fault"], 5 * len(run["attempts"]))
+            self.assertIs(run["refused"], refused)
+            self.assertEqual(run["published"], [] if refused else [3])
+            self.assertEqual(run["minus_fixed"], None if refused else total - 123)
+            self.assertEqual(run["max_sp_depth"], 16)
+            self.assertIsNone(run["peak_ram"])
+            self.assertEqual(run["selected"], report["blocks"][int(name in ("fixed", "adaptive"))])
+        self.assertEqual(runs["adaptive"]["costs"]["reuse"], 28)
+        self.assertEqual(runs["veto"]["costs"]["recovery"], 3)
+        for name, private in (("veto", 0), ("refuse", 1)):
+            self.assertEqual(len(runs[name]["attempts"]), 9)
+            self.assertEqual(runs[name]["attempts"][-2:], [[7, 1, 0, 100, 1], [7, 2, 0, 7, private]])
+            self.assertEqual(runs[name]["discarded"], [[7, 1]] * (private + 1))
+        for raw in (predicate.INTENT + b"\n", b"v1 i32->bool x<8", b"x" * 27):
+            failed = subprocess.run(cmd, input=raw, capture_output=True, timeout=35)
+            self.assertEqual((failed.returncode, failed.stdout), (2, b""))
+
+    def test_boot_preflight_before_execution(self):
+        image = boot.link(self.checked.blocks)
+        with patch.object(boot.subprocess, "run") as launch:
+            for args in (dict(live=True), dict(fuel=1), dict(reserve=2), dict(monitor=True)):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    boot.measure(self.checked, **args)
+            for pos in (0, 56, 64, 143):
+                stale = bytearray(image)
+                stale[pos] ^= 1
+                with self.subTest(pos=pos), self.assertRaises(ValueError):
+                    boot.boot(bytes(stale), "fixed")
+            with self.assertRaisesRegex(ValueError, "budget"):
+                boot.boot(image + bytes(4), "fixed")
+            with self.assertRaisesRegex(ValueError, "case"):
+                boot.boot(image, "other")
+            launch.assert_not_called()
+
+    def test_boot_observation_controls(self):
+        blocks = self.checked.blocks
+        run = boot.boot(boot.link(blocks), "veto")
+        for wrong in (b"", b"\x03\x03", b"\x04"):
+            with self.assertRaisesRegex(ValueError, "publication"):
+                boot.compare("veto", run.stderr, wrong, blocks)
+        rows, _ = boot.trace(run.stderr)
+        for pc, field in ((14, "a0"), (15, "a1"), (18, "a0"), (22, "sp"), (23, "s3")):
+            changed = [row.copy() for row in rows]
+            next(row for row in changed if row["pc"] == pc)[field] ^= 1
+            with patch.object(boot, "trace", return_value=(changed, 0)), self.assertRaises(ValueError):
+                boot.compare("veto", run.stderr, run.stdout, blocks)
+        with self.assertRaisesRegex(ValueError, "instruction path"):
+            boot.compare("veto", run.stderr.rsplit(b" pc ", 1)[0], run.stdout, blocks)
 
     def test_inferred_blocks_and_load_admission(self):
         report = predicate.replay(self.checked)
