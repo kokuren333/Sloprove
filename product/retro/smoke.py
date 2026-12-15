@@ -38,16 +38,30 @@ def invoke(action, *paths, reason=None, code=0):
     return output
 
 
-def inspect(path, reason=None):
-    original = path.read_bytes()
+def read_only(action, path, *args, code):
+    original = path.read_bytes() if path.is_file() else None
     files = set(path.parent.iterdir())
-    proc = subprocess.run([*CLI, "inspect", path], capture_output=True, timeout=10)
-    assert proc.returncode == (1 if reason else 0) and not proc.stderr, proc
-    assert set(path.parent.iterdir()) == files and path.read_bytes() == original
-    report = json.loads(proc.stdout)
+    proc = subprocess.run([*CLI, action, path, *args], capture_output=True, timeout=10)
+    assert proc.returncode == code and not proc.stderr, proc
+    assert set(path.parent.iterdir()) == files
+    if original is not None:
+        assert path.read_bytes() == original
+    return json.loads(proc.stdout)
+
+
+def inspect(path, reason=None):
+    report = read_only("inspect", path, code=1 if reason else 0)
     if reason:
         assert report == dict(status="refused", reason=reason), report
     return report
+
+
+def replay(path, moves, start, goal, completed, position, reason=None, failure=None):
+    report = read_only("replay", path, moves, code=1 if reason else 0)
+    assert report == dict(status="refused" if reason else "accepted", action="replay",
+                          **PROFILE, start=start, goal=goal, valid=reason is None,
+                          reason=reason, completed_moves=completed,
+                          final_position=position, first_failure=failure), report
 
 
 def compare(before, after, *, side=None, reason=None, code=0):
@@ -188,6 +202,52 @@ def check_detour(root):
         start=dict(before=0, after=8), goal=dict(before=2, after=7))
 
 
+def check_saved_solutions(root):
+    # Both shortest routes work initially. The edit spares only the BFS choice.
+    boards = []
+    for name, row in [("tied", "........"), ("single", "#.......")]:
+        text, pack, rom = (root / (name + ext) for ext in (".json", ".pck", ".gba"))
+        level = dict(PROFILE, start=0, goal=9, cells=["........", row] + ["........"] * 6)
+        text.write_bytes(json.dumps(level).encode())
+        invoke("pack", text, pack)
+        invoke("import", pack, rom)
+        boards.append((text, pack, rom))
+
+    before, after = boards
+    route = (0, 9, "RD")
+    assert compare(before[2], after[1]) == comparison(
+        route, route, 0, [dict(index=8, row=1, column=0, before=".", after="#")])
+    for original, edited in zip(before, after):
+        replay(original, "RD", 0, 9, 2, 9)
+        replay(edited, "RD", 0, 9, 2, 9)
+        replay(original, "DR", 0, 9, 2, 9)
+        replay(edited, "DR", 0, 9, 0, 0, "blocked",
+               dict(move=1, direction="D", index=8, row=1, column=0))
+
+    text, pack, rom = after
+    replay(rom, "RL" * 127 + "RD", 0, 9, 256, 9)
+    replay(pack, "RL" * 127 + "DU", 0, 9, 254, 0, "blocked",
+           dict(move=255, direction="D", index=8, row=1, column=0))
+    replay(text, "R", 0, 9, 1, 1, "unfinished")
+    replay(pack, "RDUD", 0, 9, 2, 9, "after_goal", dict(move=3, direction="U"))
+    for moves, position, row, column in [
+        ("RLU", 0, -1, 0), ("DL", 8, 1, -1),
+        ("R" * 8, 7, 0, 8), ("D" * 8, 56, 8, 0),
+    ]:
+        replay(before[0], moves, 0, 9, len(moves) - 1, position, "out_of_bounds",
+               dict(move=len(moves), direction=moves[-1], index=None, row=row, column=column))
+
+    for moves, reason in [("", "moves_length"), ("RL" * 128 + "R", "moves_length"),
+                          ("rd", "invalid_direction"), ("R D", "invalid_direction"),
+                          ("RD1", "invalid_direction"), ("DX", "invalid_direction")]:
+        assert read_only("replay", text, moves, code=1) == dict(status="refused", reason=reason)
+    assert read_only("replay", root / "missing.pck", "RD", code=2) == dict(
+        status="error", reason="input_error")
+    extra = root / "unexpected.json"
+    usage = subprocess.run([*CLI, "replay", text, "RD", extra], capture_output=True, timeout=10)
+    assert usage.returncode == 2 and not usage.stdout and usage.stderr and not extra.exists()
+
+
 def check_multiple_walls(root):
     # In row-major order 53 comes first, but the old route hits 61 first.
     first, second = root / "open.json", root / "two-walls.json"
@@ -237,6 +297,7 @@ def check(root):
     assert json.loads(editable) == SAMPLE
     assert invoke("pack", text, root / "same.pck") == pck
     check_route(SAMPLE, "RRDDRRDDRRDDDR", text, pack, src)
+    replay(src, "RLRRDDRRDDRRDDDR", 0, 63, 16, 63)
     original = (0, 63, "RRDDRRDDRRDDDR")
     for before in (src, pack, text):
         for after in (src, pack, text):
@@ -256,6 +317,9 @@ def check(root):
     assert rom[773] == 1 and new_rom == changed(rom, 773, 0)
     assert invoke("export", edit_rom, root / "check.pck") == new_pack
     check_route(opened, "RRRRDDDDRRDDDR", text, edited, edit_rom)
+    replay(edit_rom, "RRRRDDDDRRDDDR", 0, 63, 14, 63)
+    replay(pack, "RRRRDDDDRRDDDR", 0, 63, 2, 2, "blocked",
+           dict(move=3, direction="R", index=3, row=0, column=3))
     for after in (text, edited, edit_rom):
         assert compare(src, after) == comparison(
             original, (0, 63, "RRRRDDDDRRDDDR"), 0,
@@ -265,6 +329,7 @@ def check(root):
             [dict(index=3, row=0, column=3, before=".", after="#")],
             failure=dict(move=3, direction="R", index=3, row=0, column=3))
     check_detour(root)
+    check_saved_solutions(root)
     check_multiple_walls(root)
     check_all_cells(root)
 
@@ -289,6 +354,7 @@ def check(root):
         named = path.with_suffix(suffix)
         named.write_bytes(data)
         inspect(named, reason)
+        assert read_only("replay", named, "RD", code=1) == dict(status="refused", reason=reason)
         if count % 2:
             compare(src, named, side="after", reason=reason, code=1)
         else:
@@ -345,8 +411,8 @@ def check(root):
     assert src.read_bytes() == dst.read_bytes() == rom and pack.read_bytes() == pck
     print(f"PASS Crossing v1 | 1024 -> 352 -> 1024 bytes | edit at 0x305 | "
           f"routes 14 -> 14 and 4 -> 2 | previous route replay and first wall | "
-          f"comparisons up to 64 changes | "
-          f"{count} invalid files refused by conversion, inspection and comparison | "
+          f"saved solutions up to 256 moves | comparisons up to 64 changes | "
+          f"{count} invalid files refused by conversion, inspection, replay and comparison | "
           f"existing files preserved")
 
 

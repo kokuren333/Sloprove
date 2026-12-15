@@ -11,6 +11,7 @@ import crossing
 PROFILE = dict(schema="board-v1", template="crossing-v1", width=8, height=8)
 # Row and column offsets in shortest-route tie-breaking order.
 STEPS = {"L": (0, -1), "R": (0, 1), "U": (-1, 0), "D": (1, 0)}
+MOVE_LIMIT = 256
 SAMPLE = dict(PROFILE, start=0, goal=63, cells=[
     "...#....",
     ".#.#.##.",
@@ -71,6 +72,40 @@ def shortest_route(board):
                     seen.add(j)
                     pending.append((j, route + step))
     raise Refusal("no_route")
+
+
+def replay(board, moves):
+    """Check one complete solution on a previously validated Crossing board."""
+    if not 1 <= len(moves) <= MOVE_LIMIT:
+        raise Refusal("moves_length")
+    if any(step not in STEPS for step in moves):
+        raise Refusal("invalid_direction")
+
+    width = board["width"]
+    position = board["start"]
+
+    def result(completed, reason=None, failure=None):
+        return dict(valid=reason is None, reason=reason, completed_moves=completed,
+                    final_position=position, first_failure=failure)
+
+    for completed, direction in enumerate(moves):
+        if position == board["goal"]:
+            return result(completed, "after_goal", dict(move=completed + 1, direction=direction))
+        row, column = divmod(position, width)
+        dy, dx = STEPS[direction]
+        row += dy
+        column += dx
+        if not (0 <= row < board["height"] and 0 <= column < width):
+            return result(completed, "out_of_bounds",
+                          dict(move=completed + 1, direction=direction,
+                               index=None, row=row, column=column))
+        target = row * width + column
+        if board["cells"][row][column] == "#":
+            return result(completed, "blocked", dict(move=completed + 1, direction=direction,
+                                                     index=target, row=row, column=column))
+        position = target
+
+    return result(len(moves), None if position == board["goal"] else "unfinished")
 
 
 def unique_fields(pairs):

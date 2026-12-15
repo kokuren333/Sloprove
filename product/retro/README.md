@@ -22,6 +22,7 @@ files, run these commands with fresh output names.
 ```sh
 python3 -B product/retro/harness.py sample product/retro/maze.gba
 python3 -B product/retro/harness.py inspect product/retro/maze.gba
+python3 -B product/retro/harness.py replay product/retro/maze.gba RLRRDDRRDDRRDDDR
 python3 -B product/retro/harness.py export product/retro/maze.gba product/retro/maze.pck
 python3 -B product/retro/harness.py compare product/retro/maze.gba product/retro/maze.pck
 python3 -B product/retro/harness.py import product/retro/maze.pck product/retro/copy.gba
@@ -30,7 +31,8 @@ python3 -B product/retro/harness.py unpack product/retro/maze.pck product/retro/
 
 Expect **1,024 → 352 → 1,024 bytes** and identical GBA files. The comparison
 reports `"same_board": true` across the two formats. The shortest route
-takes 14 moves. In `maze.json`, open the wall at column 3 by changing
+takes 14 moves. The saved solution above takes a two-step detour (`RL`)
+and wins on move 16 at cell 63. In `maze.json`, open the wall at column 3 by changing
 the first row from `"...#...."` to `"........"`. Save as UTF-8, then run
 
 ```sh
@@ -64,6 +66,43 @@ the wall. Look for this `previous_route` value in the report.
 
 Keep generated files out of source control.
 
+## Check a saved solution
+
+Use `replay BOARD MOVES` to check your own route after an edit. Supply one
+Crossing v1 file (`.gba`, `.pck` or `.json`) and **1–256 uppercase letters**
+from `LRUD` in one argument. Each letter must move one cell. Detours and
+revisiting floor cells are allowed. The last letter must reach the goal
+for the first time. The command reads the board and prints JSON without
+writing files.
+
+Try the same solution on the edited game and the original pack from above.
+The first command wins. The second intentionally exits 1.
+
+```sh
+python3 -B product/retro/harness.py replay product/retro/edit.gba RRRRDDDDRRDDDR
+python3 -B product/retro/harness.py replay product/retro/maze.pck RRRRDDDDRRDDDR
+```
+
+On the original board, `completed_moves` is 2 and `final_position` is
+cell 2. The first failed move is `R` at move 3, targeting the wall at
+index 3. Positions use zero-based row-major indices. Moves count from one.
+
+| Exit | Result | `first_failure` |
+| --- | --- | --- |
+| 0 | `valid: true`, `reason: null`. The solution wins exactly on its last move. | null |
+| 1 | `blocked` | Move, direction and wall index, row and column. |
+| 1 | `out_of_bounds` | Move, direction and attempted row and column. The index is null. |
+| 1 | `after_goal` | The first extra move and direction. The player stays at the goal. |
+| 1 | `unfinished` | null. Every move worked but the player stopped short. |
+
+These four failed solutions report `status: refused`, `valid: false` and
+the last successful position (the start if no step succeeded). The board
+must pass normal validation, including connectivity. Then the entire argument
+is checked for length (`moves_length`) and alphabet (`invalid_direction`)
+before walking. Input refusals exit 1 with only `status` and `reason`.
+Missing arguments and I/O errors exit 2. This checks a solution from the
+start. It does not simulate button timing, ignored presses or resets.
+
 ## Measure an edit
 
 Use `compare BEFORE AFTER` with any two supported files, including two
@@ -80,8 +119,8 @@ The command writes one JSON report to stdout and accepts no destination.
 | `move_delta` | After minus before in moves. Negative means shorter. Check for moved endpoints before attributing the difference to walls. |
 | `previous_route` | Whether the exact `before.directions` still solve the edited board. A blocked route still exits 0 when both boards are valid. |
 
-Replay checks at most 63 steps of the single route selected by `inspect`.
-It accepts no user-supplied moves. Read `previous_route.valid` as follows.
+`compare` checks at most 63 steps of the single route selected by `inspect`.
+Other solutions can break even if this one survives. Read `previous_route.valid` as follows.
 
 - `true` means every step succeeded and reached the goal. `completed_moves`
   counts all original steps. Both `reason` and `first_failure` are null.

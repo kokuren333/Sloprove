@@ -1,4 +1,4 @@
-"""Sloprove Retro Harness v0.1. Inspect, compare or convert Crossing v1 boards."""
+"""Sloprove Retro Harness v0.1. Inspect, compare or convert Crossing v1 boards and replay solutions."""
 
 import argparse
 import json
@@ -48,20 +48,9 @@ def previous_route(first, after):
         return dict(valid=None, reason="endpoints_changed", completed_moves=0,
                     first_failure=None)
 
-    # Same grid and endpoints. The original BFS steps stay in bounds and
-    # end at the same goal unless a new wall interrupts the route.
-    width = after["width"]
-    row, column = divmod(after["start"], width)
-    for move, direction in enumerate(first["directions"], start=1):
-        dy, dx = board.STEPS[direction]
-        row += dy
-        column += dx
-        if after["cells"][row][column] == "#":
-            return dict(valid=False, reason="blocked", completed_moves=move - 1,
-                        first_failure=dict(move=move, direction=direction,
-                                           index=row * width + column, row=row, column=column))
-    return dict(valid=True, reason=None, completed_moves=len(first["directions"]),
-                first_failure=None)
+    report = board.replay(after, first["directions"])
+    del report["final_position"]  # Preserve the compare report format.
+    return report
 
 
 def compare(before, after):
@@ -89,6 +78,13 @@ def main():
         "inspect", help="report a shortest route without writing files",
         description="Read a Crossing .gba (1024 bytes), .pck (352 bytes) or .json (up to 2048 bytes).")
     inspect.add_argument("input", type=Path)
+    replay = commands.add_parser(
+        "replay", help="check a saved solution without writing files",
+        description="Check one Crossing solution on a .gba (1024 bytes), .pck (352 bytes) "
+                    "or .json (up to 2048 bytes). Exit 0 only if the final step wins.")
+    replay.add_argument("input", type=Path, metavar="BOARD")
+    replay.add_argument("moves", metavar="MOVES",
+                        help=f"1 to {board.MOVE_LIMIT} uppercase L, R, U or D steps without spaces")
     diff = commands.add_parser(
         "compare", help="compare boards and check the old route without writing files",
         description="Compare two Crossing boards in any mix of .gba (1024 bytes), "
@@ -115,8 +111,14 @@ def main():
             print(json.dumps(dict(status="accepted", action="compare", **board.PROFILE,
                                   **compare(before, after))))
             return 0
-        if args.action == "inspect":
+        if args.action in ("inspect", "replay"):
             level, _ = read_input(args.input, args.input.suffix.lower())
+            if args.action == "replay":
+                report = board.replay(level, args.moves)
+                status = "accepted" if report["valid"] else "refused"
+                print(json.dumps(dict(status=status, action="replay", **board.PROFILE,
+                                      start=level["start"], goal=level["goal"], **report)))
+                return 0 if report["valid"] else 1
             print(json.dumps(dict(status="accepted", action="inspect", **board.PROFILE,
                                   **route_report(level))))
             return 0

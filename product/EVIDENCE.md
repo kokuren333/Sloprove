@@ -1,8 +1,62 @@
-# Check the previous Crossing route and report the first blocked move
+# Replay saved Crossing solutions and report the first failed move
 
-2026-12-15 · [Retro Harness guide](retro/README.md). Reviewed the preliminary
-comparison, local CLI and marketing handoff, then checked both primary
-sources before editing.
+2026-12-15 · [Retro Harness guide](retro/README.md#check-a-saved-solution).
+Reviewed the preliminary comparison and supplied marketing summary, reproduced
+the tied-route case locally and checked both primary sources before editing.
+
+- [JSoko level menu](https://jsokoapplet.sourceforge.io/help/level-menu.html)
+  exports every solution at the starting position but only the current
+  history after play begins. A history may stop short. Take an explicit
+  solution from the start and report `unfinished` for a legal prefix.
+  Crossing has no box pushes, clipboard format or compressed move syntax.
+- [NetworkX 3.7 all_shortest_paths](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.shortest_paths.generic.all_shortest_paths.html)
+  generates shortest simple paths, using unit edge costs with `weight=None`.
+  That would include both two-step solutions on the open fixture but
+  exclude a winning detour that revisits the start. Reject enumeration
+  and check the exact letters in order, allowing revisits before victory.
+
+## Decision and local results
+
+`replay BOARD MOVES` reads one validated Crossing v1 board and checks
+1–256 uppercase `LRUD` steps. Exit 0 requires first arrival on the last
+letter. Exit 1 covers refused inputs and failed solutions. A failed walk
+reports its completed steps, last position and first illegal move if any.
+`compare` shares the walker and retains its original report and exit codes.
+
+- `python3 -B product/retro/smoke.py` passed on Python 3.14.4. With start
+  0 and goal 9, adding wall 8 preserved `RD` and `previous_route.valid`.
+  In JSON, PCK and GBA, saved `DR` won before the edit and failed on
+  move 1 at cell 8 afterwards. A 256-step solution passed. The CLI
+  refused 257 steps, empty or malformed strings, all four edge crossings,
+  a wall on move 255, moves after victory, an unfinished walk and all
+  48 invalid board fixtures. Inputs stayed unchanged.
+- Ran the guide with temporary filenames. The 16-step detour won at 63.
+  The edited game's 14-step solution failed on the original pack at
+  move 3, wall 3, final position 2. The unchanged GBA round trip was exact.
+- Independently checked all 1–5 letter strings in memory using flat
+  offsets and row boundaries. For each start index, set goal to start
+  XOR 9 and test open ground and a wall at start XOR 8. All 174,592
+  reports agreed, including 1,376 wins, 72,676 unfinished walks, 52,064
+  edge hits, 27,612 wall hits and 20,864 extra moves after victory.
+- `python3 -B product/smoke.py` passed on Lean 4.36.0 (38 → 36 bytes,
+  result 8192 and refusals). `node product/nes/smoke.js` passed on
+  Node v26.13.1 (16 accepted and 63 refused).
+
+These checks cover logical steps on connected 8×8 boards. No pack was
+mounted or supplied program executed. No engine, button timing, hardware
+or Lean verification of replay or CLI behavior. Full verification and
+commit remain external.
+
+**Research request** — for a validated 8×8 board and 1–256 orthogonal
+steps, prove that a failed move k follows exactly k − 1 legal moves
+and is the first attempt after victory, outside the grid or into a wall.
+Prove that success first reaches the goal on the last step. Leave file
+decoding and optimality outside the statement.
+
+## Earlier Crossing comparison replay
+
+2026-12-15 · The earlier check covered one generated route of at most
+63 steps and skipped changed endpoints with `valid: null`.
 
 - [NetworkX 3.7 is_path](https://networkx.org/documentation/stable/_modules/networkx/classes/function.html#is_path)
   applies `all` to adjacency checks over consecutive node pairs. Its Boolean
@@ -15,44 +69,11 @@ sources before editing.
   `allow_partial_path=true` (default false). A fresh search can bypass a
   newly blocked step. Require the original route to reach the same goal.
 
-## Decision and local results
-
-`compare BEFORE AFTER` reuses the original breadth-first directions and
-the same four offsets. Both boards have fixed dimensions, so with unchanged
-endpoints only a new wall can break the route. A moved start or goal skips
-replay with `valid: null` and reason `endpoints_changed`. Rejected using
-distance or direction equality as a proxy. The paired check addresses the
-author's edit directly. Pixel and audio comparisons belong to ROM Lab.
-
-- `python3 -B product/retro/smoke.py` exited 0 on Python 3.14.4.
-  `RR` hit cell 1 on move 1 and the new solution was `DRRU`. In reverse,
-  all four old steps succeeded. Blocking 1 and 8 gave `no_route`, exit 1.
-  The two-wall case hit 61 before 53. Tests also covered moved endpoints,
-  all nine format pairs, 48 invalid files and unchanged inputs.
-- Ran the guide with temporary filenames. Opening cell 3 preserved the
-  old solution. Closing it blocked move 3 at row 0, column 3 after two
-  steps. Both directions gave 14 → 14 moves and exit 0. The reverse
-  report matched the documented JSON excerpt.
-- Separately enumerated all wall masks and distinct ordered floor endpoints
-  in a 3×3 corner with the rest blocked. Of 9,216 boards, 6,792 connected.
-  For all 692,040 ordered connected pairs sharing endpoints, an independent
-  flat-index walk checked the generated route and located its first missing
-  floor cell on the second board. All in-process replay reports agreed,
-  with 579,136 successes and 112,904 blocks across all four directions.
-- `python3 -B product/smoke.py` passed on Lean 4.36.0 (38 → 36 bytes,
-  result 8192 and refusals). `node product/nes/smoke.js` passed on
-  Node v26.13.1 (16 accepted and 63 refused).
-
-Only one generated Crossing v1 solution of at most 63 moves is checked.
-No supplied code ran and no packs were mounted. No engine behavior,
-timing or CLI correctness follows from Lean. Full verification and
-commit remain external.
-
-**Research request** — for a valid route of at most 63 orthogonal moves
-on an 8×8 board and an edited board with the same endpoints, prove that
-successful replay visits only adjacent floor cells and ends at the goal.
-For a block at move k, show that the first k − 1 steps succeed and target
-k is a wall. Leave file formats and optimality outside the statement.
+All nine format pairs passed. `RR` hit cell 1 while `DRRU` still worked.
+Two added walls blocked the old route at 61 before 53. An independent
+walk matched all 692,040 ordered pairs of connected 3×3 corner boards
+sharing endpoints, with 579,136 successes and 112,904 blocks. The earlier
+proof request covered the first new wall on a generated route.
 
 ## Earlier Crossing comparison
 
