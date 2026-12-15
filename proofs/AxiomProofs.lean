@@ -48,6 +48,7 @@ import AxiomProofs.ReceiverRecompile
 import AxiomProofs.ReceiverSourceCompare
 import AxiomProofs.Recompile
 import AxiomProofs.RecompilePrefix
+import AxiomProofs.RecompileSweep
 import AxiomProofs.RestoreCheck
 import AxiomProofs.RestoreLimits
 import AxiomProofs.RestorePolicy

@@ -1,10 +1,16 @@
 {
-  "milestone": "Typed lifting and budget-preserving folding of nested integer sum prefixes",
-  "commit_title": "Verify typed AxiomVM sum prefix folding with exact suffix fuel",
+  "milestone": "Automatic composition of typed sum folds across AxiomVM bitstreams",
+  "commit_title": "Verify automatic AxiomVM sum folding across instruction boundaries",
   "format": "AxiomVM.Encoding v0",
-  "entry": "Recompile.optimizePrefix",
-  "rewrite": "Lift n decoded instructions to a closed IntSum and replace the prefix with a single integer push.",
+  "entry": "Recompile.optimizeAll",
+  "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "automatic_lift": "AxiomProofs.Recompile.sweep_lower",
+    "successful_step_height": "AxiomProofs.Recompile.step_height",
+    "automatic_execution": "AxiomProofs.Recompile.exec_sweep",
+    "automatic_malformed_iff": "AxiomProofs.Recompile.optimizeAll_none_iff",
+    "automatic_preservation": "AxiomProofs.Recompile.runEncoded_optimizeAll",
+    "automatic_savings": "AxiomProofs.Recompile.optimizeAll_savings",
     "source_compiler": "AxiomProofs.Recompile.compile_source",
     "instruction_count": "AxiomProofs.Recompile.lower_length",
     "lift_complete": "AxiomProofs.Recompile.lift_lower",
@@ -28,6 +34,13 @@
     "savings": "AxiomProofs.Recompile.optimize_savings"
   },
   "limits": {
+    "automatic": {
+      "domain": "All bits, environments, stack limits and fuel. Decode the entire stream. Use original stack limit and returned fuel.",
+      "scope": "Closed pushInt/add subtrees within fuel and stack capacity. Flush before other instructions, on failed lifts and at fuel exhaustion.",
+      "cost": {"unit": "folded add", "static_instructions_saved": 2, "input_fuel_reduction": 2, "min_bits_saved": 10},
+      "observations": "VM execution outcomes including traps and residual fuel on success. No trace, intermediate magnitude, scheduler or host cost guarantee. Folds may be unreachable."
+    },
+    "prefix_entry": "Recompile.optimizePrefix",
     "prefix_preservation": "Any n, bits, environment and budgets. Use returned fuel and unchanged maxStack.",
     "prefix_scope": "One caller-selected prefix of pushInt and add forming one closed sum. Arbitrary suffix. Malformed input rejected.",
     "prefix_guard": "n <= code.length, maxStack >= depth, fuel >= n. Unsupported or underbudget cuts keep bits and fuel.",
@@ -42,21 +55,25 @@
     }
   },
   "measurements": [
+    {"fixture": "(5 + (-8 + 4) - (7 + -5)) * (3 + 4)", "max_stack": 3, "before_bits": 102, "prefix_5_bits": 66, "after_bits": 36, "before_steps": 13, "after_steps": 5, "result": -7},
+    {"fixture": "(x - (a + b)) * (c + d)", "x": 6, "literals": [-2, 0, 3], "max_stack_inclusive": [0, 4], "fuel_inclusive": [0, 10], "bounded_cases": 4455, "passed": 4455},
     {"fixture": "5 + (-8 + 4) - 3", "cut": 5, "max_stack": 3, "before_bits": 56, "after_bits": 20, "before_steps": 7, "after_steps": 3},
     {"fixture": "Two associations, three literals in [-2,2], load and sub", "bounded_cases": 250, "passed": 250}
   ],
   "targeted_checks": {
     "passed": [
-      "lake --quiet --no-cache --wfail build AxiomProofs.RecompilePrefix AxiomProofs.Recompile",
-      "lake env lean -DwarningAsError=true src/AxiomLang/RecompilePrefix.lean",
-      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompilePrefix.lean",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileSweep AxiomProofs.RecompilePrefix AxiomProofs.Recompile",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileSweep.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileSweep.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileSweep.lean",
       "lake env lean -DwarningAsError=true tests/RecompilePrefix.lean",
       "lake env lean -DwarningAsError=true tests/Recompile.lean",
-      "python3 scripts/gen_aggregators.py --check"
+      "python3 scripts/gen_aggregators.py --check",
+      "python3 scripts/gen_status.py --check"
     ]
   },
   "next": [
-    "Infer prefix cuts and prove composition for multiple folds, including early traps and exhaustion.",
-    "Establish size lower bounds for a specified target fragment before comparing portable encodings."
+    "Prove a minimum encoded size for a fixed result in the closed pushInt/add fragment.",
+    "Emit and lift actual Wasm i32 sum modules with explicit integer range assumptions and an independent engine oracle."
   ]
 }

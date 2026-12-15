@@ -80,3 +80,83 @@ No elapsed-time measurements were taken.
 
 **Next.** Derive cuts automatically and prove composition across multiple
 blocks, including cases that trap before reaching a later block.
+
+## 2026-12-15 · Automatic folding across VM instructions
+
+**Question.** Can one scan discover nested sums at arbitrary offsets without
+knowing the environment, even when earlier instructions may trap?
+
+**Hypothesis.** Track the stack height conditional on successful execution.
+Defer an integer push only when it fits, combine two deferred trees on
+addition, and emit pending values before every other operation or at the
+source fuel boundary. Charging one fuel unit per emitted instruction in
+that window should preserve every VM outcome. Ignoring occupied slots or
+giving the target all the original fuel should yield counterexamples.
+
+**Evidence checked.**
+
+- [Verified Peephole Optimizations for CompCert](https://sandcat.cs.washington.edu/web/papers/peek-mullen-pldi16.pdf#page=6)
+  (PLDI 2016), local correctness and §4.4. Adopted separate proofs for
+  individual steps and application throughout a program. Register liveness
+  and control-flow entry conditions do not fit this straight-line VM. Here
+  every stack value and the remaining fuel on continuation must agree.
+- [Populating the Peephole Optimizer of a Smart Contract Compiler](https://drops.dagstuhl.de/storage/01oasics/oasics-vol084-fmbc2020/OASIcs.FMBC.2020.3/OASIcs.FMBC.2020.3.pdf#page=3)
+  (FMBC 2020), §2. Checked the distinction between observed state and
+  additive costs. Kept separate static bit and instruction costs. Rejected
+  mining fixed windows for this pass because a typed stack can recover
+  arbitrary tree shapes, and VM fuel influences the outcome directly.
+- The [2025 EVM validation study](https://doi.org/10.1109/TDSC.2025.3536803)
+  [abstract](https://cris.bgu.ac.il/en/publications/secure-optimizations-on-ethereum-bytecode-jump-free-sequences-2/)
+  reports bugs in superoptimizer output. This reinforces checking actual
+  decoded outputs and negative cases. Its Coq checks supply no certificate
+  for this VM. No external compiler or proof was run.
+
+**Proof.** The pass uses the existing IntSum reader and typed source
+evaluation. `sweep_lower` proves recognition of every compiled sum with
+enough fuel and slack, including with other pending expressions.
+`step_height` needs only a successful step. On a trap both executions stop
+at the retained instruction. `exec_sweep` relates pending trees to source
+stack values and proves equality of complete outcomes, including residual
+fuel on continuation. `runEncoded_optimizeAll` covers every environment,
+budget and bitstream with the returned fuel and original stack limit.
+Malformed suffixes are rejected even at zero fuel. By
+`optimizeAll_savings`, each folded addition removes two instructions,
+reduces the assigned fuel by two and saves at least ten v0 bits. A trap can
+make static savings unreachable. No wall time or general optimality follows.
+
+**Reproduction.** Lean 4.36.0, from the repository root.
+
+```sh
+lake --quiet --no-cache --wfail build AxiomProofs.RecompileSweep AxiomProofs.RecompilePrefix AxiomProofs.Recompile
+lake env lean -DwarningAsError=true tests/RecompileSweep.lean
+```
+
+Both passed. The compiled expression `(5 + (-8 + 4) - (7 + -5)) * (3 + 4)`
+at stack limit three produced the following results.
+
+| Pass | Bits | Instructions | Result at exact fuel |
+| --- | ---: | ---: | ---: |
+| Original or whole-program triple | 102 | 13 | −7 |
+| One cut at five | 66 | 9 | −7 |
+| Automatic | 36 | 5 | −7 |
+
+The test compares the final bits against a hand-written v0 string.
+At source fuel 12 the automatic result exhausts its four steps. Giving
+it 12 returns −7. For `load 0` followed by `8 + -7` and subtraction,
+a two-slot stack overflows with integer input 9. Folding despite the
+occupied slot would return 8. A missing slot traps even when later code
+shrinks. Natural addition still traps.
+
+The bounded oracle checked 4,455 cases of `(6 - (a + b)) * (c + d)`
+with 6 loaded from the environment, four literals independently in
+{−2, 0, 3}, stack limits 0–4 and fuel 0–10. Both VM runs agreed with the
+arithmetic and budget oracle. All emitted code and fuel matched the
+predicted folds at source steps four and eight.
+
+**Observation limit.** In `if true then 0 else ((127 + 1) + -1)`, the VM
+evaluates both arms. The source VM stack contains 128 at step five. The
+folded code pushes 127 directly. Both return zero. A contract monitoring
+every intermediate magnitude or scheduler pause needs a separate proof.
+
+**Next.** Establish a size lower bound within the closed sum grammar and
+check the range contract before lowering to fixed-width Wasm.
