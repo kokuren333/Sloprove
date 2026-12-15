@@ -1,5 +1,8 @@
 # Sloprove Optimizer
 
+For Sloprove OS, [plan a signed RV64I threshold offline](os/README.md)
+with the existing Lean recompiler and an optional bounded proposal.
+
 Fold a small, closed WebAssembly sum into one signed constant. Use an owned
 regular file for which replacement is permitted and instruction steps are
 unobserved. The CLI never instantiates a module or calls its export.
@@ -36,10 +39,11 @@ For a disposable test of the actual Lean CLI, run
 python3 -B product/smoke.py
 ```
 
-The launcher compiles the nine local imports into a temporary directory for
+The Wasm launcher compiles the nine local imports into a temporary directory for
 each invocation, then calls `lean -DwarningAsError=true --run product/Optimizer.lean`
-with your arguments. The smoke test shares one such build across cases and
-cleans up the build, inputs and outputs. The launcher does no Wasm processing.
+with your arguments. The smoke test builds the shared imports once, checks
+both CLIs and cleans up the build, inputs and outputs. The launcher does no
+Wasm processing.
 
 ## Reading the report
 

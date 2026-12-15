@@ -1,57 +1,77 @@
-# Replay saved Crossing solutions and report the first failed move
+# Check offline RV64 threshold proposals against the Lean recompiler
 
-2026-12-15 · [Retro Harness guide](retro/README.md#check-a-saved-solution).
-Reviewed the preliminary comparison and supplied marketing summary, reproduced
-the tied-route case locally and checked both primary sources before editing.
+2026-12-15 · [CLI and trust boundary](os/README.md) · [Runtime fixture](os/contract.json)
 
-- [JSoko level menu](https://jsokoapplet.sourceforge.io/help/level-menu.html)
-  exports every solution at the starting position but only the current
-  history after play begins. A history may stop short. Take an explicit
-  solution from the start and report `unfinished` for a legal prefix.
-  Crossing has no box pushes, clipboard format or compressed move syntax.
-- [NetworkX 3.7 all_shortest_paths](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.shortest_paths.generic.all_shortest_paths.html)
-  generates shortest simple paths, using unit edge costs with `weight=None`.
-  That would include both two-step solutions on the open fixture but
-  exclude a winning detour that revisits the start. Reject enumeration
-  and check the exact letters in order, allowing revisits before victory.
+Reviewed the preliminary handoff, recompilation research and RV64 contract.
+Independently checked the following primary sources before implementation.
 
-## Decision and local results
+- [RISC-V ISA 20260120 §1.1.4](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+  specifies ADDI with a sign-extended 12-bit immediate and signed 0/1
+  comparisons for SLT and SLTI. SLTIU uses unsigned operands. This fixes
+  the operation but says nothing about the next use of a1.
+- [Verified Peephole Optimizations for CompCert §§4.1–4.2](https://sandcat.cs.washington.edu/web/papers/peek-mullen-pldi16.pdf#page=5)
+  computes live registers by iterating a dataflow analysis to a fixed
+  point and checks that rewrites preserve live outputs. That x86 analysis
+  does not supply RV64 caller facts. Bind the caller's scratch declaration
+  to the task and preserve both writes when live.
+- [riscv-opcodes rv_i, lines 19–21 and 28](https://raw.githubusercontent.com/riscv/riscv-opcodes/master/extensions/rv_i)
+  assigns funct3 2 and 3 to SLTI and SLTIU under the same opcode.
+  Construct test words from fields independently of Lean and reject
+  `13357500` even though its size and fuel agree.
 
-`replay BOARD MOVES` reads one validated Crossing v1 board and checks
-1–256 uppercase `LRUD` steps. Exit 0 requires first arrival on the last
-letter. Exit 1 covers refused inputs and failed solutions. A failed walk
-reports its completed steps, last position and first illegal move if any.
-`compare` shares the walker and retains its original report and exit codes.
+## Decision and observations
 
-- `python3 -B product/retro/smoke.py` passed on Python 3.14.4. With start
-  0 and goal 9, adding wall 8 preserved `RD` and `previous_route.valid`.
-  In JSON, PCK and GBA, saved `DR` won before the edit and failed on
-  move 1 at cell 8 afterwards. A 256-step solution passed. The CLI
-  refused 257 steps, empty or malformed strings, all four edge crossings,
-  a wall on move 255, moves after victory, an unfinished walk and all
-  48 invalid board fixtures. Inputs stayed unchanged.
-- Ran the guide with temporary filenames. The 16-step detour won at 63.
-  The edited game's 14-step solution failed on the original pack at
-  move 3, wall 3, final position 2. The unchanged GBA round trip was exact.
-- Independently checked all 1–5 letter strings in memory using flat
-  offsets and row boundaries. For each start index, set goal to start
-  XOR 9 and test open ground and a wall at start XOR 8. All 174,592
-  reports agreed, including 1,376 wins, 72,676 unfinished walks, 52,064
-  edge hits, 27,612 wall hits and 20,864 extra moves after victory.
-- `python3 -B product/smoke.py` passed on Lean 4.36.0 (38 → 36 bytes,
-  result 8192 and refusals). `node product/nes/smoke.js` passed on
-  Node v26.13.1 (16 accepted and 63 refused).
+The entire 36-byte task is the proposal key. Read at most 57 bytes to
+screen one 56-byte offer. Require exact agreement with
+`Recompile.RV64.recompile` on both bytes and assigned fuel. Reject
+sampled a0 equality because it misses the observable a1 write. A refusal
+keeps the independently computed reference if the task was admitted.
+A veto emits only the original pair before any execution.
 
-These checks cover logical steps on connected 8×8 boards. No pack was
-mounted or supplied program executed. No engine, button timing, hardware
-or Lean verification of replay or CLI behavior. Full verification and
-commit remain external.
+- `python3 -B product/smoke.py` passed on Lean 4.36.0 and Python 3.14.4.
+  All 20 existing Wasm invocations and 38 RV64 cases passed. The latter
+  include absent and exact offers, stale generation, source, liveness and
+  budget, wrong threshold, unsigned comparison, malformed and unknown
+  data, wrong fuel, the 56/57-byte boundary, live scratch, low fuel and
+  rollback. Each invocation emitted one report. Invalid tasks had no plan.
+- Ran both [launcher examples](os/README.md). Without a model and with
+  the exact synthetic offer, `930570003325b500` at fuel 2 became
+  `13257500` at fuel 1. One host observation each with GNU time including
+  temporary builds gave 11.89 s and 659184 KiB maximum RSS without an offer,
+  11.87 s and 673728 KiB with one. These are single launcher observations,
+  with no guest RAM or comparative timing conclusion.
+- Ran `lean -DwarningAsError=true --run tests/RecompileRV64.lean` with
+  existing local imports. All 128 rows completed. At 7 both CLI plans
+  matched the emitted blocks for their scratch policies. The five results
+  were 1, 1, 0, 0, 0 for signed i32 minimum, 6, 7, 8 and maximum.
 
-**Research request** — for a validated 8×8 board and 1–256 orthogonal
-steps, prove that a failed move k follows exactly k − 1 legal moves
-and is the first attempt after victory, outside the grid or into a wall.
-Prove that success first reaches the goal on the last step. Leave file
-decoding and optimality outside the statement.
+Only the dead-scratch block saves four code bytes and one modeled step.
+The CLI and veto are outside the existing block proof. No model ran,
+so model cost and tokens are unknown. No boot, runtime integration,
+post-execution recovery, reuse or net performance test. Full verification
+and commit remain external.
+
+**Runtime handoff** — independently recheck the fixture at a fresh
+boundary against the owned source and liveness. Compare baseline, accepted
+single and forced rollback with one visible result per call. Measure
+dispatch, check, retry and reuse instructions separately, plus image bytes
+and peak guest RAM. Retaining both blocks alone costs 12 bytes.
+For a late veto reserve three block steps before trying the single.
+The Hosted retry proof concerns other jobs. Research should prove an
+RV64 staged result with one publication and the full retry charge before
+relying on that property.
+
+## Earlier Crossing saved solutions
+
+2026-12-15 · [Replay guide](retro/README.md#check-a-saved-solution).
+[JSoko](https://jsokoapplet.sourceforge.io/help/level-menu.html) can export
+a partial history. [NetworkX 3.7](https://networkx.org/documentation/stable/reference/algorithms/generated/networkx.algorithms.shortest_paths.generic.all_shortest_paths.html)
+enumerates shortest simple paths. Accept revisits and check the supplied
+1–256 letters from the start through first victory. With wall 8, `RD`
+still won and `DR` failed immediately across JSON, PCK and GBA.
+The retro smoke test, guide and 174,592 independent short walks passed,
+as did the earlier optimizer and NES smoke checks. No engine or hardware
+claim. The prior request covered first failure and first victory.
 
 ## Earlier Crossing comparison replay
 

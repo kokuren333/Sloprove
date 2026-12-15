@@ -6,7 +6,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from optimize import CLI, imports
+from optimize import CLI, MODULES, imports
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "os"))
+import plan
 
 
 def module(hex_ops):
@@ -90,9 +93,100 @@ def check(env, root):
     assert src.read_bytes() == original
 
 
+def check_rv64(env):
+    # Independent RV-I encoding, with x10 = a0 and x11 = a1.
+    def word(opcode, rd, funct3, rs1, high):
+        bits = opcode | rd << 7 | funct3 << 12 | rs1 << 15 | high << 20
+        return bits.to_bytes(4, "little").hex()
+
+    pair = word(0x13, 11, 0, 0, 7) + word(0x33, 10, 2, 10, 11)
+    single = word(0x13, 10, 2, 10, 7)
+    assert (pair, single) == ("930570003325b500", "13257500")
+    original, reduced = dict(hex=pair, fuel=2), dict(hex=single, fuel=1)
+    dead = f"rv1:00000001:{pair}:dead:2"
+    live = dead.replace("dead", "live")
+    good = f"{dead}/{single}:1".encode()
+    keep = f"{live}/{pair}:2\n".encode()
+    contract = json.loads(Path("product/os/contract.json").read_text(encoding="utf-8"))
+    assert contract["fixture"] == dict(task=dead, proposal=good.decode(),
+                                       original=original, reference=reduced)
+    assert contract["limits"] == dict(task_bytes=len(dead), max_proposals=1,
+                                      max_proposal_bytes=len(keep), max_read_bytes=len(keep) + 1,
+                                      source_fuel=2, persistent_entries=0)
+
+    def invoke(task=dead, offer=None, *, rollback=False, reason=None,
+               selection="reference", expected=reduced, key=None, flags=()):
+        args = [*plan.CLI, task, *flags]
+        if offer is not None:
+            args.append("--proposal")
+        if rollback:
+            args.append("--rollback")
+        proc = subprocess.run(args, env=env, input=offer, capture_output=True, timeout=30)
+        code = 2 if expected is None else int(reason is not None)
+        matched = None if offer is None or code == 2 else reason in (None, "rollback")
+        report = dict(status="refused" if code else "accepted", reason=reason,
+                      task=key if code == 2 else task, matched=matched,
+                      selection=selection, plan=expected)
+        assert proc.returncode == code, (args, proc.returncode, proc.stdout, proc.stderr)
+        assert len(proc.stdout.splitlines()) == 1 and json.loads(proc.stdout) == report, (
+            args, offer, proc.stdout, report)
+
+    invoke()
+    invoke(offer=good)
+    invoke(offer=good + b"\n")
+    for offer, reason in [
+        (good.replace(b"00000001", b"00000002"), "stale_task"),
+        (good.replace(b"dead", b"live"), "stale_task"),
+        (good.replace(b":2/", b":1/"), "stale_task"),
+        (good.replace(b"93057000", b"93056000"), "stale_task"),
+        (f"{dead}/{word(0x13, 10, 2, 10, 6)}:1".encode(), "wrong_bytes"),
+        (f"{dead}/{word(0x13, 10, 3, 10, 7)}:1".encode(), "wrong_bytes"),
+        (f"{dead}/ffffffff:1".encode(), "wrong_bytes"),
+        (f"{dead}/{pair}:2".encode(), "wrong_bytes"),
+        (good[:-1] + b"0", "wrong_fuel"),
+        (good[:-1] + b"2", "wrong_fuel"),
+        (good[:-1] + b"3", "over_budget"),
+        (b"", "malformed_proposal"),
+        (b"--rollback", "malformed_proposal"),
+        (good + b"\xff", "malformed_proposal"),
+        (good + b"\0", "malformed_proposal"),
+        (good + b"\n\n", "malformed_proposal"),
+        (good + b":extra", "malformed_proposal"),
+        (good[:-1] + b"01", "malformed_proposal"),
+        (good * 2, "proposal_too_large"),
+    ]:
+        invoke(offer=offer, reason=reason)
+
+    invoke(live, selection="original", expected=original)
+    invoke(live, keep, selection="original", expected=original)
+    invoke(live, keep + b"x", reason="proposal_too_large", selection="original", expected=original)
+    invoke(live, good.replace(b"dead", b"live"), reason="wrong_bytes",
+           selection="original", expected=original)
+    invoke(rollback=True, reason="rollback", selection="rollback", expected=original)
+    invoke(offer=good, rollback=True, reason="rollback", selection="rollback", expected=original)
+    invoke(offer=b"bad", rollback=True, reason="malformed_proposal",
+           selection="rollback", expected=original)
+    for task, reason in [
+        (dead[:-1] + "3", "over_budget"),
+        (dead.replace("93057000", "93056000"), "unsupported_source"),
+        (dead.replace("dead", "free"), "malformed_task"),
+        (dead.replace("rv1", "rv2"), "malformed_task"),
+        (dead.replace("b5", "B5"), "malformed_task"),
+        (dead + "0", "task_too_large"),
+    ]:
+        invoke(task, good, reason=reason, selection="none", expected=None)
+    for fuel in "01":
+        low = dead[:-1] + fuel
+        invoke(low, good, reason="insufficient_fuel", selection="none", expected=None, key=low)
+    invoke(flags=("--unknown",), reason="usage", selection="none", expected=None)
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
-    with imports() as env, tempfile.TemporaryDirectory(dir="product", prefix="smoke-") as tmp:
+    with imports(MODULES + plan.RV64) as env, tempfile.TemporaryDirectory(
+            dir="product", prefix="smoke-") as tmp:
         check(env, Path(tmp))
+        check_rv64(env)
     print("PASS Sloprove Optimizer — 38 -> 36 bytes, result 8192, limits and refusals checked")
+    print("PASS Sloprove OS — RV64 threshold, exact proposals, fallback and rollback checked")

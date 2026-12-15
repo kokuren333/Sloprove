@@ -8,22 +8,22 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-# Import closure of AxiomLang.RecompileWasmWide, in dependency order.
-MODULES = (
+# Shared imports in dependency order.
+COMMON = (
     "AxiomLang/Core", "AxiomLang/Surface", "AxiomVM/VM", "AxiomVM/Encoding",
     "AxiomLang/RecompilePrefix", "AxiomLang/RecompileSweep",
     "AxiomLang/RecompileAdmission", "AxiomLang/RecompileWasm",
-    "AxiomLang/RecompileWasmWide",
 )
+MODULES = COMMON + ("AxiomLang/RecompileWasmWide",)
 LEAN = ["lean", "-DwarningAsError=true"]
 CLI = [*LEAN, "--run", "product/Optimizer.lean"]
 
 
 @contextmanager
-def imports():
+def imports(modules=MODULES):
     with tempfile.TemporaryDirectory(dir="product", prefix="build-") as tmp:
         env = dict(os.environ, LEAN_PATH=str(Path(tmp).resolve()))
-        for module in MODULES:
+        for module in modules:
             target = Path(tmp, module + ".olean")
             target.parent.mkdir(exist_ok=True)
             build = subprocess.run([*LEAN, "-R", "src", "-o", target, f"src/{module}.lean"],

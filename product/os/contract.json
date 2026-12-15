@@ -1,0 +1,21 @@
+{
+  "version": "rv1",
+  "entry": "Recompile.RV64.recompile",
+  "proof": "AxiomProofs.Recompile.RV64.recompile_sound",
+  "scope": "Fresh owned aligned block, sign-extended i32 in a0, arbitrary a1 observed only when live, unobserved steps and relocated fallthrough.",
+  "outside_proof": ["caller liveness", "CLI", "proposal validation", "rollback", "deployment", "performance"],
+  "limits": {
+    "task_bytes": 36,
+    "max_proposals": 1,
+    "max_proposal_bytes": 56,
+    "max_read_bytes": 57,
+    "source_fuel": 2,
+    "persistent_entries": 0
+  },
+  "fixture": {
+    "task": "rv1:00000001:930570003325b500:dead:2",
+    "proposal": "rv1:00000001:930570003325b500:dead:2/13257500:1",
+    "original": {"hex": "930570003325b500", "fuel": 2},
+    "reference": {"hex": "13257500", "fuel": 1}
+  }
+}
