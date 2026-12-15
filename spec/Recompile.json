@@ -1,10 +1,20 @@
 {
-  "milestone": "Automatic composition of typed sum folds across AxiomVM bitstreams",
-  "commit_title": "Verify automatic AxiomVM sum folding across instruction boundaries",
+  "milestone": "Unique bit minimum and checked entry-time selection for closed integer sums",
+  "commit_title": "Prove minimum AxiomVM sum encodings and verify peak-aware admission",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "successful_stream_lift": "AxiomProofs.Recompile.lift_success",
+    "literal_size": "AxiomProofs.Recompile.literal_bits",
+    "nonminimum_gap": "AxiomProofs.Recompile.sum_bits_gap",
+    "closed_sum_optimum": "AxiomProofs.Recompile.literal_optimal",
+    "automatic_minimum": "AxiomProofs.Recompile.optimizeAll_minimum",
+    "all_boundaries": "AxiomProofs.Recompile.replay_sound",
+    "checked_execution": "AxiomProofs.Recompile.checkedSum_sound",
+    "selection_cases": "AxiomProofs.Recompile.chooseSum_spec",
+    "selection_preservation": "AxiomProofs.Recompile.chooseSum_preserves",
+    "selection_minimum": "AxiomProofs.Recompile.chooseSum_optimizeAll",
     "automatic_lift": "AxiomProofs.Recompile.sweep_lower",
     "successful_step_height": "AxiomProofs.Recompile.step_height",
     "automatic_execution": "AxiomProofs.Recompile.exec_sweep",
@@ -33,7 +43,26 @@
     "preservation": "AxiomProofs.Recompile.runEncoded_optimize",
     "savings": "AxiomProofs.Recompile.optimize_savings"
   },
+  "bounds": {
+    "scope": "AxiomProofs.Recompile.Computes bits v for each fixed Int v. Entire v0 stream, only pushInt/add, empty initial stack, runEncoded succeeds with v for some VM budgets and environment.",
+    "metric": "length in bits before packing",
+    "U": "abs(v) + 6", "L": "abs(v) + 6", "gap": 0,
+    "status": "proved unique optimum",
+    "witness": "Recompile.literal v k, one stack slot, one step plus k spare fuel",
+    "evidence": ["literal_size", "nonminimum_gap", "closed_sum_optimum", "automatic_minimum"],
+    "search_budget": "One automatic pass under source maxStack and fuel. One proposal per admission. Analytic lower bound over all successful lengths.",
+    "reproduce": "targeted_checks.passed",
+    "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "Wasm byte bounds"]
+  },
   "limits": {
+    "admission": {
+      "entry": "Recompile.chooseSum",
+      "monitor": "Recompile.checkedSum",
+      "scope": "Hosted entry only. Strictly shorter canonical literal, successful closed sum replay, permission required, step observation disabled. No loads or host effects.",
+      "resources": "Same maxStack, magnitude <= maxAbs on every stack at every instruction boundary, k spare fuel on both runs. Assign k + 1 to the replacement.",
+      "fallback": "Keep reference bits and fuel on any failed check. A refused monitored execution stays refused. Unmodified runEncoded outcome preserved for every environment and proposal.",
+      "excluded": ["resuming live state", "trace equality", "wall time guarantees", "deployment"]
+    },
     "automatic": {
       "domain": "All bits, environments, stack limits and fuel. Decode the entire stream. Use original stack limit and returned fuel.",
       "scope": "Closed pushInt/add subtrees within fuel and stack capacity. Flush before other instructions, on failed lifts and at fuel exhaustion.",
@@ -55,6 +84,9 @@
     }
   },
   "measurements": [
+    {"fixture": "(5 + -8) + 1", "max_stack": 2, "before_bits": 40, "after_bits": 8, "before_fuel": 8, "after_fuel": 4, "spare": 3, "result": -2},
+    {"fixture": "(a + d) + (-d), d = +/-b, both signs including zero", "a_b_inclusive": [0, 127], "max_stack": 2, "max_abs": 127, "fuel": 5, "bounded_cases": 32768, "passed": 32768, "replaced": 24640, "peak_refusals": 8128},
+    {"negative_control": "6 * 6 outside alphabet", "mul_bits": 28, "literal_bits": 42, "result": 36},
     {"fixture": "(5 + (-8 + 4) - (7 + -5)) * (3 + 4)", "max_stack": 3, "before_bits": 102, "prefix_5_bits": 66, "after_bits": 36, "before_steps": 13, "after_steps": 5, "result": -7},
     {"fixture": "(x - (a + b)) * (c + d)", "x": 6, "literals": [-2, 0, 3], "max_stack_inclusive": [0, 4], "fuel_inclusive": [0, 10], "bounded_cases": 4455, "passed": 4455},
     {"fixture": "5 + (-8 + 4) - 3", "cut": 5, "max_stack": 3, "before_bits": 56, "after_bits": 20, "before_steps": 7, "after_steps": 3},
@@ -62,7 +94,11 @@
   ],
   "targeted_checks": {
     "passed": [
-      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileSweep AxiomProofs.RecompilePrefix AxiomProofs.Recompile",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileAdmission AxiomProofs.Recompile",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileAdmission.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileAdmission.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileAdmission.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileAdmission.lean",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileSweep.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileSweep.lean",
       "lake env lean -DwarningAsError=true tests/RecompileSweep.lean",
@@ -73,7 +109,7 @@
     ]
   },
   "next": [
-    "Prove a minimum encoded size for a fixed result in the closed pushInt/add fragment.",
-    "Emit and lift actual Wasm i32 sum modules with explicit integer range assumptions and an independent engine oracle."
+    "Emit and lift actual Wasm i32 sum modules with signed range checks, independent engine replay and a byte-cost incumbent.",
+    "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]
 }
