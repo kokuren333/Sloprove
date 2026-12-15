@@ -29,10 +29,12 @@ import AxiomLang.RecompilePrefix
 import AxiomLang.RecompilePreflight
 import AxiomLang.RecompileRV64
 import AxiomLang.RecompileRV64Adaptive
+import AxiomLang.RecompileRV64Fair
 import AxiomLang.RecompileRV64Link
 import AxiomLang.RecompileRV64Resume
 import AxiomLang.RecompileRV64Rolling
 import AxiomLang.RecompileRV64Schedule
+import AxiomLang.RecompileRV64Stride
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileReuse
 import AxiomLang.RecompileSM83

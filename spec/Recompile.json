@@ -1,10 +1,33 @@
 {
-  "milestone": "Signed RV64 rolling eight-sample counts with transactional veto and reference retry",
-  "commit_title": "Verify rolling RV64 alert counts and single publication after veto",
+  "milestone": "Stride-two RV64 alert counts across suspension, reseeding and final-credit veto",
+  "commit_title": "Verify stride-two RV64 alert counts and final-credit recovery",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "stride_matches_iff": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.matches_iff",
+    "stride_removal": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.removal",
+    "stride_advance_eq_recount": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.advance_eq_recount",
+    "stride_draft_exact": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.draft_exact",
+    "stride_refused": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.refused",
+    "stride_reseed": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.reseed",
+    "stride_reseed_blocks": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.reseed_blocks",
+    "stride_installed": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.installed",
+    "stride_serve_sound": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.serve_sound",
+    "stride_pause": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.pause",
+    "stride_funded": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.funded",
+    "stride_final_credit_veto": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.final_credit_veto",
+    "stride_resources": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.resources",
+    "stride_body_words": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.body_words",
+    "stride_run_sound": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.run_sound",
+    "stride_break_even": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.Stride.break_even",
+    "fair_initial": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.initial",
+    "fair_local_refines_global": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.local_refines_global",
+    "fair_late_arrival_bound": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.late_arrival_bound",
+    "fair_idle_iff": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.idle_iff",
+    "fair_retry_preserves_wait": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.retry_preserves_wait",
+    "fair_wait_two": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.wait_two",
+    "fair_publication_budget": "AxiomProofs.Recompile.RV64.Adaptive.Schedule.Resume.Fair.publication_budget",
     "rolling_initial": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.initial",
     "rolling_count_le_eight": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.count_le_eight",
     "rolling_cache_bound": "AxiomProofs.Recompile.RV64.Adaptive.Rolling.cache_bound",
@@ -654,6 +677,33 @@
     "reproduce": "targeted_checks.passed and RecompilePreflight.md",
     "unknown": ["best alternative algorithm", "total host work", "memory", "latency", "energy", "area"]
   },
+  "rv64_stride_bounds": {
+    "scope": "limits.rv64_stride. Same samples, starts, one unfunded pause, final empty poll and veto placement per cold trace.",
+    "metric": "Modeled total units per replay under RecompileRV64Stride.md, including discarded reports and recovery",
+    "search_budget": "Four policies per trace, no policy synthesis. Best found only.",
+    "clean": {"U": 204, "L": null, "gap": null, "best": "fixed rolling"},
+    "final_veto": {"U": 396, "L": null, "gap": null, "best": "fixed rolling"},
+    "changed": {"U": 268, "L": null, "gap": null, "best": "compact"},
+    "changed_one_hit": {"U": 396, "L": null, "gap": null, "best": "compact"},
+    "changed_two_hits": {"U": 466, "L": null, "gap": null, "best": "fixed rolling"},
+    "veto_one_hit": {"U": 456, "L": null, "gap": null, "best": "fixed rolling"},
+    "evidence": ["stride_run_sound", "stride_resources", "stride_body_words", "stride_break_even"],
+    "reproduce": "RecompileRV64Stride.md and targeted_checks.passed",
+    "unknown": ["guest instructions", "image bytes", "peak RAM", "time", "energy", "area", "lifetime costs"]
+  },
+  "rv64_fair_bounds": {
+    "scope": "limits.rv64_fair, same signed windows, releases, pause and veto within each comparison. Two rolling slots.",
+    "peak_wait": {"scope": "Worst ready-head peer publications under FAIR 2 over all admitted histories", "U": 2, "L": 2, "gap": 0, "evidence": ["fair_late_arrival_bound", "fair_wait_two"]},
+    "metric": "Illustrative total work per cold replay under RecompileRV64Fair.md",
+    "search_budget": "Fixed 1, 2, 4 and FAIR 2 per trace. Fixed four best found on all four traces.",
+    "late_clean": {"U": 425, "L": null, "gap": null, "fair": 429},
+    "late_veto": {"U": 617, "L": null, "gap": null, "fair": 621},
+    "full_clean": {"U": 1523, "L": null, "gap": null, "fair": 1567},
+    "full_veto": {"U": 1715, "L": null, "gap": null, "fair": 1759},
+    "status": "Proved wait bound. Tested costs, no proved cost minimum. Full waits at two fall from nine to seven against fixed four.",
+    "reproduce": "RecompileRV64Fair.md and targeted_checks.passed",
+    "unknown": ["guest instruction totals", "image", "peak RAM", "latency", "energy", "area", "lifetime cost"]
+  },
   "rv64_rolling_bounds": {
     "scope": "limits.rv64_rolling, three width-eight windows, identical samples and per-window observations within each trace. No external cache.",
     "metric": "Illustrative total work units per cold replay, RecompileRV64Rolling.md",
@@ -860,6 +910,25 @@
     "unknown": ["minimum wire bytes", "tokens", "latency", "memory", "energy", "area", "lifetime break-even"]
   },
   "limits": {
+    "rv64_stride": {
+      "entry": ["Recompile.RV64.Adaptive.Rolling.Stride.poll", "Recompile.RV64.Adaptive.Rolling.Stride.serve", "Recompile.RV64.Adaptive.Rolling.Stride.run"],
+      "domain": "rv64_rolling signed COUNT_LT 7. Match same stream, UInt16 start + 2 without wrap, six equal signed samples and current eligibility. Caller owns private cache and funds whole windows.",
+      "observation": "Pending, credit and one count per valid bounded window. Refuse oversized payload, invalid source or fuel without publication. A hit veto spends two calls plus eight originals and installs once.",
+      "width": 8, "stride_for_hit": 2, "overlap_checked": 6, "after_removal_max": 6, "after_insert_max": [7,8],
+      "slots": 1, "slot_payload_bits": 262, "pending_max": 1, "credit_max": 255, "source_bytes_max": 8, "offer_bytes_max": 4,
+      "checks_per_window_max": 1, "blocks_including_retry_max": 16, "body_words_including_retry_max": 32, "pair_and_single_bytes": 12,
+      "excluded": "Bound buffers before ingress. No imported state, visible intermediate effects, concurrency, post-effect retry, guest, boot or elapsed time proof. Offline trace storage grows with replay.",
+      "evidence": ["stride_matches_iff", "stride_removal", "stride_advance_eq_recount", "stride_draft_exact", "stride_refused", "stride_reseed", "stride_reseed_blocks", "stride_installed", "stride_serve_sound", "stride_pause", "stride_funded", "stride_final_credit_veto", "rolling_recovery_blocks", "adaptive_step_sound", "rv64_recompile_sound"]
+    },
+    "rv64_fair": {
+      "entry": ["Recompile.RV64.Adaptive.Schedule.Resume.Fair.acceptWindow", "Recompile.RV64.Adaptive.Schedule.Resume.Fair.tick", "Recompile.RV64.Adaptive.Schedule.Resume.Fair.run"],
+      "domain": "Two immutable tables of admitted rv64_rolling windows. FIFO releases, pauses and funded serialized polls. FAIR grants 4,1,2 at peer depths 0,1,2+. Fixed 1,2,4 use the same guard.",
+      "observation": "One signed count per consumed ordinal. Private veto spends work and retries once. Count intervening publications while the head is ready.",
+      "slots": 2, "windows_per_fifo_max": 16, "publications_max": 32, "grant_max": 4, "remaining_max": 3, "peer_wait_max": 2,
+      "checks_per_poll_max": 1, "blocks_per_poll_max": 16, "body_words_per_poll_max": 32,
+      "excluded": "No physical execution, concurrent publication, time bound, post-effect recovery or boot proof. Trusted immutable lookup and poll funding. Offline replay grows with commands.",
+      "evidence": ["fair_initial", "fair_local_refines_global", "fair_late_arrival_bound", "fair_wait_two", "fair_idle_iff", "fair_retry_preserves_wait", "fair_publication_budget", "rolling_validation_budget", "rolling_execute_sound", "rv64_recompile_sound"]
+    },
     "rv64_rolling": {
       "entry": ["Recompile.RV64.Adaptive.Rolling.execute", "Recompile.RV64.Adaptive.Rolling.replay"],
       "domain": "Serialized signed i32 windows with rv64_adaptive source and offer contract, one shared request context per window, stream u8 and nonwrapping successor check on u16 start.",
@@ -1160,6 +1229,17 @@
   },
   "measurements": [
     {
+      "fixture": "RecompileRV64Stride.md, Lean 4.36.0, signed oracle and encoded VM, modeled units only",
+      "bounded_cases": 24, "passed": 24, "order": ["pair", "compact", "fixed rolling", "adaptive"],
+      "clean": {"counts": [2,1], "words": [32,16,10,11], "total": [390,268,204,212]},
+      "final_veto": {"counts": [2,1], "words": [48,32,26,27], "total": [582,460,396,404]},
+      "changed": {"counts": [2,2], "words": [32,16,24,25], "total": [390,268,352,360]},
+      "changed_one_hit": {"counts": [2,2,2], "words": [48,24,26,28], "total": [582,396,412,428]},
+      "changed_two_hits": {"counts": [2,2,2,4], "words": [64,32,28,30], "total": [774,524,466,482]},
+      "veto_one_hit": {"counts": [2,1,2], "words": [64,40,28,30], "total": [774,594,456,472]},
+      "hits_after_change_to_beat_compact": {"fixed_rolling": 2, "adaptive": 2}, "adaptive_wins_vs_best_fixed": 0, "model_runs": 0
+    },
+    {
       "fixture": "RecompileRV64Rolling.md, Lean 4.36.0, counts [4,3,4] against signed arithmetic and encoded VM. Illustrative units.",
       "order": ["pair recount", "compact recount", "fixed rolling", "adaptive rolling"],
       "clean": {"words": [48,24,10,11], "total": [577,391,217,225]},
@@ -1324,6 +1404,16 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Stride",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Stride.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Stride.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Stride.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Stride.lean",
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Fair",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Fair.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Fair.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileRV64Fair.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileRV64Fair.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64Rolling",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64Rolling.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64Rolling.lean",
@@ -1514,9 +1604,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Window equivalence and veto recovery hold. Adaptive lost 8 and 10 units to fixed rolling on clean and veto traces. Compact recount won on discontinuities. Measure guest overhead before tuning selection.",
+  "switch": "Stride-two semantics and final-credit recovery verified. Two hits repay a mismatch versus compact in the tariff. Adaptive lost every trace to a fixed policy. Move to guest evidence.",
   "next": [
-    "Runtime handoff: replay the three rolling traces in isolated QEMU with fixed compact and rolling controls. Include overlap, dispatch, validation, recovery, image and peak RAM.",
-    "Integrate indivisible windows with bounded grants and prove the local wait reset refines the global guard, including last-grant arrivals and private retry."
+    "Replay the six traces in isolated QEMU against fixed compact and fixed stride-two rolling. Measure all retired instructions, linked image, static placement and peak RAM separately.",
+    "Integrate funded stride-two requests into FAIR 2 and check per-job arrival to publication with identical external releases and vetoes."
   ]
 }

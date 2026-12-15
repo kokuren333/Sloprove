@@ -68,10 +68,12 @@ import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompilePreflight
 import AxiomProofs.RecompileRV64
 import AxiomProofs.RecompileRV64Adaptive
+import AxiomProofs.RecompileRV64Fair
 import AxiomProofs.RecompileRV64Link
 import AxiomProofs.RecompileRV64Resume
 import AxiomProofs.RecompileRV64Rolling
 import AxiomProofs.RecompileRV64Schedule
+import AxiomProofs.RecompileRV64Stride
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileReuse
 import AxiomProofs.RecompileSM83
