@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from bridge import BITS, MAX_INPUT, Image, convert, decode, indexed_png
+from bridge import BITS, GBA_OBJ_SIZES, MAX_INPUT, Image, convert, decode, indexed_png
 
 
 def demo():
@@ -40,6 +40,12 @@ def preview(tiles):
     bits = BITS[tiles.target]
     name = "GBA" if bits == 4 else "GB / GBC"
     palette = "GBA" if bits == 4 else "GBC"
+    layout = ""
+    if tiles.target == "gba":
+        if (image.width, image.height) in GBA_OBJ_SIZES:
+            layout = " Fits one GBA OBJ with 1D tile mapping."
+        else:
+            layout = " Tile sheet only. These dimensions do not fit one GBA OBJ."
     zoom = max(1, 320 // max(image.width, image.height))
     swatches = []
     for i in range(len(image.rgb) // 3):
@@ -84,7 +90,7 @@ footer {{border-top:1px solid #343c57;margin-top:2em;padding-top:1em}}
 <a download="{tiles.target}.pal" href="{url('application/octet-stream', tiles.palette)}">Save palette</a>
 </section></main>
 <footer>8 &times; 8 tiles in row order. Preview decoded from the packed bytes.
-Color values use bit replication.</footer></html>"""
+Color values use bit replication.{layout}</footer></html>"""
 
 
 def main():
@@ -93,6 +99,8 @@ def main():
     source.add_argument("--demo", action="store_true", help="use the built-in star")
     source.add_argument("--png", type=Path, help="indexed PNG or - for stdin, up to 32768 bytes")
     parser.add_argument("--target", choices=BITS, default="gba")
+    parser.add_argument("--gba-obj", action="store_true",
+                        help="require dimensions for one GBA 4bpp sprite with 1D tile mapping")
     parser.add_argument("--html", action="store_true", help="print offline preview")
     args = parser.parse_args()
     try:
@@ -103,7 +111,7 @@ def main():
         else:
             with args.png.open("rb") as f:
                 data = f.read(MAX_INPUT + 1)
-        tiles = convert(data, args.target)
+        tiles = convert(data, args.target, gba_obj=args.gba_obj)
     except ValueError as error:
         parser.error(str(error))
     except OSError as error:

@@ -8,6 +8,12 @@ from typing import NamedTuple
 PNG = b"\x89PNG\r\n\x1a\n"
 MAX_INPUT = 32768
 BITS = {"gba": 4, "gbc": 2}
+# AGB Programming Manual §6.3.3, OBJ shape rows in size-code order.
+GBA_OBJ_SIZES = (
+    (8, 8), (16, 16), (32, 32), (64, 64),
+    (16, 8), (32, 8), (32, 16), (64, 32),
+    (8, 16), (8, 32), (16, 32), (32, 64),
+)
 
 
 class Image(NamedTuple):
@@ -132,8 +138,13 @@ def decode(tiles: Tiles) -> Image:
     return Image(tiles.width, tiles.height, rgb, bytes(indices))
 
 
-def convert(data: bytes, target="gba") -> Tiles:
+def convert(data: bytes, target="gba", *, gba_obj=False) -> Tiles:
+    if gba_obj and target != "gba":
+        raise ValueError("--gba-obj requires --target gba")
     image = read_png(data, target)
+    if gba_obj and (image.width, image.height) not in GBA_OBJ_SIZES:
+        raise ValueError(f"{image.width}x{image.height} cannot fit one GBA OBJ "
+                         "at its original size. Omit --gba-obj to export a tile sheet.")
     tiles = Tiles(target, image.width, image.height, pack_palette(image.rgb),
                   bytes(pack_rows(image, target)))
     if decode(tiles) != image:

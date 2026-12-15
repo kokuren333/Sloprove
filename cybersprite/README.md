@@ -18,6 +18,26 @@ Replace `--demo` with `--png FILE` or `--png -` for standard input.
 Use `--target gba` (default) or `--target gbc` for either output format.
 Invalid input exits 2 with a diagnostic on stderr and no stdout.
 
+## Check a single GBA sprite
+
+Add `--gba-obj` to require the whole image to fit one 4bpp hardware sprite
+(OBJ). For example, with an indexed PNG on standard input, run
+`python3 -B cybersprite/export.py --png - --gba-obj --html`.
+The GBA preview always reports whether the dimensions fit, even when
+exporting a sheet. The 24×24 demo works as a sheet and fails this check.
+
+| Shape | Allowed width × height in pixels |
+| --- | --- |
+| Square | 8×8, 16×16, 32×32, 64×64 |
+| Horizontal | 16×8, 32×8, 32×16, 64×32 |
+| Vertical | 8×16, 8×32, 16×32, 32×64 |
+
+Use **1D OBJ mapping** (DISPCNT bit 6 set) for the consecutive tile layout.
+The largest object uses 64 tiles or 2,048 tile bytes. The check preserves
+the JSON and packed bytes. It never pads, crops or splits the image.
+It rejects `--target gbc`. The caller handles VRAM placement, palette bank
+selection and OAM setup. All PNG and palette limits below still apply.
+
 ## Input contract
 
 The boundary is a single flattened image from the indexed PNG writer
@@ -55,6 +75,6 @@ in five-bit channels. Its length preserves the original entry count.
 The 2bpp data works as GB or GBC tile indices. The RGB palette is for
 GBC sprites. Original GB hardware needs separate shade assignments.
 The preview uses expanded RGB values without simulating a display.
-Sheet dimensions describe storage, with no single-sprite fit guarantee.
+By default, any supported dimensions can be exported as a tile sheet.
 There is no project, layer, animation, tilemap, OAM or ROM handling.
 See [evidence and scope](EVIDENCE.md) for source checks and test coverage.

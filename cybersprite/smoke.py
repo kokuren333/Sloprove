@@ -36,6 +36,21 @@ def fixture(pixels=STRIPES, rgb=RGB, width=8, height=8, alpha=b"\0",
             + chunk(b"IDAT", stream) + chunk(b"IEND", b""))
 
 
+def gba_pattern(width, height):
+    # Work backwards from 1D byte offsets. Each tile starts with its own
+    # number, then slopes differently across pairs and down rows.
+    data = bytearray(width * height // 2)
+    pixels = bytearray(width * height)
+    for offset in range(len(data)):
+        tile, within = divmod(offset, 32)
+        row, pair = divmod(within, 4)
+        data[offset] = (tile + 17 * row + 35 * pair) % 256
+        top, left = divmod(tile, width // 8)
+        i = (8 * top + row) * width + 8 * left + 2 * pair
+        pixels[i + 1], pixels[i] = divmod(data[offset], 16)
+    return bytes(pixels), bytes(data)
+
+
 class Assets(HTMLParser):
     def __init__(self, page):
         super().__init__()
@@ -75,6 +90,35 @@ class Checks(unittest.TestCase):
         packed = bridge.convert(fixture(pixels, RGB * 4, 8, 64))
         self.assertEqual(packed.data, bytes(range(256)))
 
+    def test_all_gba_obj_dimensions(self):
+        heights = {8: (8, 16, 32), 16: (8, 16, 32),
+                   32: (8, 16, 32, 64), 64: (32, 64)}
+        accepted = refused = 0
+        for w in range(8, 129, 8):
+            for h in range(8, 129, 8):
+                with self.subTest(width=w, height=h):
+                    pixels, data = gba_pattern(w, h)
+                    png = fixture(pixels, RGB * 4, w, h)
+                    sheet = bridge.convert(png)
+                    self.assertEqual(sheet, bridge.Tiles("gba", w, h, WORDS * 4, data))
+                    self.assertEqual(bridge.decode(sheet), bridge.Image(w, h, RGB * 4, pixels))
+                    if h not in heights.get(w, ()):
+                        with self.assertRaisesRegex(ValueError, f"{w}x{h} cannot fit"):
+                            bridge.convert(png, gba_obj=True)
+                        refused += 1
+                        continue
+
+                    obj = bridge.convert(png, gba_obj=True)
+                    self.assertEqual(obj, sheet)
+                    page = export.preview(obj)
+                    self.assertIn("Fits one GBA OBJ with 1D tile mapping", page)
+                    files = Assets(page).files
+                    self.assertEqual(files["tiles.4bpp"], data)
+                    self.assertEqual(files["gba.pal"], WORDS * 4)
+                    self.assert_preview_png(files["image"], pixels, RGB * 4, w, h)
+                    accepted += 1
+        self.assertEqual((accepted, refused), (12, 244))
+
     def test_all_gba_rgb555_words(self):
         # Four rows of mirrored stripes, repeated to fill an 8x8 tile.
         pixels = (bytes(range(16)) + bytes(reversed(range(16)))) * 2
@@ -96,7 +140,7 @@ class Checks(unittest.TestCase):
                 files = Assets(export.preview(packed)).files
                 self.assertEqual(files["tiles.4bpp"], tile)
                 self.assertEqual(files["gba.pal"], palette)
-                self.assert_preview_tile(files["image"], pixels, rgb)
+                self.assert_preview_png(files["image"], pixels, rgb)
                 recovered.update(struct.unpack("<16H", files["gba.pal"]))
         self.assertEqual(len(recovered), 32768)
 
@@ -160,15 +204,15 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1..4"):
             bridge.convert(fixture(rgb=RGB + RGB[:3]), "gbc")
 
-    def assert_preview_tile(self, image, pixels, rgb):
+    def assert_preview_png(self, image, pixels, rgb, width=8, height=8):
         # Check every chunk, including tRNS and CRCs, independently of DEFLATE layout.
         offset = 8
         for _ in range(3):  # Skip IHDR, PLTE and tRNS by length.
             offset += 12 + int.from_bytes(image[offset:offset + 4], "big")
         size = int.from_bytes(image[offset:offset + 4], "big")
         stream = image[offset + 8:offset + 8 + size]
-        self.assertEqual(image, fixture(pixels, rgb, stream=stream))
-        rows = b"".join(b"\0" + pixels[i:i + 8] for i in range(0, 64, 8))
+        self.assertEqual(image, fixture(pixels, rgb, width, height, stream=stream))
+        rows = b"".join(b"\0" + pixels[i:i + width] for i in range(0, width * height, width))
         decoder = zlib.decompressobj()
         self.assertEqual(decoder.decompress(stream), rows)
         self.assertTrue(decoder.eof)
@@ -190,7 +234,29 @@ class Checks(unittest.TestCase):
             files = Assets(page.stdout.decode()).files
             self.assertEqual(files[f"tiles.{bits}bpp"], tiles)
             self.assertEqual(files[f"{target}.pal"], WORDS)
-            self.assert_preview_tile(files["image"], STRIPES, RGB)
+            self.assert_preview_png(files["image"], STRIPES, RGB)
+
+    def test_gba_obj_cli(self):
+        pixels, data = gba_pattern(64, 64)
+        png = fixture(pixels, RGB * 4, 64, 64)
+        args = ("--png", "-")
+        result = launch(*args, "--gba-obj", data=png)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, launch(*args, data=png).stdout)
+        self.assertEqual(len(data), 2048)
+        self.assertEqual(json.loads(result.stdout)["tiles"], data.hex())
+        page = launch(*args, "--gba-obj", "--html", data=png)
+        self.assertEqual(page.returncode, 0, page.stderr)
+        self.assertIn(b"1D tile mapping", page.stdout)
+        self.assertIn(b"Tile sheet only", launch("--demo", "--html").stdout)
+        for options, reason in [
+            (("--demo",), b"24x24"),
+            (("--png", "-", "--target", "gbc", "--html"), b"requires --target gba"),
+        ]:
+            result = launch(*options, "--gba-obj", data=fixture())
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual(result.stdout, b"")
 
     def test_demo(self):
         for target, size in (("gba", 288), ("gbc", 144)):
