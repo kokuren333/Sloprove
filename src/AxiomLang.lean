@@ -13,6 +13,7 @@ import AxiomLang.RecompilePrefix
 import AxiomLang.RecompileReplay
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
+import AxiomLang.RecompileWasmWide
 import AxiomLang.Steps
 import AxiomLang.Surface
 import AxiomLang.Typing

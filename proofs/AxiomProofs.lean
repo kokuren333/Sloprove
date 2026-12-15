@@ -52,6 +52,7 @@ import AxiomProofs.RecompilePrefix
 import AxiomProofs.RecompileReplay
 import AxiomProofs.RecompileSweep
 import AxiomProofs.RecompileWasm
+import AxiomProofs.RecompileWasmWide
 import AxiomProofs.RestoreCheck
 import AxiomProofs.RestoreLimits
 import AxiomProofs.RestorePolicy

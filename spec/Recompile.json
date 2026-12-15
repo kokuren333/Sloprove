@@ -1,10 +1,22 @@
 {
-  "milestone": "Lossless synthetic review deltas with exact Wasm fixture replay",
-  "commit_title": "Verify incremental review replay and preserve Wasm admission across edits",
+  "milestone": "Minimum three-byte Wasm literals for every admitted closed sum",
+  "commit_title": "Prove Wasm sum folding fits three signed bytes and preserves prior outputs",
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wide_sum_bound": "AxiomProofs.Recompile.Wasm.Wide.sum_bound",
+    "wide_read_triple": "AxiomProofs.Recompile.Wasm.Wide.read_triple",
+    "wide_encode_feasible": "AxiomProofs.Recompile.Wasm.Wide.encode_feasible",
+    "wide_lift_encode": "AxiomProofs.Recompile.Wasm.Wide.lift_encode",
+    "wide_run_lift": "AxiomProofs.Recompile.Wasm.Wide.run_lift",
+    "wide_encode_size": "AxiomProofs.Recompile.Wasm.Wide.encode_size",
+    "wide_encode_minimum": "AxiomProofs.Recompile.Wasm.Wide.encode_minimum",
+    "wide_lift_range": "AxiomProofs.Recompile.Wasm.Wide.lift_range",
+    "wide_recompile_complete": "AxiomProofs.Recompile.Wasm.Wide.recompile_complete",
+    "wide_recompile_sound": "AxiomProofs.Recompile.Wasm.Wide.recompile_sound",
+    "wide_retain_success": "AxiomProofs.Recompile.Wasm.Wide.retain_success",
+    "wide_recompile_idempotent": "AxiomProofs.Recompile.Wasm.Wide.recompile_idempotent",
     "review_valid_empty": "AxiomProofs.Recompile.Review.valid_empty",
     "review_scan_spec": "AxiomProofs.Recompile.Review.scan_spec",
     "review_scan_append": "AxiomProofs.Recompile.Review.scan_append",
@@ -75,6 +87,18 @@
     "reproduce": "targeted_checks.passed",
     "unknown": ["general VM minimum", "host latency", "host peak memory", "energy", "hardware area", "unrestricted Wasm byte bounds"]
   },
+  "wide_wasm_bounds": {
+    "scope": "All modules with Recompile.Wasm.Wide.run b = some v for fixed v in [-1048576,1048575]. Same envelope as wasm_bounds plus canonical standalone three-byte immediates.",
+    "metric": "complete module bytes",
+    "U": "34 if -64 <= v <= 63 else 35 if -8192 <= v <= 8191 else 36",
+    "L": "34 if -64 <= v <= 63 else 35 if -8192 <= v <= 8191 else 36",
+    "gap": 0, "status": "proved unique optimum in the extended local model",
+    "witness": "Recompile.Wasm.Wide.encode v",
+    "search_budget": "One lift, one source replay, one proposal. Structural lower bound.",
+    "evidence": ["wide_encode_feasible", "wide_lift_encode", "wide_run_lift", "wide_encode_size", "wide_encode_minimum"],
+    "reproduce": "targeted_checks.passed and RecompileWasmWide.md",
+    "unknown": ["wider sum operands", "general Wasm", "engine correctness", "latency", "memory", "energy", "area"]
+  },
   "wasm_bounds": {
     "scope": "All bytes accepted by Recompile.Wasm.run returning fixed signed v in [-8192,8191]. One nullary export f and fixed envelope.",
     "metric": "complete module bytes",
@@ -106,6 +130,16 @@
       "fallback": "Unclear or conflicting event returns none. Keep checkpoint and original input for full review. Missing detail refuses lookup.",
       "probe": "Recompile.Review.probe uses local Wasm policy and exact original bytes and fuel, including refusals.",
       "excluded": ["live collection", "source completeness", "pruning", "crash recovery", "deployment"]
+    },
+    "wide_wasm": {
+      "entry": "Recompile.Wasm.Wide.recompile",
+      "format": "Original wasm subset or one canonical signed 21-bit standalone literal. No three-byte operands in sums.",
+      "max_module_bytes": 155, "max_instruction_bytes": 123, "max_abs_original_sum": 253952,
+      "standalone_range": [-1048576,1048575],
+      "observation": "Original permission, unobserved steps, VM replay including all peaks and signed result. Preserve previous successful bytes and assigned fuel.",
+      "resources": "Same stack and magnitude limits. Reduce VM fuel by 2 per add. No Wasm engine metering.",
+      "refusal": "Return none on unsupported bytes, failed policy or failed VM replay. All admitted results fit.",
+      "evidence": ["wide_sum_bound", "wide_lift_range", "wide_recompile_complete", "wide_recompile_sound", "wide_retain_success", "wide_recompile_idempotent"]
     },
     "wasm": {
       "entry": "Recompile.Wasm.recompile",
@@ -145,6 +179,7 @@
     }
   },
   "measurements": [
+    {"fixture": "RecompileWasmWide.md, Node v26.13.1", "sources": 244, "passed": 244, "retained": 208, "newly_folded": 36, "input_bytes": 10139, "output_bytes": 8501, "newly_folded_input_bytes": 1496, "newly_folded_output_bytes": 1296, "additional_chain_results": [-253952,253921], "literal_controls": 11, "valid_outside_subset": 4, "invalid": 6},
     {"fixture": "Synthetic replay oracle, 6 event variants, length 4, 5 cuts", "bounded_cases": 6480, "passed": 6480},
     {"fixture": "RecompileReplay.md, 7 rounds, Node v26.13.1", "unique_events": 7, "full_json_bytes": 3542, "open_detail_json_bytes": 1632, "all_detail_json_bytes": 2077, "cold_open_extra_bytes": 58, "fallback_rounds": 1, "wasm_probe_success": [false,true,false]},
     {"fixture": "Wasm (5 + -8) + 1", "before_bytes": 40, "after_bytes": 34, "result": -2},
@@ -159,6 +194,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmWide",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmWide.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmWide.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmWide.lean",
+      "set -o pipefail && lake env lean -DwarningAsError=true --run tests/RecompileWasmWide.lean | node --input-type=module -e \"$(sed -n '/^```js$/,/^```$/p' spec/RecompileWasmWide.md | sed '1d;$d')\"",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileReplay",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileReplay.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileReplay.lean",
@@ -184,7 +224,7 @@
     ]
   },
   "next": [
-    "Extend signed Wasm immediates to three bytes against the 36 wide-result refusals. Recheck size bounds and independent replay.",
+    "Check supplied Wasm output bytes and translated fuel independently, with reference fallback for a wrong result, permission, budget or peak. Keep review replay pinned.",
     "Before considering replay reuse, test bounded retention, unavailable revisions and explicit rollback. Keep offline.",
     "See RecompileAdmission.md for runtime and neural milestones and open obligations."
   ]
