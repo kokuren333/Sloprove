@@ -1,5 +1,30 @@
 # Sloprove Optimizer
 
+## v0.1 Wasm size pass
+
+With Python 3.8+, Node on PATH and a writable directory on Linux, run
+from the repository root. Set `SLOPROVE_WASM_FIXTURES` to the local
+[pinned fixture directory](WASM.md#rebuild-the-comparison) and use new output names.
+Use `--fresh-zero` only if the host supplies entirely zeroed imported memory
+at every instantiation. The CLI cannot check that promise.
+
+```sh
+python3 -B product/sloprove.py optimize "$SLOPROVE_WASM_FIXTURES/original.wasm" --target wasm --objective size --fresh-zero -o product/out.wasm --report product/result.json
+```
+
+Watris shrank from **2,987 to 2,708 bytes**. The pass checks a final
+active zero segment in one unshared memory32, within a 1 MiB binary,
+32 sections, 128 imports and 1,024 data segments. Node validates each
+binary with a five-second timeout. No caller module is instantiated.
+This pass has no Lean proof. See the [contract, replay and comparison](WASM.md).
+
+Run `python3 -B product/wasm_smoke.py` for the focused gate or
+`python3 -B product/smoke.py` for all product checks including this one.
+Both require Node. Only the upstream replay and comparisons can skip when
+the local fixtures are absent.
+
+## Earlier tools
+
 For the L0 benchmark pilot, [compile and replay signed max8](MAX8.md)
 through AxiomVM and two scalar x86-64 reductions, with an
 [optional signed SSE2 reduction](MAX8.md#optional-signed-sse2-replay).
@@ -19,7 +44,7 @@ This separate tool needs neither Lean nor Python.
 For the original Crossing GBA maze, use [Sloprove Retro Harness](retro/README.md)
 to export a Godot data pack, edit the board and rebuild the game offline.
 
-## Quickstart
+## Lean sum optimizer quickstart
 
 From a clean checkout, run at the repository root with Python 3.8+ (standard
 library), the pinned Lean 4.36.0 already on PATH and a writable `product/`.
@@ -45,13 +70,13 @@ on Linux x86-64 with GNU objdump and GCC or Clang installed.
 python3 -B product/smoke.py
 ```
 
-The Wasm launcher compiles the nine local imports into a temporary directory for
+The `optimize.py` launcher compiles the nine local imports into a temporary directory for
 each invocation, then calls `lean -DwarningAsError=true --run product/Optimizer.lean`
 with your arguments. The smoke test exercises the max8 launcher separately,
 shares imports between Wasm and OS checks and cleans up temporary files.
-The Wasm launcher does no Wasm processing.
+The `optimize.py` launcher does no Wasm processing.
 
-## Reading the report
+## Reading the Lean sum report
 
 The CLI prints one JSON object to stdout. Use `--help` for text usage.
 
@@ -64,7 +89,7 @@ The CLI prints one JSON object to stdout. Use `--help` for text usage.
 Unavailable fields are null. Toolchain or build failures occur before the CLI
 starts and may produce diagnostics without JSON.
 
-## Admission and limits
+## Lean sum admission and limits
 
 - The exact version 1 envelope contains type, function, export and code sections,
   one function exported as `f : () → i32`, zero locals and a final `end`.

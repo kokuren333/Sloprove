@@ -1,4 +1,76 @@
-# Add and trace an optional signed SSE2 Max8 reduction
+# Elide a final active zero segment and replay pinned Watris
+
+2026-12-16 · [Contract and rebuild](WASM.md) · [CLI](sloprove.py)
+· [Pass](wasm_size.py) · [Pins](wasm_fixtures.json) · [Tests](wasm_smoke.py)
+
+Reviewed the preliminary Watris comparison and published handoffs before
+editing. Independently checked the following primary sources.
+
+- [WebAssembly 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
+  (2026-12-11, Data Count Section and Modules) requires section 12 for a
+  code data index and ties its count to the data vector. The
+  [memory.init rule](https://webassembly.github.io/spec/core/exec/instructions.html)
+  traps when destination plus length exceeds memory. Reject section 12
+  and check every interval against the declared minimum even for valid
+  binaries. Node validation alone cannot rule out initialization traps.
+- [Binaryen MemoryPacking.cpp](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
+  (main, checked 2026-12-16, lines 123–159 and 180–269) tracks referrers,
+  gates imported memory on `zeroFilledMemory` and considers earlier writes
+  visible after a later trap. Its range splitting can save more bytes.
+  Choose one disjoint final record and preserve earlier indices. Reject
+  unconditional zero deletion because it could suppress a required overwrite.
+  Local 119 results below come from the pinned builds, independently of main.
+
+### Size and observables
+
+The [Watris](https://github.com/aduros/wasm4/tree/a79314df03c7c859239f81a3958152c09c3aeaf9/examples/watris)
+CLI run with `--fresh-zero` removed record 2 of 3 at [6800, 7072).
+Its 272 payload bytes and seven framing bytes saved **279 bytes**.
+Input SHA-256 `86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2`.
+Output SHA-256 `b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74`
+matched the supplied pilot, also compared byte for byte.
+
+| Watris variant | Bytes | Check |
+| --- | ---: | --- |
+| Clang 20 original | 2987 | Reference replay |
+| Binaryen 119 ordinary Oz | 2980 | Same trace |
+| Sloprove on original | 2708 | Same trace via pinned pilot |
+| Sloprove after ordinary Oz | 2701 | Validation only |
+| Binaryen 119 Oz with zero-filled memory | 2699 | Same trace |
+
+Sloprove saved 272 bytes against ordinary Oz with a stronger host promise.
+With the same promise, Binaryen won by nine bytes or two after composition.
+The [LLVM fib2](https://github.com/llvm/llvm-test-suite/blob/991f4160d4d6019d00064127d0a50ef905cc057e/SingleSource/Benchmarks/Shootout/fib2.c)
+O2, Oz and Binaryen-on-O2 kernels had no data section. Each returned an
+identical copy at 184, 164 and 176 bytes respectively. All 63 pinned calls
+matched an iterative oracle. No advantage on that kernel.
+
+`python3 -B product/wasm_smoke.py` and `python3 -B product/smoke.py`
+both exited 0. All 12 supplied checksum entries matched. The documented
+build reproduced all seven Wasm hashes. The fixture-absent run retained
+the synthetic checks. Cases covered signed offsets, count and length
+boundaries, overlap, out-of-bounds writes, missing promise, passive data,
+data count, malformed modules, path collisions and speed refusal.
+
+The [pinned replay](wasm_replay.mjs) matched complete 64 KiB pages and
+ordered import traces after instantiation, start and 4,096 updates over
+four seeds. The reference made 180,382 host calls. Bytes above the
+framebuffer changed on 4,067 updates. With byte 6800 initially one, the
+original cleared it and the pilot retained it. This headless check covers
+only the pinned runs. Host freshness is asserted. No Lean proof for this
+pass, the CLI, general Wasm or deployment. No timing or demand claim.
+
+### Handoff
+
+The supplied sibling notes contained no matching Wasm interchange row.
+Use `sloprove-wasm-v1` from `--report`, both hashes and the fresh-zero
+flag to join independent replay evidence. **Research** should prove that
+after an ordered prefix of in-bounds writes disjoint from a final zero
+interval, omitting that last write preserves memory and trap outcome
+under zero initialization and absence of data references. Include dirty
+and overlapping counterexamples before extending the transform.
+
+## Earlier optional signed SSE2 Max8 reduction
 
 2026-12-16 · [Replay and limits](MAX8.md#optional-signed-sse2-replay)
 · [Contract](max8.json) · [Proof](Max8Proof.lean)

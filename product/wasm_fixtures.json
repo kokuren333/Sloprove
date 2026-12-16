@@ -1,0 +1,19 @@
+{
+  "watris": "https://github.com/aduros/wasm4/tree/a79314df03c7c859239f81a3958152c09c3aeaf9/examples/watris",
+  "fib2": "https://github.com/llvm/llvm-test-suite/blob/991f4160d4d6019d00064127d0a50ef905cc057e/SingleSource/Benchmarks/Shootout/fib2.c",
+  "sha256": {
+    "original": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+    "pilot": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+    "normal": "f663079d958225b7aa4dac92302df177cb700d66b3a294aeb9c1940a28186ea0",
+    "binaryen": "0aa0223b66c5e3f59e14c1bdad6e1457f95690aa7acd549d7eaff3e5dcae9d03",
+    "fib2-O2": "e757de609b9a6af88d3a4d4b6b0a6cf32c4f099dd3862773669a300d77d30337",
+    "fib2-Oz": "bff9238b1d2fc15b0b8adc89f7979da6acf787744af8be872e456beb6afded5a",
+    "fib2-binaryen": "a2c88ec78ebdcb36f0fc327a46bd5b60994b0dcabc9906ce23ecbc55085a0897"
+  },
+  "trace_sha256": [
+    "1a854016aa87d0f199895470208061196f17cb7195bb8c4548b85ed85d6b92d6",
+    "3cc85e7bec5c04d19e83de25f2f033b3bdc99730a7064863b0758dcde810e2f5",
+    "9733ceaa6c579040b56355f9d7ff71f540ee6074186d1b205e0da838cc12b485",
+    "9a3af04df5274df59f8832a611a2f0182e880e192d87b7413f4430d2d6feced3"
+  ]
+}

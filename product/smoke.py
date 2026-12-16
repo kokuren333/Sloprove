@@ -18,6 +18,7 @@ import max8_bench
 import max8_native
 import max8_trace
 from optimize import CLI, MODULES, imports
+from wasm_smoke import check_wasm
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "os"))
 import plan
@@ -1821,6 +1822,7 @@ def check_max8():
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
+    check_wasm()
     check_max8()
     print("PASS Sloprove L0 — max8 VM, native trees, fixed baselines and refusals checked")
     with imports(MODULES + plan.RV64) as env, tempfile.TemporaryDirectory(
