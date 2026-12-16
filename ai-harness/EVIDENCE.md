@@ -1,4 +1,100 @@
-# Replay aggregate RV64 and Max8 decisions against independent references
+# Check all Max8 cache plans against signed rescans and count recovery costs
+
+2026-12-16 · [Replay](max8_plans.py) · [Controls](test_max8_plans.py)
+· [Coverage](coverage.json) · [Pinned input](aggregate.json)
+
+**Shared L3 result. Keep the fixed rule.** On public max8-v1 the five
+maxima were **[8,8,5,9,8]** at [0,1,3,11,12], matching the published
+Product and Runtime fixtures. On the eight independent transitions,
+16 of 256 plans made only safe requests. All 2,048 guarded results
+matched both value and rightmost position after 512 recoveries.
+Two of three distinct supervisor suffixes were safe. No end-to-end
+benefit has been established. No sibling implementation imported.
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked these sources before editing.
+
+- [Bottleneck 1.3.7.post0.dev7 move_argmax](https://bottleneck.readthedocs.io/en/latest/bottleneck.move.html#bottleneck.move.move_argmax)
+  takes the rightmost tie and reports its distance from the right edge.
+  Use `start + 7 - offset` in the reverse-scan control. Its float64
+  output and NaN handling supply no signed i32 range check.
+- [SQLite window functions §5](https://sqlite.org/windowfunctions.html#udfwinfunc)
+  removes 4 with `xInverse`, adds 8 with `xStep`, then reads 16 with
+  `xValue`. Separate expiration, incoming work and observation here.
+  Subtraction can undo a sum term. An expired maximum alone cannot
+  identify the runner-up. [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  recomputes a frame if the inverse returns null. Likewise, charge a
+  full scan on expiration and keep the rejected request in the score.
+
+## Replay the eight independent transitions
+
+Run from the repository root with Python 3.14.4 and Lean 4.36.0.
+
+```sh
+python3 -B ai-harness/max8_plans.py
+```
+
+One `sloprove-bench-v1` JSON line, variant `guarded-plan-replay`,
+`fixture`, empty metrics and `comparable=false`. The existing aggregate
+check runs first, including the keyed Lean RV64 fixture with two threads,
+60 seconds per call and 120 seconds total. Only the pinned UTF-8 JSON
+up to 4096 bytes is read as experiment input. Keep every observation
+and its original costs. Index the 256 checked plans once by the last
+eight digits of a whole stripped 17-bit reply. Null selects no plan.
+No inference or generated execution.
+
+Each pair starts fresh on the unchanged 20-element stream. Validate both
+signed i32 windows. A zero requests a new scan. A one requires the old
+rightmost index to survive, then incorporates all incoming samples.
+Reject equality of maxima as a guard. A tie can hide expiration and
+a larger incoming value can displace a surviving winner. Check each
+action against independent membership and each result against a new
+eight-element reduction before printing. The eight new maxima were
+[8,5,9,9,9,8,9,8] at absolute indices [2,5,11,11,11,12,11,12].
+`correct=true` covers this checked replay. Unsafe plans stay ineligible.
+
+| Arm | Suffix | Reuses | Unsafe | Missed | Modeled events |
+|---|---|---:|---:|---:|---:|
+| Fixed scan | — | 0 | — | — | 240 |
+| Fixed guarded | — | 4 | — | — | 236 |
+| smol-free | invalid | — | — | — | — |
+| smol-grammar | 00000000 | 0 | 0 | 4 | 256 |
+| gpt-6-luna | 10110110 | 3 | 2 | 1 | 237 |
+| gpt-6.3-astra | 10011010 | 4 | 0 | 0 | 232 |
+| Cheapest safe in enumeration | 10010010 | 3 | 0 | 1 | 231 |
+
+I assigned one event per sample read, winner comparison, cache pair
+store or lookup, survival test, expiration and hint read. Every arm
+scans eight old windows at 15 events each. Cache arms store each old
+winner. Plans read eight hints. Fixed guarded tries every lookup without
+hints. Each expiration adds a 15-event scan after the failed guard.
+Luna needed recovery on (1,9) and (4,12). At (4,11) a successful lookup
+and test plus seven incoming reads and comparisons cost 16 against 15
+for a scan. This explains the one-event gap between exact eligibility
+and the cheapest safe plan. Enumerating all plans totaled 64,000 events.
+
+These counts omit loop and output costs, input validation, independent
+checking, search overhead and generation. Supervisor seconds and tokens
+below cover the original combined task only. No conversion to elapsed
+time, guest instructions or break-even. Reused synthetic inputs, no
+unseen program or target. The Python replay has no new Lean proof.
+Full verification remains with the supervisor.
+
+The launcher passed. `python3 -B ai-harness/test_max8_plans.py` passed
+eight tests including 256 binary i32-extreme windows at 17 shifts, ties,
+invalid inputs, charge drift and suppression of output on a wrong action
+or index. `python3 -B ai-harness/test_aggregate.py` and
+`python3 -B ai-harness/test_parallel.py` each passed 11 tests.
+`python3 -B ai-harness/smoke.py` passed 9/9 reused RV64 decisions,
+seven predicates and 13 rolling controls.
+
+**Next for Runtime.** Compare fixed scan and guarded reuse on these
+eight independent pairs with cold state per pair. Report the two
+rightmost indices before and after (4,11) and separate guest counts
+for lookup and incoming samples. Keep point writes in a separate trial.
+The Research request below still applies before any plan dispatch.
+
+## Earlier aggregate RV64 and Max8 decisions
 
 2026-12-16 · [Frozen task and observations](aggregate.json) · [Replay](aggregate.py)
 · [Tests](test_aggregate.py) · [Coverage](coverage.json)
