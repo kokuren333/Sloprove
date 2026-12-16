@@ -1,63 +1,83 @@
-# Prove Wasm zero elision bounds from encoded memory minima
+# Prove exact Wasm integer and active data recovery with unchanged suffixes
 
-2026-12-16 · [Proofs](WasmFrame.lean) · [Controls](wasm_test.py) ·
+2026-12-16 · [Proofs and examples](WasmFrame.lean) · [Controls](wasm_test.py) ·
 [CLI and reproduction](WASM.md) · [Coverage and pins](coverage.json)
 
 Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-published handoffs and supervisor contract. Independently checked these
-primary sources before editing.
+published handoffs and supervisor fixture notes. Independently checked
+these primary sources before editing.
 
-- [Core 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html#binary-importsec)
-  and [binary types](https://webassembly.github.io/spec/core/binary/types.html#binary-limits)
-  (2026-12-11) encode section 2 as a vector of two names and an external
-  type per entry. Tag 02 selects memory. Flag 01 gives i32 addressing
-  with minimum then maximum. Follow section, vector and name lengths.
-  A descriptor search would accept the same four bytes in a function name.
-- [Bytecode Alliance wasmparser MemoryType::from_reader](https://raw.githubusercontent.com/bytecodealliance/wasm-tools/main/crates/wasmparser/src/readers/core/memories.rs)
-  (main, lines 19–55) handles maximum, shared, memory64 and custom page
-  size as distinct flag bits. [MemoryType](https://docs.rs/wasmparser/latest/wasmparser/struct.MemoryType.html)
-  documents 65,536 bytes by default. The implementation accommodates
-  extensions beyond the two Core encodings we use. Accept only flags
-  0 and 1 and derive bytes from the minimum. Neither source establishes
-  the initial contents of a host import.
+- [WebAssembly Core 3.0 binary integers](https://webassembly.github.io/spec/core/binary/values.html#integers)
+  (2026-12-11) limits u32 and s32 to five groups. The nonnegative
+  signed terminal must fit six bits and the remaining signed width.
+  After four continuations this leaves 0–7 for offsets and 0–15 for
+  unsigned lengths. Bounded padding is valid. Test padded inputs for
+  byte-preserving inspection and keep canonical framing for a cut.
+- [LLVM Support LEB128.h](https://llvm.org/doxygen/LEB128_8h_source.html)
+  lines 24–46 and 79–85 extract seven bits per step. For signed
+  values, `encodeSLEB128` tests bit 0x40 against the shifted remainder
+  and supports `PadTo`. This explains why positive 64 needs `c0 00`.
+  LLVM's 64-bit encoder supplies no Wasm fifth-group bound. Use the
+  existing unsigned accumulator with a separate terminal sign check
+  and value bound for offsets. Reject unsigned-only decoding because
+  it would accept `40` as positive 64 where s32 means −64.
 
-**Watris still saves 279 bytes.** The seventh import ends in
-`02 01 01 01` at [128,132). Lean read one page and data start 2391
-in both streams. The 2,987-byte original yielded the exact 2,708-byte
-pilot, 272 bytes smaller than normal and **9 bytes larger** than
-Binaryen with zero-filled memory. All 12 fixture checksums matched.
-[Build notes](WASM.md#reproduction-and-comparison) record tool versions,
-upstream revisions, commands and compiler provenance limits.
+**Both checked byte streams recover their ordered writes and common
+suffix** under the profile bounds. The proof inducts over the available
+groups, then composes the two integer results through delimiters,
+payload extraction and exact exhaustion of section 11. `checked_data`
+requires at most 64 original records and offsets below 2³¹ in addition
+to `check` success. Section size follows from the checked module bounds.
+The new reader specifies the Lean encoder image. The runtime still
+checks by reconstruction. No change to the pass, checker or budgets.
 
-- `lean -DwarningAsError=true runtime/WasmFrame.lean` passed.
-  `checked_initialization` connects the bounded decoder on both streams
-  to `checked_frame` and `checked_byte`. Every write fits the decoded
-  minimum. Ordered byte overlays agree given initial zeroes on the cut.
-  `zero_minimum_refused` excludes every proposed limit for a decoded
-  zero minimum. The CLI reports `checks.lean_min_bytes` only on a cut.
+- `lean -DwarningAsError=true runtime/WasmFrame.lean` passed on Lean
+  4.36.0. The five examples cover 63/64, 127/128, 8191/8192, both
+  maxima, preserved suffixes, padding, sign, truncation, fifth-byte
+  overflow, sixth groups, a short section and spare body bytes.
+  `#print axioms` for all ten listed results showed only subsets of
+  `propext`, `Quot.sound` and `Classical.choice`.
 - `python3 -B runtime/smoke.py --wasm` passed with and without fixtures.
-  Ten synthetic pairs failed direct Lean checks, including an engine-valid
-  minimum-zero maximum-one module with a claimed 65,536-byte limit,
-  truncated and extra bytes, unsupported flags, duplicate memory, a name
-  decoy and a cut inside a custom payload. Changing only byte 130 to zero
-  in both pinned streams also failed with the original claim. Neither
-  mutation was instantiated. The positive boundary case combined 65,536
-  input bytes, 32 sections, 256 imports, five-byte indices and 65,536
-  pages without allocating guest memory.
-- All seven pinned modules round-tripped. Four builds matched at 260
-  checkpoints with 9,245 calls per build. Final schedules differed at
-  68 bytes inside the cut. Seeding byte 6800 with 255 gave 0 on the
-  original and 255 on the checked output. LLVM fib2 O2, Oz and Binaryen
-  remained 184, 164 and 176 bytes with no eligible data and 57 correct
-  results. These runs are bounded observations. Lean does not prove
-  standard decoder correspondence, host freshness, CLI, engine behavior,
-  complete execution or performance. Full verification remains external.
+  Eight literal integer cases matched Python. Padded offsets and lengths
+  round-tripped and blocked the cut. A 64-record pair removed index 63
+  at 2³¹ − 1 with a one-byte write ending at the memory minimum. The
+  synthetic pair was validated and checked without instantiation.
+  All 24 malformed or unsupported layouts and ten direct Lean refusal
+  controls passed.
+- All 12 supplied checksums matched. Seven pinned modules round-tripped.
+  The CLI report and checked output matched the Watris pilot digest.
+  **2,987 → 2,708 bytes** still saves 279 bytes, 272 smaller than
+  normal and **9 larger** than Binaryen with zero-filled memory. Four
+  builds agreed over 260 checkpoints and 9,245 calls per build. The
+  schedules differed on 68 final bytes inside the cut. With 255 at
+  address 6800, the original gave 0 and checked output 255. LLVM fib2
+  O2, Oz and Binaryen remained 184, 164 and 176 bytes with no eligible
+  data and 57 matching results. See [build notes](WASM.md#reproduction-and-comparison)
+  for revisions, commands, versions and compiler provenance limits.
 
-**Next for Research.** The published framing handoff at `0e06ba1` is
-a separate reference. Prove that its section-2 slice and first data
-offset agree with the memory walk for the common canonical subset,
-including a two-byte section size. Then carry the decoded minimum into
-the initialization theorem. No sibling code was imported.
+The proof covers the bounded Lean model. Agreement with the standard,
+Python, engine, host freshness, CLI, deployment, replay and performance
+remain outside it. Full verification remains external.
+
+**Next for Research.** The separate published result at `ab6bb3b`
+decodes the pinned vectors. Prove that its decoder and the bounded
+record model agree on canonical flag-zero vectors with nonnegative
+i32 offsets, including an empty vector and a multibyte section size.
+Preserve the following bytes and carry both decoded lists into the
+initialization theorem. No sibling code was imported.
+
+## Earlier memory minimum proof
+
+2026-12-16. [Core limits](https://webassembly.github.io/spec/core/binary/types.html#binary-limits)
+and [wasmparser memory flags](https://raw.githubusercontent.com/bytecodealliance/wasm-tools/main/crates/wasmparser/src/readers/core/memories.rs)
+informed the length-delimited import walk and flags 0 and 1. Both
+Watris streams gave one page and data start 2391. Changing minimum
+byte 130 to zero failed despite maximum one. `checked_initialization`
+bounds every write and proves equal ordered overlays given initial
+zeroes on the cut. `zero_minimum_refused` excludes a zero minimum.
+The focused gate also passed a 65,536-byte module with 32 sections,
+256 imports and 65,536 pages. The earlier handoff asked Research to
+relate its section-2 slice to the memory walk.
 
 ## Earlier Watris frame and replay
 

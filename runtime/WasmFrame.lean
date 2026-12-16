@@ -224,6 +224,188 @@ theorem zero_minimum_refused {src : Bytes} {offset : Nat}
     have : 0 = pages := congrArg Prod.fst (Option.some.inj decoded)
     omega
 
+/- A specification for reading the data bytes reconstructed by check.
+The unsigned accumulator already enforces the five-group limit. For an
+offset we additionally require a clear sign bit in the terminal group. -/
+namespace Data
+
+private def positiveTerminal : Nat → Bytes → Bool
+  | fuel + 1, b :: rest =>
+    if b.toNat < 128 then b.toNat < 64 else positiveTerminal fuel rest
+  | _, _ => false
+
+def offset (xs : Bytes) : Option (Nat × Bytes) := do
+  guard (positiveTerminal 5 xs)
+  let (n, rest) ← Memory.leb 5 xs
+  guard (n < 2^31)
+  return (n, rest)
+
+private theorem byte_nat {n : Nat} (h : n < 256) : n.toUInt8.toNat = n := by
+  simp [Nat.toUInt8_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt h]
+
+/-- With k continuation groups available, the final group contributes
+either six or seven bits. The low seven bits do not determine the sign. -/
+private theorem read_groups (k n threshold : Nat) (tail : Bytes)
+    (cap : threshold ≤ 128) (fits : n < 128^k * threshold) :
+    Memory.leb (k + 1) (encode threshold (k + 1) n ++ tail) = some (n, tail) ∧
+    (threshold = 64 → positiveTerminal (k + 1) (encode threshold (k + 1) n ++ tail) = true) := by
+  induction k generalizing n with
+  | zero =>
+    simp only [Nat.pow_zero, Nat.one_mul] at fits
+    have small : n < 128 := by omega
+    simp [encode, fits, Memory.leb, positiveTerminal, byte_nat (show n < 256 by omega), small]
+    omega
+  | succ k ih =>
+    by_cases last : n < threshold
+    · have small : n < 128 := by omega
+      simp [encode, last, Memory.leb, positiveTerminal, byte_nat (show n < 256 by omega), small]
+      omega
+    · rw [Nat.pow_succ, Nat.mul_right_comm] at fits
+      obtain ⟨high, sign⟩ := ih (n / 128) ((Nat.div_lt_iff_lt_mul (by decide)).mpr fits)
+      have byte := byte_nat (show 128 + n % 128 < 256 by omega)
+      have cont : ¬128 + n % 128 < 128 := by omega
+      rw [encode, ite_eq_right last, List.cons_append, Memory.leb, positiveTerminal, byte]
+      simp [cont, high, Nat.mod_add_div]
+      exact sign
+
+theorem u32_encode {n : Nat} (fits : n < 2^32) (tail : Bytes) :
+    Memory.u32 (encode 128 5 n ++ tail) = some (n, tail) := by
+  have bound : n < 128^4 * 128 := by omega
+  simp [Memory.u32, (read_groups 4 n 128 tail (by decide) bound).1, fits, guard]
+
+theorem offset_encode {n : Nat} (fits : n < 2^31) (tail : Bytes) :
+    offset (encode 64 5 n ++ tail) = some (n, tail) := by
+  have bound : n < 128^4 * 64 := by omega
+  obtain ⟨read, sign⟩ := read_groups 4 n 64 tail (by decide) bound
+  simp [offset, sign rfl, read, fits, guard]
+
+def readRecord : Bytes → Option (Write × Bytes)
+  | 0 :: 65 :: xs => do
+    let (addr, 11 :: rest) ← offset xs | none
+    let (payload, tail) ← Memory.sized (2^32 - 1) rest
+    return (⟨addr, payload⟩, tail)
+  | _ => none
+
+theorem sized_vector {xs : Bytes} {cap : Nat} (fits : xs.length < 2^32)
+    (limit : xs.length ≤ cap) (tail : Bytes) :
+    Memory.sized cap (vector xs ++ tail) = some (xs, tail) := by
+  simp [vector, Memory.sized, u32_encode fits, limit, guard, List.splitAt_eq]
+
+theorem read_record (w : Write) (addr : w.addr < 2^31) (size : w.bytes.length < 2^32)
+    (tail : Bytes) : readRecord (record w ++ tail) = some (w, tail) := by
+  have limit : w.bytes.length ≤ 2^32 - 1 := by omega
+  simp [record, readRecord, offset_encode addr, sized_vector size limit]
+
+private def records : Nat → Bytes → Option (List Write)
+  | 0, [] => some []
+  | 0, _ => none
+  | n + 1, xs => do
+    let (w, rest) ← readRecord xs
+    return w :: (← records n rest)
+
+def readSection : Bytes → Option (List Write × Bytes)
+  | 11 :: xs => do
+    let (body, tail) ← Memory.sized 65536 xs
+    let (count, rest) ← Memory.u32 body
+    guard (count ≤ 64)
+    return (← records count rest, tail)
+  | _ => none
+
+private theorem read_records (ws : List Write) (addr : ∀ w ∈ ws, w.addr < 2^31)
+    (size : (ws.flatMap record).length ≤ 65536) :
+    records ws.length (ws.flatMap record) = some ws := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    rw [List.flatMap_cons, List.length_append] at size
+    have payload : w.bytes.length < 2^32 := by
+      simp only [record, vector, List.length_append] at size
+      omega
+    have rest := ih (fun x hx => addr x (List.mem_cons_of_mem _ hx)) (by omega)
+    simp [records, read_record w (addr w (by simp)) payload, rest]
+
+theorem read_section (ws : List Write) (tail : Bytes) (count : ws.length ≤ 64)
+    (addr : ∀ w ∈ ws, w.addr < 2^31) (size : (dataSection ws).length ≤ 65536) :
+    readSection (dataSection ws ++ tail) = some (ws, tail) := by
+  have body : (encode 128 5 ws.length ++ ws.flatMap record).length ≤ 65536 := by
+    unfold dataSection vector at size
+    rw [List.length_cons, List.length_append] at size
+    omega
+  have sized := sized_vector (by omega) body tail
+  rw [List.length_append] at body
+  have read := read_records ws addr (by omega)
+  simp [dataSection, readSection, sized, u32_encode (show ws.length < 2^32 by omega),
+    guard, count, read]
+
+/- Literal bytes pin the sign and width boundaries independently of encode. -/
+example :
+    encode 64 5 63 = [0x3f] ∧ encode 64 5 64 = [0xc0, 0] ∧
+    encode 128 5 127 = [0x7f] ∧ encode 128 5 128 = [0x80, 1] ∧
+    encode 64 5 8191 = [0xff, 0x3f] ∧ encode 64 5 8192 = [0x80, 0xc0, 0] := by
+  decide
+
+example :
+    offset [0x3f, 11] = some (63, [11]) ∧ offset [0xc0, 0, 11] = some (64, [11]) ∧
+    Memory.u32 [0x7f, 0xff] = some (127, [0xff]) ∧
+    Memory.u32 [0x80, 1, 0xff] = some (128, [0xff]) ∧
+    offset [0xff, 0x3f, 11] = some (8191, [11]) ∧
+    offset [0x80, 0xc0, 0, 11] = some (8192, [11]) := by
+  decide
+
+example :
+    offset [255, 255, 255, 255, 7, 11] = some (2^31 - 1, [11]) ∧
+    Memory.u32 [255, 255, 255, 255, 15, 0] = some (2^32 - 1, [0]) ∧
+    offset [0x40, 11] = none ∧ Memory.u32 [0x40, 11] = some (64, [11]) ∧
+    offset [0x80, 0, 11] = some (0, [11]) := by
+  decide
+
+example :
+    offset [192] = none ∧ Memory.u32 [128, 128] = none ∧
+    offset [128, 128, 128, 128, 8] = none ∧
+    Memory.u32 [128, 128, 128, 128, 16] = none ∧
+    offset [128, 128, 128, 128, 128, 0] = none ∧
+    Memory.u32 [128, 128, 128, 128, 128, 0] = none := by
+  decide
+
+-- A one-byte section shortfall must not consume the suffix as payload.
+example :
+    (readSection [11, 8, 1, 0, 65, 192, 0, 11, 1, 42, 99]).map
+      (fun (ws, tail) => (ws.map Write.addr, ws.map Write.bytes, tail)) =
+        some ([64], [[42]], [99]) ∧
+    (readSection [11, 7, 1, 0, 65, 192, 0, 11, 1, 42, 99]).isNone = true ∧
+    (readSection [11, 2, 0, 0]).isNone = true := by
+  decide
+
+end Data
+
+private theorem wrapped_size {f : Frame} {ws : List Write} {pages pos : Nat}
+    (decoded : memoryAtData (f.wrap ws) = some (pages, pos)) :
+    (dataSection ws).length ≤ 65536 := by
+  have limit : (f.wrap ws).length ≤ 65536 := by
+    by_cases over : (f.wrap ws).length ≤ 65536
+    · exact over
+    simp [memoryAtData, guard, over] at decoded
+    contradiction
+  simp only [Frame.wrap, List.length_append] at limit
+  omega
+
+/-- At the common data start the two byte streams decode to the actual
+overlay plans and the same suffix. Count and address constraints are
+explicit profile premises, since check alone does not test them. -/
+theorem checked_data {f : Frame} {src dst : Bytes} (ok : check f src dst = true)
+    (count : (f.kept ++ [f.zero]).length ≤ 64)
+    (addr : ∀ w ∈ f.kept ++ [f.zero], w.addr < 2^31) :
+    Data.readSection (src.drop f.before.length) = some (f.kept ++ [f.zero], f.after) ∧
+    Data.readSection (dst.drop f.before.length) = some (f.kept, f.after) := by
+  obtain ⟨_, input, output, _⟩ := checked_initialization ok
+  obtain ⟨rfl, rfl, _⟩ := checked_frame ok
+  have kept : f.kept.length ≤ 64 := by
+    simp at count
+    omega
+  simp only [Frame.wrap, List.append_assoc, List.drop_left]
+  exact ⟨Data.read_section _ _ count addr (wrapped_size input),
+    Data.read_section _ _ kept (fun w hw => addr w (by simp [hw])) (wrapped_size output)⟩
+
 /-- Arguments select slices, never code. Rebuilding the headers here checks
 the Python reader's locations and claimed lengths against the actual pair. -/
 def retained (src : ByteArray) : List Nat → Option (List Write)

@@ -39,6 +39,34 @@ TAIL = section(11, b"\1" + ZERO)
 SUFFIX = section(0, b"\x0ftarget_features\0")
 
 
+def data_controls():
+    # Pin each boundary independently of the encoder used to construct records.
+    for signed, value, digits in [
+        (True, 63, "3f"), (True, 64, "c0 00"),
+        (False, 127, "7f"), (False, 128, "80 01"),
+        (True, 8191, "ff 3f"), (True, 8192, "80 c0 00"),
+        (True, 2**31 - 1, "ff ff ff ff 07"), (False, 2**32 - 1, "ff ff ff ff 0f"),
+    ]:
+        raw = bytes.fromhex(digits)
+        check(wasm.encode(value, 64 if signed else 128) == raw, "LEB encoding changed")
+        reader = wasm.Reader(raw + SUFFIX)
+        check(reader.number(signed) == value and reader.pos == len(raw), "LEB value or suffix")
+    check(wasm.Reader(b"\x40").number(True) == -64, "signed terminal")
+
+    # Maximum positive offset with a one-byte cut ending exactly at 2 GiB.
+    # Validate both modules without instantiating or allocating guest memory.
+    before = wasm.MAGIC + section(5, b"\1\0\x80\x80\2")
+    kept = (record(63, bytes(127)) + record(64, bytes(128)) +
+            record(8191, b"x") + record(8192, b"y") + record(0, b"") * 59)
+    cut = record(2**31 - 1, b"\0")
+    src = before + section(11, b"\x40" + kept + cut) + SUFFIX
+    dst = before + section(11, b"\x3f" + kept) + SUFFIX
+    output, report = wasm.process(src, elide=True, fresh_zero=True)
+    check(output == dst and report["checks"]["removed_index"] == 63 and
+          report["checks"]["lean_min_bytes"] == 2**31, "64-record boundary")
+    print("Wasm data controls passed including eight LEB boundaries and 64 records")
+
+
 def memory_controls():
     empty = section(11, b"\0")
     names = b"\3env\6memory"
@@ -163,6 +191,8 @@ def controls():
         (PREFIX + section(11, b"\2" + ZERO*2), "prior_overlap"),
         (PREFIX + TAIL + section(0, b"\4name"), "unknown_custom_metadata"),
         (PREFIX + section(11, b"\x81\0" + ZERO), "noncanonical_data_frame"),
+        (PREFIX + section(11, b"\1\0A\xc0\x80\0\x0b\1\0"), "noncanonical_data_frame"),
+        (PREFIX + section(11, b"\1\0A\xc0\0\x0b\x81\0\0"), "noncanonical_data_frame"),
     ]:
         copy, info = wasm.process(data, fresh_zero=True)
         check(copy == data and reason in info["unsupported"], "round trip or eligibility changed")
@@ -354,5 +384,6 @@ def run():
     coverage = json.loads(Path(__file__).with_name("coverage.json").read_text())["wasm_ir"]
     check(coverage["limits"] == wasm.LIMITS, "Wasm coverage limits changed")
     controls()
+    data_controls()
     memory_controls()
     pinned(coverage)

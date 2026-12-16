@@ -84,18 +84,44 @@ overlays at every address given the initial zero range.
 `checked_initialization` combines these results with the two decoder
 results and bounds **every** write by the decoded minimum.
 `zero_minimum_refused` rules out acceptance for any proposed limit
-when the decoder reads zero pages. These results do not establish
-correspondence of either codec to the standard, the host assertion,
-engine, I/O, CLI, deployment, execution traces or performance. The model
-does not observe individual writes, custom tooling or resource costs.
-The published Research result at `a86b4196aee71486a633df3231eefb68f76b4834`
-is a separate reference. This lane imports only Std for the frame check.
+when the decoder reads zero pages.
+
+## Recovery of the encoded data
+
+For any following bytes, `RuntimeFrame.Data.u32_encode` recovers every
+encoded unsigned value below 2³² using the existing `Memory.u32` reader.
+`offset_encode` recovers each encoded nonnegative offset below 2³¹.
+The offset reader also checks the terminal sign bit. For example, the
+bytes `c0 00 0b` give 64 followed by the end opcode. A terminal `40`
+denotes −64 and falls outside the offset profile. The fifth group may
+end at 7 for offsets or 15 for lengths. Both readers stop within five
+bytes. Bounded padding can decode even when a cut would be refused.
+
+`read_record` recovers the address and exact payload of a flag-zero
+record, leaving the suffix intact. `read_section` isolates the body
+by size, reads the count, and requires the records to exhaust that
+body. `RuntimeFrame.checked_data` applies this to both complete streams
+at the common data offset. The result is the two ordered lists used
+by `checked_initialization` and the same remaining bytes. The section
+size bound follows from the checked streams. The original count of at
+most 64 and the offset bounds are explicit hypotheses supplied by the
+runtime profile. Bare `check` does not enforce those two conditions.
+
+The data decoder is a Lean specification. The CLI still checks the
+reconstructed bytes. No theorem establishes correspondence with all
+standard encodings, Python parsing, the host assertion, engine, I/O,
+CLI, deployment, execution traces or performance. The model does not
+observe individual writes, custom tooling or resource costs. The
+published Research results at `a86b419` and `ab6bb3b` are separate
+references. This lane imports only Std for the frame check.
 
 ## Reproduction and comparison
 
 Run `python3 -B runtime/smoke.py --wasm` for the focused gate, also part
 of `python3 -B runtime/smoke.py`. Synthetic modules exercise parsing,
-validation and direct Lean checks without instantiation. The optional
+validation and direct Lean checks without instantiation. One exercises
+64 records and ends a one-byte write at the 2 GiB minimum without
+allocating that memory. The optional
 replay uses the environment directory or
 the supervisor's default fixture directory when unset. If the
 directory is absent, only the pinned checks skip. An existing directory
