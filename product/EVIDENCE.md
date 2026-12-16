@@ -1,4 +1,75 @@
-# Replay compact AxiomLang predicates through rolling RV64 alert recovery
+# Compile and replay signed max8 trees through AxiomVM and x86 64
+
+2026-12-16 · Reviewed the supplied preliminary comparison, published lane
+notes, [research](../spec/RecompileResearch.md) and [RV64 scope](../spec/RecompileRV64.md).
+Independently checked both primary sources before editing.
+
+- [LLVM Language Reference, llvm.smax](https://llvm.org/docs/LangRef.html#llvm-smax-intrinsic)
+  defines `llvm.smax.i32(i32, i32)` by signed comparison. Its vector form
+  works per element. Use seven explicit binary joins to reduce eight
+  values and test an unsigned substitution on opposite signs.
+- [GCC x86 options §3.20.55](https://gcc.gnu.org/onlinedocs/gcc/x86-Options.html)
+  gives generic `-march=x86-64` SSE2 support and distinguishes instruction
+  selection from `-mtune`. Reject `-march=native`, which enables local
+  extensions. Freeze generic tuning for both C builds. LLVM specifies
+  each result and GCC constrains the available instructions. Neither
+  checks the emitted join sequence or predicts a speed advantage.
+
+## Shared L0 result
+
+[One-command replay and handoff](MAX8.md) · [Fixture and limits](max8.json).
+`python3 -B product/max8.py --compare` returned **[8,8,5,9,8]** on starts
+0, 1, 3, 11, 12 for all four variants. The untimed launch returned both
+trees with identical bytes to their respective comparison rows.
+Linux x86-64 SysV, Python 3.14.4, Lean 4.36.0, GNU objdump 2.46.
+GCC 15.2.0 assembled both generated functions. Both fixed C builds
+used the same eight-element loop at `-O3 -march=x86-64 -mtune=generic`.
+
+| Variant | Tree depth | Function bytes | Derived instructions over 5 calls | Compile and link wall ms |
+| --- | ---: | ---: | ---: | ---: |
+| Reference | 7 | 59 | 115 | 13.994 |
+| Balanced | 3 | 59 | 115 | 10.981 |
+| GCC 15.2.0 | — | 121 | 165 | 30.580 |
+| Clang 23.1.1 | — | 73 | 95 | 60.283 |
+
+Balancing tied the reference on both size and instruction count.
+Clang used 14 more bytes and 20 fewer instructions across five calls.
+Counts derive from contiguous straight-line disassembly including return.
+One wall sample includes emission or C source selection through linking.
+Shared Lean build, checking and VM replay added **10.348 s** once.
+These samples exclude native inspection and execution. No end-to-end
+win, runtime latency, hardware count, RAM, p99 or break-even claim.
+
+[Max8.both_exact](Max8Proof.lean) proves equivalence to the fixed left
+fold for all integer windows via seven fresh [encoded VM](Max8VM.lean)
+calls per tree, 30 bits per node, fuel six, stack three. The local
+`#print axioms` check listed propext, Classical.choice and Quot.sound.
+Python checks tree identity and values, disassembled operations, linked
+and loaded bytes and native results. No proof covers extraction, CLI,
+x86 lowering, tools, measurements or deployment. No existing constant
+threshold rewrite applies to two variable inputs. Supervisor gate pending.
+
+`python3 -B product/smoke.py` exited 0 with ten groups passing despite
+three stream descriptor warnings. Tests covered 256 endpoint masks,
+negative ties, unique winners in each slot, 8200 samples, 1025 starts,
+17 invalid inputs with empty stdout, changed tree and Boolean substitutions.
+An unsigned CMOV substitution matched its listing but failed native replay.
+Six additional public `--stdin --compare` traces used sample i equal to
+`(37*i % 257)-128`, length 8200, start zero and 1024 increments.
+Fixed strides 1 and 8, then alternating blocks of 1, 8, 64 and 512
+increments starting with stride 1 gave sums 113222, 113125, 113121,
+112878, 113173 and 113187. All four variants matched sorted windows.
+Each call uses only its current window. No adaptation or holdout here.
+
+L1 should replay these exact traces, price lookup, eviction and fallback
+against fixed recomputation and test duplicate winners leaving the frame.
+The published runtime retry tests motivate checking each publication.
+Request a research proof relating signed i32 compare and conditional move
+to the two-input node with live register and readable memory conditions
+before native adoption. No sibling integration, external program or game
+benchmark, held-out input, program or target evaluation in this slice.
+
+## Earlier compact AxiomLang rolling alert replay
 
 2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
 [RV64 contract](../spec/RecompileRV64.md) and supplied lane evidence.
@@ -17,7 +88,7 @@ Independently checked both primary sources before editing.
   while Python defines membership. Neither establishes safe publication
   or RV64 equivalence.
 
-## One compact source through window publication
+### One compact source through window publication
 
 [Run the example](os/APP.md#create-and-replay-a-rolling-alert-app).
 `predicate-roll` keeps the 18-byte p1 reader and [os1 plan](os/os1.json).

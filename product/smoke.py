@@ -3,6 +3,7 @@
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+import max8
+import max8_native
 from optimize import CLI, MODULES, imports
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "os"))
@@ -1464,9 +1467,102 @@ def check_session(env):
     assert max(r["costs"]["block_steps"] for r in full["fixed"]) == limits["max_block_steps"] == 29216
 
 
+def check_max8():
+    stream = [6, 7, 8, 0, -1, 5, 2, 3, 4, 1, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+    fixture = dict(stream=stream, starts=[0, 1, 3, 11, 12])
+    lo, hi = -(2**31), 2**31 - 1
+    assert max8.LIMITS == dict(input_bytes=131072, stream_length=8200, starts_length=1025,
+                               width=8, min_value=lo, max_value=hi, vm_stack_per_node=3,
+                               vm_fuel_per_node=6, vm_bits_per_node=30)
+
+    def invoke(data=None, invalid=False):
+        args = [sys.executable, "-B", "product/max8.py", "--compare"]
+        if data is not None:
+            args.append("--stdin")
+            if type(data) is not bytes:
+                data = json.dumps(data).encode()
+        proc = subprocess.run(args, input=data, capture_output=True, timeout=120)
+        if invalid:
+            assert proc.returncode == 1 and proc.stdout == b"" and b"invalid max8" in proc.stderr
+            return
+        assert proc.returncode == 0, proc.stderr
+        rows = [json.loads(line) for line in proc.stdout.splitlines()]
+        assert [r["variant"] for r in rows] == ["reference", "balanced", "gcc", "clang"]
+        assert len({r["shared_lean_build_replay_wall_ns"] for r in rows}) == 1
+        assert rows[0]["code_hex"] != rows[1]["code_hex"]
+        for r in rows:
+            assert r["schema"] == "sloprove-bench-v1" and r["workload"] == "max8-v1"
+            assert r["target"] == "x86-64-linux-sysv"
+            assert r["input"] == (fixture if data is None else json.loads(data))
+            if r["variant"] in ("gcc", "clang") and not shutil.which(r["variant"]):
+                assert r["status"] == "skipped" and r["correct"] is None and r["metrics"] == {}
+                continue
+            assert r["status"] == "fixture" and r["correct"] is True
+            xs = r["input"]["stream"]
+            expected = [sorted(xs[i:i+8])[-1] for i in r["input"]["starts"]]
+            assert r["results"] == expected
+            if data is None:
+                assert expected == [8, 8, 5, 9, 8]
+            m = r["metrics"]
+            assert m["compile_link_wall_ns"] > 0
+            assert m["code_bytes"] == len(bytes.fromhex(r["code_hex"])) > 0
+            if r["variant"] in ("reference", "balanced"):
+                assert m["code_bytes"] == 59 and m["comparisons"] == 7
+                assert m["derived_instructions"] == 23 * len(expected)
+                assert m["comparison_depth"] == (7 if r["variant"] == "reference" else 3)
+                assert r["vm_bits_per_node"] == 30
+                assert sum(s.startswith("cmovl ") for s in r["instructions"]) == 7
+
+    invoke()
+    # All 256 assignments of signed endpoints, then negatives and a unique
+    # interior winner in each position. Exercise both caps, order and repetition.
+    xs = [hi if mask & (1 << i) else lo for mask in range(256) for i in range(8)]
+    xs += [-7, -6, -5, -4, -3, -2, -1, -1]
+    xs += [1 if i == pos else -2 for pos in range(8) for i in range(8)]
+    xs += [i - 4000 for i in range(8200 - len(xs))]
+    starts = list(range(8192, -1, -8))
+    starts[2] = 8192  # Repeat in the filler region, preserving every endpoint mask.
+    invoke(dict(stream=xs, starts=starts))
+
+    for bad in ([-1], [0, 13], [], [False], [1.0], ["1"], [0] * 1026):
+        invoke(dict(fixture, starts=bad), invalid=True)
+    for bad in ([0] * 7, [0] * 8201, stream + [lo - 1], stream + [hi + 1],
+                stream + [True], stream + [1.0]):
+        invoke(dict(stream=bad, starts=[0]), invalid=True)
+    for bad in (b'{', b'{"starts":[],"starts":[0],"stream":[1,2,3,4,5,6,7,8]}',
+                dict(fixture, width=7), json.dumps(fixture).encode().ljust(131073)):
+        invoke(bad, invalid=True)
+
+    # Equality on the public outputs alone would miss a substituted tree.
+    for changed in (dict(balanced=max8.TREES["reference"]), dict(results=[[True, 1]])):
+        replay = dict(max8.TREES, results=[[1, 1]], vm_bits=30)
+        replay.update(changed)
+        try:
+            max8.check_replay(replay, [1])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unexpected VM replay accepted")
+
+    # The linked listing still matches this mutated emitter. Signed replay must fail.
+    tree = max8.TREES["balanced"]
+    source, ops, depth = max8_native.assembly(tree)
+    unsigned = (source.replace("cmovl ", "cmovb "),
+                [op.replace("cmovl ", "cmovb ") for op in ops], depth)
+    with patch.object(max8_native, "assembly", return_value=unsigned):
+        try:
+            max8_native.native("balanced", tree, [[lo, hi] * 4], [hi], False)
+        except ValueError as exc:
+            assert str(exc) == "native replay mismatch"
+        else:
+            raise AssertionError("unsigned maximum accepted")
+
+
 if __name__ == "__main__":
     if not __debug__:
         sys.exit("smoke checks require Python assertions")
+    check_max8()
+    print("PASS Sloprove L0 — max8 VM, native trees, fixed baselines and refusals checked")
     with imports(MODULES + plan.RV64) as env, tempfile.TemporaryDirectory(
             dir="product", prefix="smoke-") as tmp:
         check(env, Path(tmp))

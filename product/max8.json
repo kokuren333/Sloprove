@@ -1,0 +1,27 @@
+{
+  "schema": "sloprove-bench-v1",
+  "workload": "max8-v1",
+  "target": "x86-64-linux-sysv",
+  "fixture": {
+    "stream": [6,7,8,0,-1,5,2,3,4,1,0,9,8,7,6,5,4,3,2,1],
+    "starts": [0,1,3,11,12]
+  },
+  "expected": [8,8,5,9,8],
+  "limits": {
+    "input_bytes": 131072,
+    "stream_length": 8200,
+    "starts_length": 1025,
+    "width": 8,
+    "min_value": -2147483648,
+    "max_value": 2147483647,
+    "vm_stack_per_node": 3,
+    "vm_fuel_per_node": 6,
+    "vm_bits_per_node": 30
+  },
+  "proof": {
+    "theorem": "Max8.both_exact",
+    "scope": "Both trees of fresh encoded AxiomVM calls equal the left fold of Int.max on eight inputs.",
+    "outside": ["input validation", "window extraction", "serialization to JSON", "x86-64 lowering and execution", "costs"]
+  },
+  "unsupported": ["RV64 max lowering", "variable width", "automatic replacement"]
+}

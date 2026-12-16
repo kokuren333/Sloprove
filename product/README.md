@@ -1,5 +1,8 @@
 # Sloprove Optimizer
 
+For the L0 benchmark pilot, [compile and replay signed max8](MAX8.md)
+through AxiomVM and two inspectable x86-64 reductions.
+
 For Sloprove OS, [create a stream alert app and replay cooperative scheduling](os/APP.md)
 or [plan a signed RV64I threshold offline](os/README.md). Both use the
 existing Lean recompiler and accept an optional bounded proposal.
@@ -34,7 +37,8 @@ Both the generator and optimizer refuse to overwrite an existing path, including
 the input. Use fresh names to repeat. An interrupted write or I/O failure
 can leave an incomplete new file. Check the exit code before using it.
 
-For a disposable test of the actual Lean CLI, run
+For a disposable test of the Lean CLIs and native max8 replay, run
+on Linux x86-64 with GNU objdump and GCC or Clang installed.
 
 ```sh
 python3 -B product/smoke.py
@@ -42,9 +46,9 @@ python3 -B product/smoke.py
 
 The Wasm launcher compiles the nine local imports into a temporary directory for
 each invocation, then calls `lean -DwarningAsError=true --run product/Optimizer.lean`
-with your arguments. The smoke test builds the shared imports once, checks
-both CLIs and cleans up the build, inputs and outputs. The launcher does no
-Wasm processing.
+with your arguments. The smoke test exercises the max8 launcher separately,
+shares imports between Wasm and OS checks and cleans up temporary files.
+The Wasm launcher does no Wasm processing.
 
 ## Reading the report
 
