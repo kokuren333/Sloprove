@@ -1589,6 +1589,56 @@ class RollingRetentionChecks(unittest.TestCase):
         self.assertIn(b"prior preferences", result.stderr)
 
 
+class ZeroBoundaryChecks(unittest.TestCase):
+    def test_empty_segments(self):
+        fixture = json.loads((watris.HERE / "zero-boundary.json").read_bytes())
+        self.assertEqual(fixture["limits"], {
+            "memory_bytes": 16, "max_field": 32, "timeout_seconds": 10})
+        rows = fixture["cases"]
+        self.assertEqual(len(rows), 10)
+        def export_rows(key):
+            return subprocess.run(
+                ["lean", "-DwarningAsError=true", "--run", watris.HERE / "ZeroBoundary.lean", key],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=10)
+
+        key = "".join("1" if row[1] else "0" for row in rows)
+        run = export_rows(key)
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(run.stdout, "".join(row[0] + "\n" for row in rows).encode("ascii"))
+        # The second row would lose an initialization trap if accepted.
+        wrong = export_rows(key[:1] + "1" + key[2:])
+        self.assertEqual((wrong.returncode, wrong.stdout), (2, b""))
+
+        # Evaluate ordered writes directly. Python slices alone silently clip
+        # out-of-bounds writes, including empty ones past the end of RAM.
+        def initialize(*writes):
+            ram = bytearray(16)
+            for offset, length, value in writes:
+                if length > len(ram) - offset:
+                    return "trap", bytes(ram)
+                ram[offset:offset + length] = bytes([value]) * length
+            return "done", bytes(ram)
+
+        def expected(status, fives):
+            return status, bytes(5 if i in fives else 0 for i in range(16))
+
+        for line, eligible, src, before, dst, after in rows:
+            with self.subTest(row=line):
+                fields = list(map(int, line.split(" ")))
+                self.assertTrue(all(0 <= n <= 32 for n in fields))
+                a, b, c, d, zero, fresh, clean, indexed = fields
+                self.assertEqual((zero, clean), (1, 1))
+                self.assertIn(fresh, (0, 1))
+                self.assertIn(indexed, (0, 1))
+                prior = (a, b, 5)
+                source = initialize(prior, (c, d, 0))
+                elided = initialize(prior)
+                self.assertEqual(source, expected(src, before))
+                self.assertEqual(elided, expected(dst, after))
+                self.assertIs(eligible, fresh == 1 and indexed == 0 and
+                              source[0] == "done" and source == elided)
+
+
 class WatrisChecks(unittest.TestCase):
     def controls(self, *args):
         subprocess.run(["node", "--max-old-space-size=64", watris.HERE / "watris.test.mjs",

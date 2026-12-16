@@ -1,5 +1,29 @@
 # OSS Game Bench
 
+## Check empty active segment boundaries
+
+Run the independent fixtures from the repository root with Lean 4.36.0
+and Python 3. No game files or sibling modules are required.
+
+```sh
+python3 -B cybersprite/smoke.py ZeroBoundaryChecks
+timeout 10 lean -DwarningAsError=true --run cybersprite/bench/ZeroBoundary.lean 1001011000
+```
+
+The [Lean exporter](ZeroBoundary.lean) accepts only the ten expected
+eligibility bits as one argument. A mismatch exits 2 before emitting
+rows. Success prints ten lines for the supervisor's cases mode. Each
+contains eight space-separated decimal fields in the range 0–32.
+The first four give prior offset, prior length, final offset and final
+length in bytes. The four bits indicate zero payload, explicit fresh
+memory contract, zero host bytes and an index use, in that order.
+
+The [fixture](zero-boundary.json) fixes memory at 16 bytes. Each list
+of fives gives the addresses containing 5, with all other bytes zero.
+The gate bounds each Lean call to ten seconds and compares the rows,
+decisions, completion or trap and both memory images. These are synthetic
+initialization cases. No Wasm module is created or executed by this test.
+
 ## Replay four pinned Watris builds
 
 From the repository root, set `SLOPROVE_WASM_FIXTURES` to the supplied

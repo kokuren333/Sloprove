@@ -1,0 +1,21 @@
+{
+  "pass": "elide-zero-active-v1",
+  "proof_scope": "Local two-fill model only. Zero initial bytes, prior fill 5, final fill 0, no passive reads.",
+  "lean": "ZeroBoundary.lean",
+  "namespace": "Cybersprite.ZeroBoundary",
+  "theorems": ["empty_fill", "eligible_iff", "decisions"],
+  "limits": {"memory_bytes": 16, "max_field": 32, "timeout_seconds": 10},
+  "columns": ["gate_row", "eligible", "source_status", "source_fives", "elided_status", "elided_fives"],
+  "cases": [
+    ["0 4 16 0 1 1 1 0", true,  "done", [0,1,2,3], "done", [0,1,2,3]],
+    ["0 4 17 0 1 1 1 0", false, "trap", [0,1,2,3], "done", [0,1,2,3]],
+    ["17 0 4 2 1 1 1 0", false, "trap", [],        "trap", []],
+    ["4 4 5 0 1 1 1 0",  true,  "done", [4,5,6,7], "done", [4,5,6,7]],
+    ["4 4 7 1 1 1 1 0",  false, "done", [4,5,6],   "done", [4,5,6,7]],
+    ["5 0 4 4 1 1 1 0",  true,  "done", [],        "done", []],
+    ["16 0 16 0 1 1 1 0",true,  "done", [],        "done", []],
+    ["0 4 16 1 1 1 1 0", false, "trap", [0,1,2,3], "done", [0,1,2,3]],
+    ["0 4 16 0 1 0 1 0", false, "done", [0,1,2,3], "done", [0,1,2,3]],
+    ["0 4 16 0 1 1 1 1", false, "done", [0,1,2,3], "done", [0,1,2,3]]
+  ]
+}

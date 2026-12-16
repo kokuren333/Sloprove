@@ -1,4 +1,63 @@
-# Replay Watris across four pinned Wasm builds and check game state and saves
+# Prove empty segment bounds and test trap preservation for zero elision
+
+2026-12-16 · [Lean model and cases](bench/ZeroBoundary.lean) ·
+[Expected observations and limits](bench/zero-boundary.json) · [Gate](smoke.py)
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+published handoffs and read-only supervisor contract. Independently checked
+these two primary sources before editing.
+
+- [WebAssembly core data tests, main, lines 226–238](https://raw.githubusercontent.com/WebAssembly/spec/main/test/core/data.wast)
+  expect a trap for an empty active segment at offset one in zero initial
+  pages, even with a one-page maximum. Pair the exact end with one past
+  the end and check termination independently of memory contents.
+- [Binaryen MemoryPacking at db30c15, lines 381–436](https://chromium.googlesource.com/external/github.com/WebAssembly/binaryen/%2B/db30c15f6f0a83950c802411ab11ecfe24c8d8df/src/passes/MemoryPacking.cpp)
+  leaves empty segments to `RemoveUnusedModuleElements` in `canSplit`.
+  For nonempty data, `calculateRanges` considers startup traps and
+  `provablyInBounds`. The conformance cases specify failures, while this
+  pass defers a removal decision. Test both eligible empty intervals and
+  refusals. This revision does not establish local Binaryen 119 behavior.
+
+**Four eligible, six refused.** With 16 bytes of zero memory and a prior
+fill of 5 on [0,4), an empty write at 16 succeeds. At 17 it traps and
+leaves all four fives visible. Omitting the latter preserves every byte
+but loses the trap. Reject a bytes-only comparison. An empty prior at 17
+traps on both paths and still fails the conservative bounds requirement.
+Empty intervals inside a write pass in either order. A one-byte overlap
+changes byte 7. Other controls cover two empty intervals at the end, one
+byte starting at 16, missing freshness evidence and an indexed segment.
+
+In the independent two-fill model, `empty_fill` gives the exact result
+for any prior memory and natural offset and limit. `eligible_iff` proves
+that for a zero host, prior fill 5 and final fill 0, the interval and
+flag check is equivalent to both evidence requirements and identical
+successful initialization. Passive reads are excluded. `decisions`
+checks the ten fixed outcomes. Python independently applies ordered
+writes and compares all 16 bytes and both termination tags per row.
+
+```sh
+timeout 10 lean -DwarningAsError=true --run cybersprite/bench/ZeroBoundary.lean 1001011000
+python3 -B cybersprite/smoke.py ZeroBoundaryChecks WatrisChecks
+python3 -B cybersprite/smoke.py
+```
+
+Lean 4.36.0 emitted ten eight-field rows. `#print axioms` reported only
+`propext`, `Quot.sound` and `Classical.choice` across the two general
+lemmas and none for `decisions`. Flipping the second answer to accept
+exited 2 with empty stdout. Python 3.14.4 passed 4 focused and all
+98 lane tests. The four fixture hashes matched and the Node 26.13.1
+replay matched [watris.json](bench/watris.json) byte for byte.
+
+**Handoff.** Research should run the exported rows through its own
+`Recompile.Wasm.Zero.check` and compare with `1001011000`, then bind the
+boundary cases to `check_iff` in its tree. The supervisor reference at
+`a86b419` informed the field layout and assumptions. Its code was neither
+imported nor run. The Product handoff at `ac1b6d6` reports a final-segment
+pass. Actual CLI acceptance, byte framing, host claims, general Wasm and
+game behavior are outside this proof. No new transform, timing result
+or repository-wide verification.
+
+## Earlier Watris replay
 
 2026-12-16 · [Run and limits](bench/README.md#replay-four-pinned-watris-builds)
 · [Checked JSON](bench/watris.json) · [Replay](bench/watris.mjs) · [Gate](smoke.py)
@@ -27,42 +86,15 @@ checked both primary works before editing.
   bytes. With byte 6800 prefilled to 1, instantiation alone gave 0, 1, 0, 1
   for original, pilot, ordinary and assumption-enabled Binaryen respectively.
 
-The pilot has 2,708 bytes. The gate checked the exact deletion of final
-active segment 2 and the two framing changes. Ordinary Binaryen saved 7
-code bytes for 2,980. Its zero-filled build kept that code and additionally
-removed the last segment and one trailing zero from each earlier segment
-for 2,699. This is a byte comparison without pass attribution.
-
-```sh
-python3 -B cybersprite/bench/watris.py --fresh-zero
-python3 -B cybersprite/smoke.py WatrisChecks
-python3 -B cybersprite/smoke.py
-```
-
-The fixture manifest passed. Node child launch from Node failed with EPERM.
-The [Python launcher](bench/watris.py) successfully bounded Node to 10 s
-and 64 MiB old space, with one fixed Wasm page per instance. Two launches
-matched the checked JSON byte for byte on Python 3.14.4 and Node 26.13.1.
-All 3 Watris tests and all 97 lane tests passed. Simulating absent default
-fixtures skipped only the upstream test. One-bit changes to each module
-failed pin checks in memory. [Host tests](bench/watris.test.mjs) rejected
-nonzero RAM, unknown imports, calls beyond budget, invalid reads, changed
-draw arguments, pointed bytes, tone order, disk contents and return counts.
-
-Each 96-frame run included one four-byte disk read. Idle produced 768
-blits and no tones or writes. Active produced 4,696 blits, 20 tones and
-one write. Both produced 384 rectangles and 672 text calls. Full-page
-and ordered call equality covers only this deterministic shim. Inputs
-were selected for coverage. No rendering, playback, speed result, Lean
-proof or general Wasm guarantee. Repository verification stays external.
-
-**Handoff.** The supplied Product handoff covers Max8. No published
-optimizer CLI output was supplied for this replay. Product should provide
-a Watris invocation, fresh-zero refusal and output digest for supervisor
-pinning before a timing comparison. Research should prove when trimming
-trailing zero bytes preserves in-bounds initialization, earlier writes,
-segment indices and traps. Here that could recover two of the nine bytes.
-Keep the separate LLVM kernel comparison independent of the game result.
+The pilot removed final segment 2 for 2,708 bytes. Binaryen saved 7 code
+bytes for 2,980 and with zero-filled memory also removed the final segment
+and two earlier trailing zeros for 2,699. The [launcher](bench/watris.py)
+bounded Node to 10 s, 64 MiB old space and one fixed page per instance.
+All 97 prior tests passed, including [host controls](bench/watris.test.mjs).
+Full-page and ordered call equality covers the deterministic shim only.
+Rendering, playback and speed remain unmeasured. The earlier research
+request concerned a proof for trimming trailing zeros while preserving
+prior writes, bounds, indices and traps.
 
 ## Earlier SuperTuxKart frame comparison
 
