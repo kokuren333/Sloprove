@@ -62,6 +62,7 @@ import AxiomLang.RecompileSM83
 import AxiomLang.RecompileSM83ADC
 import AxiomLang.RecompileSweep
 import AxiomLang.RecompileWasm
+import AxiomLang.RecompileWasmData
 import AxiomLang.RecompileWasmDiagnostic
 import AxiomLang.RecompileWasmFrame
 import AxiomLang.RecompileWasmMeter

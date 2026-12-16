@@ -1,6 +1,24 @@
 {
-  "milestone": "Complete section framing for the Watris zero-elision certificate",
-  "commit_title": "Prove bounded Wasm section framing for Watris byte pairs",
+  "milestone": "Derive both ordered initialization plans from the framed Watris data vectors",
+  "commit_title": "Prove exact decoding of both Watris data vectors",
+  "wasm_data": {
+    "evidence": "spec/RecompileWasmData.md",
+    "tests": "tests/RecompileWasmData.lean",
+    "entry": "Recompile.Wasm.Data.plans?",
+    "decoder": "Recompile.Wasm.Data.decode",
+    "certificate": "#/wasm_zero/certificate",
+    "limits": {"frame": "#/wasm_frame/limits", "vector_bytes": 518, "segments": 3,
+      "segment_bytes": 272, "flag": 0, "memory_index": 0, "offset_i32_inclusive": [0,8191],
+      "minimal_signed_offset_bytes_max": 2, "minimal_unsigned_length_bytes_max": 2},
+    "checks": {"vector_file_half_open": [[2394,2912],[2394,2633]], "counts": [3,2],
+      "writes_half_open": [[6560,6729],[6736,6792],[6800,7072]], "retained_indices": [0,1],
+      "complete_consumption": true, "frame_acceptance_preserved": true},
+    "controls": ["signed 63/64 and 127/128", "negative and padded offsets", "wrong count or mode",
+      "opcode and end", "truncated or trailing data", "272/273 and 518/519 bytes",
+      "decodable nonzero removal", "dirty host", "missing or false evidence"],
+    "proof_scope": "Exact vector decoding and equal successful ordered initialization for Frame.verify pairs under the certificate assumptions. Import typing, validation, actual host, index safety, hashes, I/O and traces remain external.",
+    "verification": "Lean 4.36.0 targeted checks, standalone controls, pinned pair and CLI refusals passed 2026-12-16. Supervisor gate pending."
+  },
   "wasm_frame": {
     "evidence": "spec/RecompileWasmFrame.md",
     "tests": "tests/RecompileWasmFrame.lean",
@@ -145,6 +163,14 @@
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wasm_data_offset_sound": "AxiomProofs.Recompile.Wasm.Data.offset_sound",
+    "wasm_data_segment_sound": "AxiomProofs.Recompile.Wasm.Data.segment_sound",
+    "wasm_data_entries_sound": "AxiomProofs.Recompile.Wasm.Data.entries_sound",
+    "wasm_data_decode_sound": "AxiomProofs.Recompile.Wasm.Data.decode_sound",
+    "wasm_data_original_decode": "AxiomProofs.Recompile.Wasm.Data.original_decode",
+    "wasm_data_pilot_decode": "AxiomProofs.Recompile.Wasm.Data.pilot_decode",
+    "wasm_data_verify_decodes": "AxiomProofs.Recompile.Wasm.Data.verify_decodes",
+    "wasm_data_plans_sound": "AxiomProofs.Recompile.Wasm.Data.plans_sound",
     "wasm_frame_size_sound": "AxiomProofs.Recompile.Wasm.Frame.size_sound",
     "wasm_frame_walk_sound": "AxiomProofs.Recompile.Wasm.Frame.walk_sound",
     "wasm_frame_excluded": "AxiomProofs.Recompile.Wasm.Frame.excluded",
@@ -2285,6 +2311,13 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmData",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmData.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmData.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmData.lean",
+      "env -u SLOPROVE_WASM_FIXTURES lake env lean -DwarningAsError=true --run tests/RecompileWasmData.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmData.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmData.lean --check-pair --fresh-zero --no-passive-reads --no-index-uses",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmFrame",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmFrame.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmFrame.lean",
@@ -2607,9 +2640,8 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Both enclosing slices now have complete section proofs and paired negative controls. Move inside section 11 before widening the profile. The size baseline is unchanged.",
+  "switch": "Both vectors now decode to the proved writes with boundary controls on the pinned pair. Move to the imported page bound before widening the data grammar. Static sizes are unchanged.",
   "next": [
-    "Prove decoding of both framed data vectors to the ordered plans, including active mode, signed constants, lengths and exact exhaustion.",
     "Bind memory index and minimum to import bytes. Keep independent well-formedness and host evidence until consumer and freshness obligations are discharged.",
     "Compare pinned CLI bytes and independent game traces under the same host contract. Keep LLVM fib2 and stronger zero-filled assumptions separate."
   ],
