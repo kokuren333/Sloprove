@@ -1,134 +1,179 @@
-# Measure bounded local inference on held out binary proposals
+# Compare grammar and seed schedules for checked binary proposals
 
-2026-12-16 · Reviewed the preliminary comparison, published lane notes,
-[prior work](../spec/RecompileResearch.md) and the pinned binary harness.
-Checked these primary sources independently before editing.
+2026-12-16 · Reviewed the preliminary comparison, published handoffs,
+[local research](../spec/RecompileResearch.md) and existing harness.
+Independently checked both primary sources before editing.
 
-- [llama.cpp completion options](https://github.com/ggml-org/llama.cpp/blob/master/tools/completion/README.md)
-  separate generation threads (`-t`) from prompt and batch threads (`-tb`).
-  Its [completion loop](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/completion/completion.cpp)
-  logs `n_remain` after decrementing the sampling budget. Fix both thread
-  counts at one, check the local build's thread log and keep the sampler
-  minus prompt cross-check against every decrement. Master can change.
-- [CPython 3.14 concurrent.futures](https://docs.python.org/3.14/library/concurrent.futures.html#concurrent.futures.ThreadPoolExecutor)
-  bounds simultaneous calls with `max_workers`. A timed `wait` with
-  `FIRST_COMPLETED` returns done and pending sets. Use that interval for
-  memory sampling. The pool cannot bound native threads or stop a running
-  child on timeout. Keep the per-child deadline and cleanup. Reject
-  launching a process for every queued sample at once.
-- [Linux proc tables 1-2 and 1-3](https://docs.kernel.org/filesystems/proc.html)
-  give resident pages in `statm` and warn of asynchronous accounting.
-  Sum current resident pages across tracked children at each complete
-  poll, then take the maximum. Summing separate lifetime peaks would
-  combine different instants. Polls target 10 ms and can miss peaks.
-  Shared pages count per mapping. Parent and Lean memory are excluded.
+- [llama.cpp GBNF guide](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/grammars/README.md)
+  defines `root` over the whole output and a class as one character.
+  Use inline `--grammar` with `root ::= [01]` on every constrained call.
+  Either answer remains possible. This constrains syntax only.
+- [Evaluating Large Language Models Trained on Code, §3.3 and Fig. 5](https://arxiv.org/pdf/2107.03374#page=5)
+  reports optimal temperatures of 0.2 at pass@1 and 0.8 at pass@100
+  for a 679M model on HumanEval. That experiment tested sampled programs.
+  Here the independent check scores data only. Freeze eight attempts and
+  compare repeated with varied seeds at 0.8. Reject changing sample count
+  at the same time or treating repeats as independent pass@k trials.
+  Neither source predicts the best settings for this model.
 
-## Offline L3 comparison
+## Shared L3 result
 
-**Zero direct executable results from 1,512 calls.** Every draw gave
-`000011110` across the nine cases. Only the last bit, a refusal, was
-correct. Each arm had nine distinct case-bit pairs, eight recoveries,
-one refusal with zero dispatches and 84 replayed predicate steps.
-All 168 correct predictions in the matrix came from the refusal.
-No timeouts, malformed digits, process errors or worker disagreements.
-No time to first direct result or tokens per direct result could be
-defined. The separate two-thread reference reproduced 1/9 with 580
-input and 18 sampled tokens. The matrix used 97,440 and 3,024.
-Per arm at 8, 16 and 32 draws the totals were respectively
-4640+144, 9280+288 and 18560+576. Repeats consumed the full budget.
+**Keep the fixed rule.** Both varied-seed schedules covered eight of
+eight executable cases at all three worker levels. Both proposed both
+bits on every case, the same search space as enumeration. Adding grammar
+removed three malformed responses per 72 draws without improving coverage.
+The fastest full-coverage model arm, combined at four workers, cost
+37.055 s with setup versus 18.194 s for enumeration, the faster fixed
+control here. Each finished with 84 replayed block steps. No measured
+saving repays the extra 18.861 s.
 
-Deterministic generation matched 9/9. Enumeration tried both choices
-on every case. Each control directly covered eight executable cases
-with zero tokens per result and refused once. The first accepted replay
-took 0.290 and 0.181 ms respectively from arm start. Keep the fixed
-rule. Even the fastest matrix arm took 34.434 s including setup,
-against 17.277 s for enumeration, the faster fixed control in this run.
-Every arm ended with the same replay cost, leaving no measured saving
-to repay inference.
-
-Linux x86_64, Intel Xeon E5-2683 v4, Python 3.14.4, Lean 4.36.0.
-The pinned SmolLM2-135M-Instruct Q4_K_M digest matched and completion
-reported 017c3a7. Labels give draws per case × workers. The observed
-peak number of tracked children matched each worker level.
-
-| Arm | Generation s | Sum eval s | Check ms | Wall s | With setup s | Peak child sum KiB |
+| Schedule | Distinct case bits | Exact predictions | Malformed | Direct cases | Fallback | Tokens per direct case |
 |---|---:|---:|---:|---:|---:|---:|
-| deterministic | 0.000086 | 0.000 | 0.777 | 0.000983 | 17.276884 | — |
-| enumeration | 0.000084 | 0.000 | 0.579 | 0.000766 | 17.276667 | — |
-| pinned-serial | 5.574705 | 2.848 | 1.330 | 5.678182 | 23.364633 | 270616 |
-| baseline-8x1 | 59.303760 | 36.268 | 1.932 | 59.455360 | 77.141811 | 270148 |
-| baseline-8x2 | 32.281610 | 39.703 | 1.678 | 32.434269 | 50.120720 | 540160 |
-| baseline-8x4 | 16.668591 | 40.579 | 1.093 | 16.748036 | 34.434488 | 1080048 |
-| baseline-16x1 | 131.665818 | 82.032 | 2.633 | 131.814209 | 149.500661 | 270144 |
-| baseline-16x2 | 71.672803 | 88.489 | 2.255 | 71.814131 | 89.500582 | 540108 |
-| baseline-16x4 | 37.420449 | 86.557 | 1.997 | 37.545712 | 55.232164 | 1079400 |
-| baseline-32x1 | 259.152742 | 161.026 | 3.899 | 259.306534 | 276.992985 | 270152 |
-| baseline-32x2 | 132.826029 | 164.554 | 3.571 | 132.981268 | 150.667719 | 540192 |
-| baseline-32x4 | 67.970573 | 165.404 | 2.697 | 68.121531 | 85.807982 | 1079664 |
+| deterministic | 9 | 9/9 | 0 | 8 | 0 | 0 |
+| enumeration | 18 | 9/18 | 0 | 8 | 0 | 0 |
+| pinned serial | 9 | 1/9 | 0 | 0 | 8 | — |
+| control | 9 | 8/72 | 0 | 0 | 8 | — |
+| grammar | 9 | 40/72 | 0 | 4 | 4 | 1196 |
+| temperature | 9 | 8/72 | 0 | 0 | 8 | — |
+| seeds | 18 | 33/72 | 3 | 8 | 0 | 598 |
+| combined | 18 | 36/72 | 0 | 8 | 0 | 598 |
 
-Generation sums each case's first launch to last return, including
-loading and pipe capture, or measures fixed bit construction. Sum eval
-adds completion's prompt and evaluation diagnostics across children.
-These intervals overlap. Check includes host scoring, deduplication,
-plan validation, fallback and replay. Wall spans the arm through
-worker shutdown. With setup adds the measured shared Lean build,
-decision, block and cleanup cost (17.276 s) once and CPU model
-preflight (0.411 s) once for model arms. This is an accounting total.
-All arms shared setup in the actual run. Report printing is excluded.
+Exact predictions include correct zeros on the refusal. On the 64
+executable draws, grammar alone matched 32, seeds 29 and combined 30.
+Both varied schedules covered all eight cases by finding alternatives,
+even with fewer exact hits than grammar alone. A missing first result or
+tokens per result is JSON null. Scores and ordered traces agreed across
+worker counts. Zero timeouts and process errors. Each arm refused once
+without dispatch. Each 72-call arm used 4640 input and 144 sampled tokens
+including failures and repeats. Across 1080 calls that is 69600 and 2160.
+The separate nine-call pinned reference used 580 and 18.
 
-One fixed-order run on reused synthetic inputs. No independent program
-or target holdout, general speed estimate or external workload score.
-Only the existing restricted semantics have proofs. Host concurrency,
-model behavior, checks and timing are empirical. Supervisor verification
-remains pending. Grammar and seed comparisons and max8 plans are deferred.
-Before expanding to `max8-v1`, research should provide a signed i32
-eight-value maximum equivalence proof for a bounded candidate and a
-reference, including ties and refusal outside complete windows. The
-published rolling count reports address a different operation. No
-sibling revision is assumed present.
+## Reproduce the sampling study
 
-[Launcher](parallel.py) · [Control tests](test_parallel.py) · [Limits](coverage.json)
+[Launcher](parallel.py) · [Tests](test_parallel.py) · [Limits and results](coverage.json)
 
-Run from the repository root with the supervisor's local
-`LLAMA_COMPLETION` and `SLOP_TINY_MODEL` on Linux with four available CPUs.
+```sh
+python3 -B ai-harness/parallel.py --workers 1 2 4 --samples 8 --sampling-study
+```
+
+Run from the repository root on Linux with four CPUs and supervisor
+supplied `LLAMA_COMPLETION` and `SLOP_TINY_MODEL`. One
+`sloprove-bench-v1` JSON line per arm on `rv64-binary-held-out-v1`.
+The legacy sweep and [smoke](smoke.py) remain separate. Same baseline
+prompt and nine cases, freshly checked Lean decisions and block samples.
+Keep the original deterministic, enumeration and two-thread serial
+controls. Freeze the following schedules before running on these cases.
+
+| Schedule | Grammar | Temperature | Seeds in each case |
+|---|---|---:|---|
+| control | none | 0 | 42 eight times |
+| grammar | binary | 0 | 42 eight times |
+| temperature | none | 0.8 | 42 eight times |
+| seeds | none | 0.8 | 42 through 49 |
+| combined | binary | 0.8 | 42 through 49 |
+
+One queue at a time. Assign seeds by position before dispatch, process
+results as they finish and compare ordered traces within each schedule.
+One offline child per draw, one generation and batch thread, context
+512 and two sampled tokens at most. Keep 15 s, 65 stdout and 655360
+stderr bytes per child with no retries. No generated execution.
+
+On development inputs from the original panel, build `017c3a7` appended
+the CLI trailer after constrained output. Unwrap one exact trailer only
+when diagnostics report end of generation. Check the entire remaining
+digit, requiring a bare byte for the grammar. Match logged temperature
+and seed on each successful call. At zero temperature this build logs
+4294967295 even with 42 requested. Check that value separately.
+Only an exact eligible prediction followed by plan validation and
+signed replay earns direct credit, once per case. Refusals never run.
+Fallback, wrong answers and duplicates still cost tokens and time.
+
+## Measured costs
+
+One fixed-order run on Linux x86_64, Intel Xeon E5-2683 v4, Python
+3.14.4, Lean 4.36.0, pinned SmolLM2-135M-Instruct Q4_K_M. Labels give
+draws per case × workers. Peak child count matched each worker level.
+The 18 arm walls plus shared setup once totaled 635.739 s. No training,
+tuning or retries in the comparison. Accounting excludes development
+probes, separate tests and report printing.
+
+| Arm | Gen s | Sum eval s | Check ms | First s | Wall s | With setup s | Peak KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| deterministic | 0.000088 | 0.000000 | 0.771521 | 0.000266 | 0.000976 | 18.194168 | — |
+| enumeration | 0.000076 | 0.000000 | 0.578205 | 0.000139 | 0.000746 | 18.193938 | — |
+| pinned-serial | 5.963398 | 3.052700 | 1.293111 | — | 6.061861 | 24.705091 | 270640 |
+| control-8x1 | 66.561651 | 40.913090 | 1.882356 | — | 66.845087 | 85.488317 | 270140 |
+| control-8x2 | 34.680342 | 42.009580 | 1.939547 | — | 34.939030 | 53.582260 | 540120 |
+| control-8x4 | 18.091333 | 42.546430 | 1.569629 | — | 18.315914 | 36.959144 | 1079124 |
+| grammar-8x1 | 68.578424 | 41.224640 | 2.027325 | 0.862592 | 68.873484 | 87.516714 | 277284 |
+| grammar-8x2 | 36.043667 | 43.157950 | 1.889831 | 0.938980 | 36.332763 | 54.975993 | 554160 |
+| grammar-8x4 | 18.163318 | 41.899930 | 1.378186 | 0.969242 | 18.413812 | 37.057042 | 1105316 |
+| temperature-8x1 | 67.445874 | 41.295790 | 1.873465 | — | 67.726761 | 86.369991 | 270140 |
+| temperature-8x2 | 34.411640 | 41.628360 | 1.725921 | — | 34.692578 | 53.335808 | 540184 |
+| temperature-8x4 | 18.845910 | 43.247520 | 1.622337 | — | 19.063758 | 37.706988 | 1079652 |
+| seeds-8x1 | 67.382437 | 41.840550 | 1.795011 | 3.795114 | 67.627278 | 86.270508 | 270148 |
+| seeds-8x2 | 35.471563 | 43.243630 | 1.735398 | 2.029017 | 35.748131 | 54.391361 | 540180 |
+| seeds-8x4 | 18.781034 | 43.012170 | 1.387914 | 1.004160 | 19.020060 | 37.663290 | 1079220 |
+| combined-8x1 | 69.191302 | 41.748290 | 1.896055 | 0.912270 | 69.447963 | 88.091193 | 277224 |
+| combined-8x2 | 35.341706 | 42.387130 | 1.621607 | 0.910551 | 35.574419 | 54.217649 | 554228 |
+| combined-8x4 | 18.237299 | 41.875810 | 1.326925 | 0.912780 | 18.411477 | 37.054707 | 1107564 |
+
+Generation sums first launch to last return per case, including process
+loading and capture, or times fixed bit construction. Sum eval adds
+prompt and evaluation diagnostics across children. Check times host
+scoring, deduplication, plan checks, recovery and replay. First measures
+time from arm start through the first direct replay. Wall includes
+worker shutdown. These intervals overlap. Standalone cost adds 18.193 s
+for shared Lean setup and cleanup plus 0.450 s model preflight for
+model arms. Peak is the largest observed sum of child RSS at complete
+polls targeting 10 ms. Shared pages count per mapping, peaks can be
+missed and parent and Lean memory are excluded.
+
+The study command exited zero. Recomputed distinct bits, exact hits,
+direct cases, recovery, token charges, trace disagreement and standalone
+costs from all 18 JSON lines. Checked the schedules, pins, timing fields,
+worker bounds and replay totals. `python3 -B ai-harness/test_parallel.py`
+passed 11 tests including framing, wrong seed and temperature, queue
+limits, replay counts, timeout cleanup and concurrent RSS. The existing
+`python3 -B ai-harness/smoke.py` passed with 9/9 deterministic held-out
+predictions and 13 rolling controls.
+
+These synthetic inputs were held out of original prompt development and
+reused here. No fresh program or target holdout, external workload
+score, general speed estimate or new proof. Lean covers only existing
+restricted semantics. Host checks, model and timings are empirical.
+Independent supervisor verification is pending.
+
+**Next for Research.** The published stride-aware Max8 report describes
+certified state and serial fallback. Please identify the exact theorem
+and eligibility conditions a bounded data-only selector can use to
+choose a fixed signed tree or serial scan on a complete eight-value
+window, including ties, i32 extremes and invalid starts. Supply a proof
+if that interface is missing. Max8 dispatch remains unsupported here.
+No sibling checkout or theorem availability is assumed.
+
+## Earlier fixed sampling sweep
+
+2026-12-16 · [llama.cpp completion](https://github.com/ggml-org/llama.cpp/blob/master/tools/completion/README.md)
+separates generation and batch threads. [CPython wait](https://docs.python.org/3.14/library/concurrent.futures.html#concurrent.futures.wait)
+supports completion-driven checking. [Linux proc](https://docs.kernel.org/filesystems/proc.html)
+documents approximate resident pages. Keep one thread per child,
+per-child deadlines and simultaneous RSS sampling.
 
 ```sh
 python3 -B ai-harness/parallel.py --workers 1 2 4 --samples 8 16 32
 ```
 
-Output is one `sloprove-bench-v1` JSON line per arm on
-`rv64-binary-held-out-v1`. No external input or generated code.
-Each queue covers one case, in the existing order. The trace uses
-scheduled positions, with `?` for malformed, `t` for timeout and `p`
-for other process errors. Launch a fresh offline process per attempt.
-Pin CPU affinity to four, context 512, seed 42, temperature zero,
-baseline prompt, no grammar and at most two sampled tokens. Keep
-15 seconds through pipe EOF and exit, 65 stdout and 655360 stderr
-bytes per process. No retries. Keep the original two-thread, one-draw
-reference separate from the one-thread comparison.
-
-Generate Lean decisions and signed block outputs once before any arm.
-Check each distinct (case, bit) against the exact smoke prediction
-target. A zero on a replace case misses the target even though the pair
-is available as a safe fallback. Count a direct success once after
-plan validation and replay. Recover once per missed executable case
-after the queue drains. A refusal earns prediction credit for zero
-and never dispatches. Report correctness for final checked outcomes.
-No model credit for fallback, repeats or refusal. Charge all input and
-sampled tokens to direct successes. Unknown counts propagate as null.
-
-The first launch exposed a queue guard that excluded two-choice
-enumeration. Corrected it before running the matrix. The full command
-above exited zero. Checked all 12 JSON lines against the scheduled
-inputs, token counts, worker limits and replay totals, then compared
-the matrix fields in coverage with the emitted measurements.
-`python3 -B ai-harness/test_parallel.py` passed eight tests including
-real timeout and overflow cleanup, simultaneous RSS accounting, invalid
-budgets, duplicate suppression and zero refusal dispatch. Both existing
-smoke commands below passed under four-CPU affinity. Held-out scores
-remained 9/9 deterministic, 1/9 baseline and 3/9 concise. Both paired
-rolling groups passed 13 controls. The original smoke launcher, model
-digest, default capture limits and Lean sources are unchanged.
+The previous 1512-call matrix repeated seed 42 at temperature zero
+without grammar. Every draw gave `000011110` across the nine cases.
+Only the refusal was correct. All arms needed eight fallbacks and
+84 steps. No malformed outputs, timeouts, process errors or worker
+differences. The matrix used 97440 input and 3024 sampled tokens.
+Eight-draw generation took 59.304 s serial and 16.669 s with four
+workers. Enumeration covered all eight cases in 17.277 s with setup
+against 34.434 s for the fastest matrix arm. Full timings remain in
+[coverage](coverage.json). The 12 reports, eight original comparison
+tests and both smoke commands passed in that run.
 
 ## Earlier rolling recovery with equal counts
 

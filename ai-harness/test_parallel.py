@@ -49,7 +49,7 @@ class Comparison(unittest.TestCase):
         self.assertEqual(COMMAND[2::2], ["2", "2"])
 
     def test_refusal_and_fallback_earn_no_yield(self):
-        def wrong(pool, command, threads, case, size, children):
+        def wrong(pool, command, threads, case, size, children, sampling):
             bit = int(DECISIONS[case] == "keep")
             for i in reversed(range(size)):
                 yield i, bench.Proposal(bit, 9, 2)
@@ -66,7 +66,7 @@ class Comparison(unittest.TestCase):
         self.assertIsNone(result["tokens_per_unique_valid"])
 
     def test_distinct_and_failures(self):
-        def mixed(pool, command, threads, case, size, children):
+        def mixed(pool, command, threads, case, size, children, sampling):
             for i in reversed(range(size)):
                 yield i, [bench.Proposal(0), bench.Proposal(1), bench.Proposal(1),
                           bench.Proposal(None, None, None, None, "timeout"),
@@ -108,11 +108,77 @@ class Comparison(unittest.TestCase):
 
     def test_cli_limits(self):
         for args in (["--workers", "32"], ["--samples", "8", "8"],
-                     ["--samples", "64"], ["--workers", "4", "1"]):
+                     ["--samples", "64"], ["--workers", "4", "1"],
+                     ["--sampling-study", "--samples", "16"],
+                     ["--sampling-study", "--samples", "8", "32"]):
             with patch.object(sys, "argv", ["parallel.py", *args]), redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as error:
                     bench.options()
                 self.assertEqual(error.exception.code, 2)
+
+    def test_study_limits(self):
+        for flags, expected in (([], (8, 16, 32)), (["--sampling-study"], (8,))):
+            with patch.object(sys, "argv", ["parallel.py", *flags]):
+                self.assertEqual(bench.options().samples, expected)
+        for threads, size in ((1, 16), (2, 8)):
+            with self.assertRaises(RuntimeError):
+                bench.trial("model", DECISIONS, BLOCKS, command=COMMAND,
+                            size=size, threads=threads, sampling=bench.STUDY[0])
+
+    def test_study_framing_and_diagnostics(self):
+        log = b"sampler seed: 43\ntemp = 0.800\nfound an EOG token\n"
+        grammar = bench.STUDY[-1]
+        self.assertEqual(bench.study_digit(b"1" + bench.END, log, grammar, 1), 1)
+        for raw in (b"1", b"1" + bench.END[:-1], b"1" + bench.END * 2, b"1" + bench.END + b" ",
+                    b" 1" + bench.END, b"10" + bench.END, bench.END):
+            self.assertIsNone(bench.study_digit(raw, log, grammar, 1))
+        no_eog = log.split(b"found")[0]
+        self.assertIsNone(bench.study_digit(b"1" + bench.END, no_eog, grammar, 1))
+        self.assertEqual(bench.study_digit(b" 0\n", no_eog, bench.STUDY[-2], 1), 0)
+        for invalid in (b"", log * 2, log.replace(b"43", b"44"), log.replace(b"0.800", b"0.000")):
+            with self.assertRaises(RuntimeError):
+                bench.study_digit(b"1" + bench.END, invalid, grammar, 1)
+
+    def test_study_schedules_and_replays(self):
+        command = COMMAND + ["--seed", "42", "--temp", "0"]
+        cases = [bench.prompt("baseline", *case) for case in bench.HELD_OUT]
+        for arm, (name, constrained, temp, diverse) in zip(bench.STUDY, (
+                ("control", False, "0", False), ("grammar", True, "0", False),
+                ("temperature", False, "0.8", False), ("seeds", False, "0.8", True),
+                ("combined", True, "0.8", True)), strict=True):
+            self.assertEqual(arm.name, name)
+            seeds = tuple(range(42, 50)) if diverse else (42,) * 8
+            self.assertEqual(arm.seeds, seeds)
+
+            def sampled(argv, timeout, **kwargs):
+                seed = int(argv[argv.index("--seed") + 1])
+                flags = ["--grammar", "root ::= [01]"] if constrained else []
+                self.assertEqual(argv, [*COMMAND[:2], "1", "-tb", "1", "--seed", str(seed),
+                                        "--temp", temp, *flags, "-n", "2", "-p", argv[-1]])
+                logged = seed if temp != "0" else 4294967295
+                log = LOG + f"sampler seed: {logged}\ntemp = {float(temp):.3f}\n".encode()
+                bit = str(seed % 2).encode()
+                if constrained:
+                    return bit + bench.END, log + b"found an EOG token\n"
+                return bit, log
+
+            for workers in bench.WORKERS:
+                with patch.object(bench, "capture", side_effect=sampled) as capture, patch.object(
+                        bench, "checked_replay", wraps=bench.checked_replay) as replay:
+                    result = bench.trial(name, DECISIONS, BLOCKS, command=command, workers=workers,
+                                         size=8, sampling=arm)
+                self.assertEqual(Counter((a[-1], int(a[a.index("--seed") + 1]))
+                                         for call in capture.call_args_list for a in [call.args[0]]),
+                                 Counter((case, seed) for case in cases for seed in seeds))
+                self.assertEqual(result["outputs_by_case"], ["01010101" if diverse else "00000000"] * 9)
+                self.assertEqual(result["distinct_case_bits"], 18 if diverse else 9)
+                self.assertEqual(result["unique_valid"], 8 if diverse else 4)
+                self.assertEqual(result["fallback_cases"], 0 if diverse else 4)
+                self.assertEqual(result["tokens_per_unique_valid"], 99 if diverse else 198)
+                self.assertEqual(Counter(call.args for call in []) if False else
+                                 Counter(call.args[:2] for call in replay.call_args_list),
+                                 {(1, "replace"): 4, (0, "keep"): 4})
+        self.assertEqual(command, COMMAND + ["--seed", "42", "--temp", "0"])
 
     def test_rss_uses_concurrent_sum(self):
         children = bench.Children()

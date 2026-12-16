@@ -13,7 +13,7 @@ from threading import Lock, get_ident
 from time import perf_counter_ns as now
 
 from oracle import HELD_OUT, STREAM, check, lean_fixture, oracle
-from proposer import (MODEL_SHA256, TIMEOUT, capture, deterministic, digit, envelope,
+from proposer import (END, MODEL_SHA256, TIMEOUT, capture, deterministic, digit, envelope,
                       local_command, prompt, token_counts)
 from smoke import read_plan, replay
 
@@ -21,6 +21,26 @@ WORKERS = (1, 2, 4)
 SAMPLES = (8, 16, 32)
 POLL_MS = 10
 PAGE_KIB = os.sysconf("SC_PAGE_SIZE") // 1024
+BINARY = "root ::= [01]"
+REPEAT = (42,) * 8
+VARY = tuple(range(42, 50))
+
+
+@dataclass(frozen=True)
+class Sampling:
+    name: str
+    grammar: str | None
+    temperature: float
+    seeds: tuple[int, ...]
+
+
+STUDY = (
+    Sampling("control", None, 0, REPEAT),
+    Sampling("grammar", BINARY, 0, REPEAT),
+    Sampling("temperature", None, 0.8, REPEAT),
+    Sampling("seeds", None, 0.8, VARY),
+    Sampling("combined", BINARY, 0.8, VARY),
+)
 
 
 class Children:
@@ -74,8 +94,30 @@ def evaluation_us(log):
     return None
 
 
-def generate(command, threads, case, children):
-    argv = [*command, "-n", "2", "-p", prompt("baseline", *case)]
+def study_digit(raw, log, sampling, index):
+    # Greedy decoding on this build reports UINT32_MAX even with --seed 42.
+    seed = sampling.seeds[index] if sampling.temperature else 4294967295
+    check(re.findall(rb"sampler seed: (\d+)\s*$", log, re.M) == [str(seed).encode()]
+          and re.findall(rb"\btemp = ([0-9.]+)\s*$", log, re.M)
+          == [f"{sampling.temperature:.3f}".encode()], "unexpected sampling configuration")
+    # Only unwrap the complete pinned CLI trailer on a logged end of generation.
+    if b"found an EOG token" in log:
+        if not raw.endswith(END):
+            return None
+        raw = raw[:-len(END)]
+    if sampling.grammar and raw not in (b"0", b"1"):
+        return None
+    return digit(raw)
+
+
+def generate(command, threads, case, children, sampling=None, index=0):
+    argv = command.copy()
+    if sampling:
+        argv[argv.index("--seed") + 1] = str(sampling.seeds[index])
+        argv[argv.index("--temp") + 1] = str(sampling.temperature)
+        if sampling.grammar:
+            argv.extend(["--grammar", sampling.grammar])
+    argv.extend(["-n", "2", "-p", prompt("baseline", *case)])
     start = now()
     try:
         raw, log = capture(argv, TIMEOUT, threads=threads, started=children.started)
@@ -88,11 +130,13 @@ def generate(command, threads, case, children):
     end = now()
     expected = f"system_info: n_threads = {threads} (n_threads_batch = {threads})".encode()
     check(expected in log, "unexpected completion thread configuration")
-    return Proposal(digit(raw), *token_counts(log), evaluation_us(log), "", start, end)
+    bit = study_digit(raw, log, sampling, index) if sampling else digit(raw)
+    return Proposal(bit, *token_counts(log), evaluation_us(log), "", start, end)
 
 
-def batch(pool, command, threads, case, size, children):
-    pending = {pool.submit(generate, command, threads, case, children): i for i in range(size)}
+def batch(pool, command, threads, case, size, children, sampling=None):
+    pending = {pool.submit(generate, command, threads, case, children, sampling, i): i
+               for i in range(size)}
     while pending:
         done, _ = wait(pending, timeout=POLL_MS / 1000, return_when=FIRST_COMPLETED)
         children.sample()
@@ -112,9 +156,13 @@ def total(values):
     return None if None in values else sum(values)
 
 
-def trial(style, decisions, blocks, *, command=None, workers=1, size=1, threads=1):
+def trial(style, decisions, blocks, *, command=None, workers=1, size=1, threads=1,
+          sampling=None):
     check(workers in WORKERS and workers * threads <= 4, "invalid worker budget")
     model = command is not None
+    if sampling is not None:
+        check(model and sampling in STUDY and size == len(sampling.seeds) and threads == 1,
+              "invalid sampling study")
     if model:
         check(size in (1, *SAMPLES), "invalid queue size")
         command = command.copy()
@@ -132,7 +180,7 @@ def trial(style, decisions, blocks, *, command=None, workers=1, size=1, threads=
         for case in HELD_OUT:
             before = now()
             if model:
-                offers = batch(pool, command, threads, case, size, children)
+                offers = batch(pool, command, threads, case, size, children, sampling)
             else:
                 bits = (deterministic(*case),) if style == "deterministic" else (0, 1)
                 offers = list(enumerate(Proposal(bit) for bit in bits))
@@ -204,8 +252,14 @@ def trial(style, decisions, blocks, *, command=None, workers=1, size=1, threads=
 def options():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--workers", type=int, choices=WORKERS, nargs="+", default=WORKERS)
-    parser.add_argument("--samples", type=int, choices=SAMPLES, nargs="+", default=SAMPLES)
+    parser.add_argument("--samples", type=int, choices=SAMPLES, nargs="+")
+    parser.add_argument("--sampling-study", action="store_true",
+                        help="compare five fixed grammar and seed schedules, eight draws per case")
     args = parser.parse_args()
+    if args.samples is None:
+        args.samples = (8,) if args.sampling_study else SAMPLES
+    if args.sampling_study and tuple(args.samples) != (8,):
+        parser.error("sampling study requires eight draws per case")
     for values in (args.workers, args.samples):
         if list(values) != sorted(set(values)):
             parser.error("use each level once in increasing order")
@@ -237,18 +291,23 @@ def main():
     reference = {}
     failures = 0
 
-    def emit(style, size, workers=1, threads=1, model=False):
+    def emit(style, size, workers=1, threads=1, model=False, sampling=None):
         nonlocal failures
         metrics = trial(style, decisions, blocks, command=command if model else None,
-                        workers=workers, size=size, threads=threads)
+                        workers=workers, size=size, threads=threads, sampling=sampling)
         config = dict(target, attempts_per_case=size)
         if model:
             config.update(model_sha256=MODEL_SHA256, completion="017c3a7", prompt="baseline",
                           workers=workers, threads=threads, batch_threads=threads,
-                          seed=42, temperature=0, limit=2, deadline_s=TIMEOUT,
+                          limit=2, deadline_s=TIMEOUT,
                           model_preflight_ns=ready - start)
+            if sampling:
+                config.update(sampling=sampling.name, seeds_per_case=sampling.seeds,
+                              grammar=sampling.grammar, temperature=sampling.temperature)
+            else:
+                config.update(seed=42, temperature=0)
             trace = metrics["outputs_by_case"]
-            base = reference.setdefault(size, trace)
+            base = reference.setdefault((sampling, size), trace)
             metrics["differences_from_first_worker_level"] = sum(
                 a != b for x, y in zip(trace, base) for a, b in zip(x, y))
         metrics["standalone_ns"] = metrics["wall_ns"] + setup - (start if model else ready)
@@ -262,9 +321,11 @@ def main():
     emit("deterministic", 1)
     emit("enumeration", 2)
     emit("pinned-serial", 1, threads=2, model=True)
-    for size in args.samples:
-        for workers in args.workers:
-            emit(f"baseline-{size}x{workers}", size, workers, model=True)
+    for sampling in STUDY if args.sampling_study else (None,):
+        name = sampling.name if sampling else "baseline"
+        for size in args.samples:
+            for workers in args.workers:
+                emit(f"{name}-{size}x{workers}", size, workers, model=True, sampling=sampling)
     if failures:
         raise SystemExit("incomplete comparison, local inference failed")
 
