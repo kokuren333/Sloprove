@@ -13,7 +13,7 @@ import zlib
 
 import bridge
 import export
-from bench import replay, stockfish
+from bench import replay, stockfish, supertuxkart
 from rv64 import boot
 from rv64 import compare as rv
 from rv64 import footprint
@@ -1821,6 +1821,107 @@ class ReplayChecks(unittest.TestCase):
             self.assertEqual(result["status"], status)
             self.assertIs(result["correct"], correct)
             self.assertEqual(result["metrics"], {})
+        run = subprocess.run([*cmd, "--run"], input=self.raw, capture_output=True, timeout=10)
+        self.assertEqual((run.returncode, run.stdout), (2, b""))
+
+
+class SuperTuxKartChecks(unittest.TestCase):
+    def setUp(self):
+        self.raw = Path(supertuxkart.__file__).with_name("supertuxkart-synthetic.json").read_bytes()
+        self.doc = json.loads(self.raw)
+        self.lines = self.doc["cpu_0"]
+
+    def checked(self, data, status="failed"):
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+        result = supertuxkart.check(raw)
+        self.assertEqual(result["schema"], "sloprove-bench-v1")
+        self.assertEqual(result["workload"], "supertuxkart-frames-v1")
+        self.assertEqual(result["variant"], "reference")
+        self.assertEqual(result["status"], status)
+        self.assertIsNone(result["correct"])
+        self.assertEqual(result["metrics"], {})
+        self.assertIs(result["comparable"], False)
+        if status != "fixture":
+            self.assertNotIn("diagnostics", result)
+        return result
+
+    def profile(self, durations, slow):
+        lines = self.lines[:2] + [f"{us}, 0," for us in durations]
+        totals = [self.doc["perf_totals"][0], f"{len(durations)}, {sum(durations) // 1000},"]
+        return dict(self.doc, cpu_0=lines, perf_totals=totals, perf_slow=f"60, {slow},")
+
+    def test_public_sample(self):
+        expected = dict(frames=100, total_ms=1701, slow_at_60_fps=2, p99_us=33000, max_us=100000)
+        result = self.checked(self.raw, "fixture")
+        self.assertEqual(result["source"], "synthetic")
+        self.assertEqual(result["diagnostics"], expected)
+        self.lines[2:] = reversed(self.lines[2:])
+        self.assertEqual(self.checked(self.doc, "fixture"), result)
+
+    def test_empirical_coverage_and_rounding(self):
+        for n in (1, 2, 98, 99, 100, 101, 199, 200, 201):
+            values = list(range(n, 0, -1))
+            p99 = self.checked(self.profile(values, 0), "fixture")["diagnostics"]["p99_us"]
+            self.assertIn(p99, values)
+            self.assertLess(100 * sum(x < p99 for x in values), 99 * n)
+            self.assertGreaterEqual(100 * sum(x <= p99 for x in values), 99 * n)
+        doc = self.profile([16666, 16667, 999], 1)
+        self.assertEqual(self.checked(doc, "fixture")["diagnostics"]["total_ms"], 34)
+        self.checked(dict(doc, perf_slow="60, 2,"))
+
+    def test_independent_report_checks(self):
+        header, row = self.doc["perf_totals"]
+        for totals in ([], [header], [header, row, row], [header, "99, 1701,"],
+                       [header, "100, 1700,"], [header, "100, 1701"], ["", row]):
+            self.checked(dict(self.doc, perf_totals=totals))
+        for bad in ("30, 2,", "60, 02,", "60, 2, 0,", None):
+            self.checked(dict(self.doc, perf_slow=bad))
+        # Same frame count and total, but a third slow frame.
+        self.lines[2:4] = ["17000, 1000,", "15000, 1001,"]
+        self.assertEqual(self.checked(self.doc)["reason"], "invalid slow frame count")
+        # Even all three aggregates cannot bind the tail distribution.
+        self.lines[-2:] = ["32000, 2000,", "101000, 3000,"]
+        self.lines[2:4] = ["16000, 1000,", "16000, 1001,"]
+        self.assertEqual(self.checked(self.doc, "fixture")["diagnostics"]["p99_us"], 32000)
+
+    def test_missing_duplicate_and_malformed_rows(self):
+        for i in range(len(self.lines)):
+            self.checked(dict(self.doc, cpu_0=self.lines[:i] + self.lines[i + 1:]))
+            self.checked(dict(self.doc, cpu_0=self.lines[:i + 1] + self.lines[i:]))
+        self.checked(self.profile([], 0))
+        for bad in (None, ["0, 0,"], [self.lines[0].replace("Main loop", "GPU")] + self.lines[1:]):
+            self.checked(dict(self.doc, cpu_0=bad))
+        for bad in ("0, 0,", "-1, 0,", "016000, 0,", "１６０００, 0,", "16000, 0,\n",
+                    "16000, 16001,", "16000,", "16000, 1, 2,", "16000.0, 0,", 16000, None):
+            self.lines[2] = bad
+            self.checked(self.doc)
+
+    def test_bounds_and_identity(self):
+        for field in self.doc:
+            self.checked({k: v for k, v in self.doc.items() if k != field})
+        for key, value in (("source", "recorded"), ("source", "unavailable"), ("metrics", {}),
+                           ("engine", "SuperTuxKart 1.4"), ("replay", "unknown"),
+                           ("exit_code", 1), ("exit_code", False), ("exit_code", 0.0)):
+            self.checked(dict(self.doc, **{key: value}))
+        self.checked(self.profile([2**31 - 1], 1), "fixture")
+        self.checked(self.profile([2**31], 1))
+        self.checked(self.profile([2**31 - 1, 1], 1))
+        self.checked(self.profile([1] * 59998, 0), "fixture")
+        self.checked(self.profile([1] * 59999, 0))
+        for raw in (b"", b"[]", b"\xff", b"[" * 2000 + b"]" * 2000, self.raw + b"{}",
+                    b'{"source":"synthetic",' + self.raw[1:]):
+            self.checked(raw)
+
+    def test_cli(self):
+        full = self.raw.ljust(1048576)
+        cmd = [sys.executable, "-B", supertuxkart.__file__]
+        for raw, code, status in (
+                (full, 0, "fixture"), (b'{"source":"unavailable"}', 0, "skipped"),
+                (json.dumps(dict(self.doc, cpu_0=self.lines[:-1])).encode(), 2, "failed"),
+                (full + b" ", 2, "failed"), (b"", 2, "failed")):
+            run = subprocess.run(cmd, input=raw, capture_output=True, timeout=10)
+            self.assertEqual((run.returncode, run.stderr), (code, b""))
+            self.assertEqual(json.loads(run.stdout), self.checked(raw, status))
         run = subprocess.run([*cmd, "--run"], input=self.raw, capture_output=True, timeout=10)
         self.assertEqual((run.returncode, run.stdout), (2, b""))
 

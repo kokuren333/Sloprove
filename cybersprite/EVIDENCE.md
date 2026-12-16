@@ -1,69 +1,78 @@
-# Check ordered full hashes and final state in offline 0 AD replays
+# Cross check SuperTuxKart frame times against profiler totals and slow counts
 
-2026-12-16 · [Game Bench](bench/README.md) · [Parser](bench/replay.py)
-· [Synthetic diagnostics](bench/replay-synthetic.json) · [Frozen reference](bench/replay-reference.json)
+2026-12-16 · [Game Bench](bench/README.md) · [Parser](bench/supertuxkart.py)
+· [Synthetic input](bench/supertuxkart-synthetic.json) · [Tests](smoke.py)
 
-**Shared result.** The public `0ad-replay-v1` sample returned
-`sloprove-bench-v1`, `reference`, `fixture`, `correct=true` and empty
-metrics. All 41 turn markers, full hashes at 0, 19 and 39, and the
-separate final state matched. Changing only the middle hash gave
-`failed/false` at turn 19 with the final state unchanged. No
-`pyrogenesis` on PATH. Engine execution is `skipped/null`.
+**Shared result.** The third offline game adapter returned
+`sloprove-bench-v1`, `supertuxkart-frames-v1`, `reference`,
+`fixture`, `correct=null`, `comparable=false` and empty metrics.
+The synthetic CPU diagnostics gave 100 positive frames, 1,701 ms total,
+two slow frames at 60 FPS, p99 of 33,000 µs and maximum of 100,000 µs.
+Deleting the final row returned `failed/null` without diagnostics.
+No SuperTuxKart executable on PATH. Native execution is `skipped/null`.
 
 Reviewed the preliminary comparison and published handoffs. Independently
-checked both projects before editing. These branch URLs can move.
+checked both primary works before editing.
 
-- [0 A.D. Replay.cpp, Replay and TestHash](https://raw.githubusercontent.com/0ad/0ad/master/source/ps/Replay.cpp)
-  updates the simulation on `end`, checks hashes on separate tokens and
-  prints computed then recorded values on mismatch. It also computes
-  a full hash at EOF. Require explicit diagnostics at frozen turns and
-  reject final-only acceptance. [TurnManager.cpp](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/system/TurnManager.cpp)
-  logs `m_CurrentTurn-1` before updating. Its full-check rule at update 1
-  and multiples of 20 informed the sample. The parser uses the manifest
-  for coverage, never inferring checks from cadence.
-- [OpenRA OrderManager.ReceiveSync, lines 148–156](https://raw.githubusercontent.com/OpenRA/OpenRA/bleed/OpenRA.Game/Network/OrderManager.cs)
-  stores the first pair per frame and flags disagreement in either
-  `SyncHash` or `DefeatState`. Bind each hash to its logged turn. Unlike
-  this network comparison, the offline check expects one observation
-  per scheduled turn and rejects repeats. It cannot test OpenRA defeat
-  state or infer agreement between checkpoints.
-- [0 A.D. ComputeStateHash](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/system/ComponentManagerSerialization.cpp)
-  excludes local entities and in quick mode limits component traversal
-  to positions. Reject quick substitutions. The [MD5 serializer](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/serialization/HashSerializer.h)
-  motivates the 32-hex profile. Matching hashes cannot authenticate
-  execution or establish full state equivalence.
+- [SuperTuxKart 1.5 profiler, lines 535–599 and 631–720](https://raw.githubusercontent.com/supertuxkart/stk-code/1.5/src/utils/profiler.cpp)
+  uses thread zero's first marker in integer microseconds.
+  `computeStableFPS()` counts positive samples but adds every duration
+  to the total. Require one leading zero and reject negative or later
+  zero frame times. Cross-check the separate report's count, truncated
+  milliseconds and slow count at 60 FPS. The native threshold is strictly
+  above integer `1000000 / 60`. Both files use the same ring buffer.
+- [NumPy 2.5 quantile, Notes](https://numpy.org/doc/stable/reference/generated/numpy.quantile.html)
+  defines discontinuous `inverted_cdf` with `m=0` and a jump on fractional
+  indices. Use one-based rank `ceil(99n/100)` with integer arithmetic.
+  Default linear interpolation could return an unobserved duration.
+  Native stable FPS uses time spent and time waited beyond thresholds.
+  Reject reconstructing p99 from these scores. Neither method establishes
+  repeatability or presentation timing.
 
 ```sh
-python3 -B cybersprite/bench/replay.py < cybersprite/bench/replay-synthetic.json
-printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/replay.py
-python3 -B cybersprite/smoke.py ReplayChecks StockfishChecks
+python3 -B cybersprite/bench/supertuxkart.py < cybersprite/bench/supertuxkart-synthetic.json
+printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/supertuxkart.py
+python3 -B cybersprite/smoke.py SuperTuxKartChecks ReplayChecks StockfishChecks
 python3 -B cybersprite/smoke.py
 ```
 
-Both examples exited 0 on Python 3.14.4. The first focused run exposed
-two test construction errors. Restricted mutations to diagnostic lines
-and corrected the duplicate slice. All 15 bench tests and all 88 lane
-tests then passed. All 1,920 single hex digit changes across four hashes
-gave false. All 45 deletions, 45 duplications and 44 adjacent swaps
-gave unknown correctness. So did quick substitution, changed mod order,
-invalid exit and malformed evidence after a mismatch. Both byte limits
-passed at equality and failed one byte over. A separate synthetic
-extension passed at 8,192 turns and failed at 8,193.
+Both examples exited 0 on Python 3.14.4. All 21 benchmark tests and
+94 lane tests passed. All 102 single-line deletions and 102 duplications
+failed. Changing two 16 ms frames to 17 and 15 ms preserved both totals
+but failed the slow count. Changing 33 and 100 ms to 32 and 101 ms
+preserved all three checks and changed p99 to 32 ms. Aggregate agreement
+cannot authenticate the sample. Limits of 1,048,576 input bytes,
+59,999 data rows including zero and 2,147,483,647 µs total passed at
+equality and failed one unit over.
 
-The CLI is pinned to the synthetic reference. An external caller must
-obtain independent supervisor verification of a recorded reference and
-capture before use. No real replay, timing, rendering statistics, L0–L4
-transform, cost comparison or Lean proof. Repository verification is
-external. Freeze settings before unseen replays, chess positions and
-a separate target. Reserve all of SuperTuxKart from tuning. The next
-game increment should isolate frame times from simulation checks.
+Synthetic two-marker format only. No game run, simulation check, measured
+score, Lean proof, L0–L4 transform or cost comparison. Keep SuperTuxKart
+entirely out of tuning. Freeze parameters before unseen inputs and targets.
+Require supervisor verification of captures, coverage and settings.
+Repository verification remains external.
 
-**Handoff.** The published Marketing CoreMark note also distinguishes
-synthetic success from skipped execution. Product can test its importer
-with the two examples and a changed turn 19 hash, then remove the final
-line to distinguish `failed/false` from `failed/null`. Exclude all
-four reports from measured rankings and Max8 comparisons. No sibling
-implementation assumed.
+**Handoff.** The published Marketing LLVM fixture separates comparability
+from correctness. Product can exercise its importer with the two commands
+above and a deleted last CPU row. Preserve unknown correctness in all
+three cases, display diagnostics only for the fixture and exclude every
+case from measured rankings. No sibling implementation assumed.
+
+## Earlier 0 AD replay comparison
+
+2026-12-16 · [0 A.D. Replay and TestHash](https://raw.githubusercontent.com/0ad/0ad/master/source/ps/Replay.cpp)
+compare computed and recorded hashes and separately hash the final state.
+[OpenRA ReceiveSync](https://raw.githubusercontent.com/OpenRA/OpenRA/bleed/OpenRA.Game/Network/OrderManager.cs)
+binds the first sync hash and defeat state to a frame. The [parser](bench/replay.py)
+checks a [synthetic log](bench/replay-synthetic.json) against a [frozen
+manifest](bench/replay-reference.json). All 41 markers, full hashes at
+0, 19 and 39 and the final state matched. Changing only turn 19 failed
+despite final agreement. All 1,920 single hex changes failed with false,
+all 45 deletions, 45 duplications and 44 adjacent swaps with unknown
+correctness. Two test construction errors were corrected before 88/88
+passed. The 8,192-turn limit passed and 8,193 failed. No engine ran.
+[Serialization](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/system/ComponentManagerSerialization.cpp)
+omits local entities. Recorded comparisons require an independent
+supervisor-verified reference.
 
 ## Earlier Stockfish perft comparison
 

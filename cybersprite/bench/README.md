@@ -1,5 +1,68 @@
 # OSS Game Bench
 
+## Check the SuperTuxKart 1.5 frame sample
+
+Run from the repository root with Python 3 and its standard library.
+The [adapter](supertuxkart.py) reads a [synthetic profile](supertuxkart-synthetic.json)
+or an explicit skip record. It never launches a game.
+
+```sh
+python3 -B cybersprite/bench/supertuxkart.py < cybersprite/bench/supertuxkart-synthetic.json
+printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/supertuxkart.py
+```
+
+The first command returns `fixture` with 100 positive frames, 1,701 ms
+total, 2 slow frames at 60 FPS, p99 of 33,000 µs and maximum of 100,000 µs
+in `diagnostics`. The second returns `skipped`. Both exit 0. Invalid
+records exit 2 with `failed` and no statistics. Every report uses
+`sloprove-bench-v1`, workload `supertuxkart-frames-v1`, variant
+`reference`, `correct=null`, `comparable=false` and `metrics={}`.
+These CPU timings say nothing about simulation correctness.
+
+### Synthetic input and limits
+
+Pass no arguments. Supply one UTF-8 JSON object on stdin up to 1,048,576
+bytes including whitespace. The reader stops at one extra byte. Match the
+sample's keys, types, version, replay name, punctuation and spacing exactly.
+Duplicate or extra keys, nonzero exit codes and recorded inputs fail.
+The fixture models selected fields of the [1.5 profiler CSV files](https://raw.githubusercontent.com/supertuxkart/stk-code/1.5/src/utils/profiler.cpp).
+The marker order and values are invented. This restricted format does
+not accept arbitrary CSV files.
+
+- `cpu_0` holds a header and 2–59,999 rows of two canonical unsigned
+  decimal microsecond durations. Omit line terminators and trailing
+  spaces. The first marker covers the frame. The second may not exceed
+  it and contributes nothing to the sum. Require one initial zero row
+  followed by positive frame durations. Reject durations or totals
+  above 2,147,483,647 µs.
+- `perf_totals` holds the separate report's header and totals line.
+  Check the positive count and truncate the sum to whole milliseconds
+  once. `perf_slow` holds the first two fields through the second comma
+  of the report's 60 FPS row. Count durations strictly above 16,666 µs.
+- Only after all checks pass, sort the positive durations and take
+  ascending rank `ceil(99 × n / 100)` starting at one. This
+  [inverse empirical CDF](https://numpy.org/doc/stable/reference/generated/numpy.quantile.html)
+  uses no interpolation. For fewer than 100 frames p99 equals the maximum.
+
+### External prerequisites and provenance
+
+An external run needs a separate graphical SuperTuxKart 1.5 installation,
+matching assets including `benchmark_black_forest.replay`, a supported
+graphics driver and writable configuration storage. The [1.5 benchmark
+mode](https://raw.githubusercontent.com/supertuxkart/stk-code/1.5/src/main.cpp)
+saves reports and exits. The [profiler source](https://raw.githubusercontent.com/supertuxkart/stk-code/1.5/src/utils/profiler.cpp)
+carries GPL v3 or later. [Artwork licensing](https://www.supertuxkart.net/Licensing)
+varies by component. Check the separate asset and replay notices. No
+engine, assets, native capture or replay content is bundled.
+
+Keep this entire game out of tuning. Before any held-out run, freeze the
+build, replay and asset digests, target, driver, graphics settings, frame
+cap, repetition policy and reporting rules. Supervisor verification must
+check completion, lack of buffer wrap and common origin of both files.
+Their aggregates cannot establish completeness or identify a unique
+frame distribution. CPU markers do not measure display presentation.
+No native score, L0–L4 transformation or cost comparison is supported.
+
 ## Check the 0 A.D. nonvisual replay sample
 
 Run these offline examples from the repository root with Python 3
