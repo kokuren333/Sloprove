@@ -162,6 +162,7 @@ function runLiveTransport(scenario) {
             pressed = undefined;
             if (requested === 'btnL' && x === 0) {
               if (scenario === 'wrong-left') emit('btnBoth');
+              else if (scenario === 'unknown') emit('unknown');
               else if (scenario === 'multiple') { emit('btnL'); emit('btnL'); }
               else if (scenario === 'untrusted') emit('btnL', false);
               else if (!['missing', 'stale'].includes(scenario)) emit(requested);
@@ -205,6 +206,7 @@ for (const [scenario, error, passed] of [
   ['missing', /Error: btnL: no trusted click observed/, 0],
   ['stale', /Error: btnL: no trusted click observed/, 0],
   ['untrusted', /Error: btnL: no trusted click observed/, 0],
+  ['unknown', /Error: btnL: .*unknown button/, 0],
   ['multiple', /Error: btnL: .*2/, 0],
 ]) {
   test(`actual CLI rejects ${scenario} click evidence despite correct displayed position`, () => {
