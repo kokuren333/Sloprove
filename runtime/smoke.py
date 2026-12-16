@@ -802,7 +802,9 @@ def test_max8(blocks):
     guest = build_and_boot(blocks, None, "--max8")
     for local, remote in zip(host, guest, strict=True):
         check(all(local.get(k) == remote.get(k) for k in
-                  ("split", "profile", "variant", "inputs", "events", "maxima")),
+                  ("split", "profile", "variant", "inputs", "events", "maxima",
+                   "starts", "initial_stream", "edit", "rightmost", "paths",
+                   "cached_winners", "next_cache")),
               "max8 host and guest disagree")
     print("max8 passed", len(host), "host and", len(guest), "guest records")
     for row in guest:

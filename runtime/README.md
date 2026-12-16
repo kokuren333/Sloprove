@@ -26,10 +26,10 @@ probe, the replay and then the ordinary small kernel through PASS.
 The full smoke suite includes this check. To run only the host checks
 with Clang, use `python3 -B runtime/max8_test.py`.
 
-The combined command writes 78 newline-delimited `sloprove-bench-v1`
+The combined command writes 90 newline-delimited `sloprove-bench-v1`
 objects to stdout after success. Diagnostics go to stderr. Each target
-has three variants. Each variant has one public `profile=shared` fixture
-with five results and six profiles each for `split=public` development
+has three variants. Each variant has three public fixtures and six
+profiles each for `split=public` development
 and `split=heldout-input-v1` evaluation. Group by target, split and
 profile. Only QEMU trace rows have instruction measurements.
 `minus_best_fixed_guest_instructions` subtracts the cheaper whole fixed
@@ -37,7 +37,26 @@ execution from `guest_instructions`. Add
 `checked_replay_guest_instructions` to include a separate traversal with
 the oracle and event counters. See [results and limits](EVIDENCE.md).
 
-Each trace starts at zero and takes 1,024 steps. Mixed runs alternate
+The `shared` fixture returns [8,8,5,9,8]. Both reversal fixtures start
+with twelve i32 minima except for maxima at 4 and 8. Indices and steps
+are zero-based. Apply the edit just before the indicated call.
+
+| Profile | Starts | Edit | Expected rightmost positions |
+| --- | --- | --- | --- |
+| `reverse-repeat` | 0 1 2 1 1 2 3 4 | Step 4 sets position 8 to i32 min | 4 8 8 8 4 4 4 4 |
+| `reverse-overlap` | 0 1 2 1 2 3 4 0 | Step 3 sets position 2 to i32 max | 4 8 8 8 8 8 8 4 |
+
+On reversal rows, `rightmost` gives the fresh oracle positions.
+`cached_winners` is null at each full bypass. `paths` gives each
+observed scan, miss reason or hit. `next_cache` records the causal
+flag after each step and stays false for both fixed strategies.
+Python compares the entire input, output, path, history, flag and
+each active winner and slot against the C record. The UART record
+encodes the twelve extreme values as bits with bit j set for a maximum
+at j. Each boot must fit 8,192 bytes of UART output. All three fixtures
+have empty metrics and stay outside the measurement intervals.
+
+Each comparison trace starts at zero and takes 1,024 steps. Mixed runs alternate
 strides +1 and +8 in blocks of 1, 8, 64 or 512 steps, starting with +1.
 The [frozen split](coverage.json) uses a separate xorshift32 seed per
 profile. Every fifth step that lands on a +1 transition edits a retained

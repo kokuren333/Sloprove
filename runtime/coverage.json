@@ -20,16 +20,35 @@
     "cache_slots": 8,
     "fixture_starts": [0, 1, 3, 11, 12],
     "fixture_maxima": [8, 8, 5, 9, 8],
+    "public_reversals": {
+      "initial_stream": [-2147483648, -2147483648, -2147483648, -2147483648, 2147483647, -2147483648, -2147483648, -2147483648, 2147483647, -2147483648, -2147483648, -2147483648],
+      "cases": [
+        {
+          "profile": "reverse-repeat",
+          "starts": [0, 1, 2, 1, 1, 2, 3, 4],
+          "edit": {"before_step": 4, "index": 8, "value": -2147483648},
+          "rightmost": [4, 8, 8, 8, 4, 4, 4, 4]
+        },
+        {
+          "profile": "reverse-overlap",
+          "starts": [0, 1, 2, 1, 2, 3, 4, 0],
+          "edit": {"before_step": 3, "index": 2, "value": 2147483647},
+          "rightmost": [4, 8, 8, 8, 8, 8, 8, 4]
+        }
+      ]
+    },
     "windows_per_profile": 1025,
     "fixed_strides": [1, 8],
     "alternating_block_lengths": [1, 8, 64, 512],
     "period_samples": 256,
     "cold_boots": 2,
     "qemu_timeout_seconds_per_boot": 12,
+    "uart_limit_bytes_per_boot": 8192,
     "guest_reservation_limit_bytes": 16384,
     "guest_stack_reservation_bytes": 4096,
-    "observed_image_bytes": 9692,
-    "observed_reserved_bytes": 14912,
+    "observed_uart_bytes_per_boot": 6892,
+    "observed_image_bytes": 10652,
+    "observed_reserved_bytes": 15872,
     "stack_depth_bytes": null,
     "held_out": true,
     "holdout": {

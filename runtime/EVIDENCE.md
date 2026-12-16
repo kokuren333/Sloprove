@@ -1,4 +1,65 @@
-# Replay frozen mutable Max8 inputs on host and RV64
+# Check mutable Max8 reversals on host and RV64
+
+2026-12-16. **Shared result.** Reference, cached and causal returned
+[8,8,5,9,8] on public max8-v1. Both targets also matched all 48 steps
+across two new public fixtures and three strategies. Each maximum stayed
+at i32 max. On a backward step both cache strategies detected an edit
+even though the rightmost winner stayed at 8. These are
+`sloprove-bench-v1` fixtures with `correct=true` and empty metrics.
+[Replay and limits](README.md#replay-signed-max8-on-the-host-and-rv64)
+· [Inputs](coverage.json) · [Oracle](max8_test.py)
+
+Reviewed the preliminary comparison and published lane notes. Independently
+checked both primary sources before editing.
+
+- [Bottleneck 1.3.7.post0.dev7 move_argmax](https://bottleneck.readthedocs.io/en/latest/bottleneck.move.html#bottleneck.move.move_argmax)
+  breaks ties to the right and counts zero from the right edge.
+  Compare the absolute position `start + 7 - offset` by maximizing
+  (signed value, absolute index) in Python. Its float64 output and
+  optional NaN handling supply no i32 snapshot check.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  requires exact state after removing the earliest row. A null
+  `minvfunc` result triggers full recomputation. That ordered removal
+  model leaves backward motion and retained writes open. Check both
+  bounds of the absolute intersection, then compare every shared value
+  when the old winner survives. Require replacement on mismatch.
+
+Keep policy v1 and the frozen panels unchanged. Reject maximum-only
+comparison. On `reverse-repeat`, removing the tie at 8 before step 4
+moved the winner from 8 to 4. Fixed cache reported changed. Causal
+bypassed after the reversal and returned cold at step 6. On
+`reverse-overlap`, promoting position 2 before step 3 left the winner
+at 8. Causal paths were full, full, cold, changed, full, cold, hit,
+expired. The last move from 4 to 0 excluded 8 on the right.
+The [C replay](max8_replay.c) scans from the right independently.
+Python checks each input mask, result, path, prior-start register,
+next decision and all active winners and physical slots without hashing.
+
+- `python3 -B runtime/max8_test.py` passed 45 host records. GCC 15.2.0
+  at `-O2 -fsanitize=undefined,bounds -fno-sanitize-recover=all` also
+  passed. Flipping the low bit of each of 18 numeric fields separately
+  in the causal step 3 overlap record produced 18 rejections.
+- `python3 -B runtime/smoke.py --max8` passed 90 JSON records and two
+  identical cold boots with signed probes, checksum 4320 and PASS.
+  Clang 21.1.8 `-Os`, LLD 23.1.1, QEMU 10.2.1 and Python 3.14.4.
+  The diagnostic image used 10,652 bytes and reserved 15,872 of 16,384
+  including 4,096 stack. UART used 6,892 of 8,192 bytes per boot.
+  Rechecked all 36 measured margins. Both traversal totals per strategy
+  and split matched the earlier tables below. **Keep full recomputation**
+  on the frozen inputs. Causal still cost 409,686 more guest instructions.
+- `python3 -B runtime/smoke.py` passed the runtime suite including
+  linked entries, boot, monitor, scheduler, stack observations, refusal,
+  rollback and replay channels. The full repository gate remains with
+  the supervisor.
+
+Synthetic fixtures only. No new holdout, program or hardware result,
+Max8 stack depth measurement or Lean guarantee for C, Python or cost.
+The published Research point-write handoff is separate from this checkout.
+**Next for Research.** Check the two ordered fixtures against the
+point-write model and prove the causal bypass discards the old snapshot
+through reversal, so the first subsequent cache call must start cold.
+
+## Earlier frozen mutable Max8 replay
 
 2026-12-16. Reviewed the preliminary comparison and published lane notes.
 Independently checked both primary sources before editing.

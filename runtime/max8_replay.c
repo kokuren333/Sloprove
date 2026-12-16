@@ -85,6 +85,39 @@ static void fixture(enum Strategy mode) {
     }
 }
 
+/* Public fixtures outside both timed passes. Each input contains only the
+   two i32 extremes, so twelve bits record the whole stream without loss. */
+static void reversals(enum Strategy mode) {
+    static const int starts[][8] = {{0,1,2,1,1,2,3,4}, {0,1,2,1,2,3,4,0}};
+    for (int test = 0; test < 2; ++test) {
+        int32_t x[12], out = 0;
+        for (int j = 0; j < 12; ++j) x[j] = INT32_MIN;
+        x[4] = x[8] = INT32_MAX;
+        Max8 s;
+        reset_max8(&s);
+        for (int i = 0; i < 8; ++i) {
+            int a = starts[test][i];
+            if (!test && i == 4) x[8] = INT32_MIN;
+            if (test && i == 3) x[2] = INT32_MAX;
+            unsigned mask = 0;
+            for (int j = 0; j < 12; ++j) {
+                require(x[j] == INT32_MIN || x[j] == INT32_MAX);
+                if (x[j] == INT32_MAX) mask |= 1u << j;
+            }
+            enum Path p = max8_step(&s, mode, (Samples){x, 0, 12}, a, &out);
+            check_window(&s, p, x + a, a, out);
+            say("reverse"); field(mode); field(test); field(i); field(a); field(mask);
+            field((uint32_t)out); field(p); field((uint32_t)s.previous); field(s.next_cache);
+            /* Send actual physical slots. Never read inactive storage. */
+            if (s.valid) {
+                field(s.winner);
+                for (int j = 0; j < WIDTH; ++j) field((uint32_t)s.ring[j]);
+            }
+            put('\n');
+        }
+    }
+}
+
 /* For each displacement mutate every possible retained position separately.
    A non-winning edit must invalidate even if it leaves the answer unchanged. */
 static void overlap_tests(void) {
@@ -258,6 +291,7 @@ static void replay_max8(void) {
     }
     for (int mode = REFERENCE; mode <= CAUSAL; ++mode) {
         fixture(mode);
+        reversals(mode);
         for (int b = 0; b < 6; ++b) profile(mode, blocks[b], 0);
         for (int b = 0; b < 6; ++b) profile(mode, blocks[b], seeds[b]);
     }

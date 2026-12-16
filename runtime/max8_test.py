@@ -18,6 +18,60 @@ VALUES = [6, 7, 8, 0, -1, 5, 2, 3, 4, 1, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1]
 STARTS = [0, 1, 3, 11, 12]
 
 
+def oracle_step(mode, starts, i, window, previous):
+    """Choose from completed starts, then compare absolute overlap positions."""
+    cache = mode == "cached" or (mode == "causal" and i >= 2 and
+                                 starts[i-1] - starts[i-2] == 1)
+    start = starts[i]
+    best, index = max((v, j) for j, v in enumerate(window, start))
+    if not cache:
+        path = 1
+    elif previous is None:
+        path = 2
+    else:
+        winner, snapshot = previous
+        old = starts[i-1]
+        overlap = range(max(old, start), min(old, start) + 8)
+        if winner not in overlap:
+            path = 3
+        elif any(snapshot[j-old] != window[j-start] for j in overlap):
+            path = 4
+        else:
+            path = 5
+    return best, index, path, (index, window) if cache else None
+
+
+def reversal_rows(lines, common, fixtures):
+    mode = common["variant"]
+    for test, case in enumerate(fixtures["cases"]):
+        stream = fixtures["initial_stream"].copy()
+        starts, edit = case["starts"], case["edit"]
+        previous = None
+        maxima, paths, cached_winners, next_cache = [], [], [], []
+        for i, start in enumerate(starts):
+            if i == edit["before_step"]:
+                stream[edit["index"]] = edit["value"]
+            window = tuple(stream[start:start+8])
+            best, index, path, previous = oracle_step(mode, starts, i, window, previous)
+            mask = sum(1 << j for j, v in enumerate(stream) if v == 2**31-1)
+            decision = mode == "causal" and i > 0 and start == starts[i-1] + 1
+            last = 0xffffffff if mode == "reference" else start
+            fields = [VARIANTS.index(mode), test, i, start, mask, best, path, last, int(decision)]
+            if previous is not None:
+                fields.append(index)
+                # Slot j holds the unique absolute position congruent to j.
+                fields.extend(window[(j-start) % 8] & 0xffffffff for j in range(8))
+            if (best != 2**31-1 or index != case["rightmost"][i] or
+                    next(lines).split() != ["reverse", *map(str, fields)]):
+                raise RuntimeError(f"wrong {case['profile']} {mode} step {i}")
+            maxima.append(best)
+            paths.append(EVENTS[path-1])
+            cached_winners.append(index if previous is not None else None)
+            next_cache.append(decision)
+        yield dict(common, **case, initial_stream=fixtures["initial_stream"], maxima=maxima,
+                   paths=paths, cached_winners=cached_winners, next_cache=next_cache, metrics={})
+
+
 def samples(seed):
     if not seed:
         period = [(j*j + 17*j + 3) % 53 - 26 for j in range(256)]
@@ -58,23 +112,11 @@ def oracle(mode, block, seed):
         inputs.update(struct.pack("<9i", start, *window))
         for word in (start, *window):
             input32 = (input32 * 31 + word) & 0xffffffff
-        cache = mode == "cached" or (mode == "causal" and i >= 2 and
-                                     starts[i-1] - starts[i-2] == 1)
-        if i and cache != (previous is not None):
+        was_cached = previous is not None
+        best, _, path, previous = oracle_step(mode, starts, i, window, previous)
+        if i and was_cached != (previous is not None):
             switches += 1
-        if not cache:
-            path = 1
-        elif previous is None:
-            path = 2
-        elif previous[0] < start:
-            path = 3
-        elif previous[1][step:] != window[:8-step]:
-            path = 4
-        else:
-            path = 5
         counts[path-1] += 1
-        best, index = max((v, j) for j, v in enumerate(window, start))
-        previous = (index, window) if cache else None
         digest = ((digest * 31 + best) * 31 + path) & 0xffffffff
     metadata = dict(windows=len(starts), start=0, strides=[1] if block == 0 else
                     [8] if block < 0 else [1, 8], block=max(0, block),
@@ -116,6 +158,7 @@ def reports(output, *, image_bytes=None, reserved_bytes=None):
             raise RuntimeError("wrong max8 fixture")
         rows.append(dict(common, profile="shared", stream=VALUES, starts=STARTS,
                          maxima=maxima, metrics={}))
+        rows.extend(reversal_rows(lines, common, coverage["max8_replay"]["public_reversals"]))
         for split in ("public", holdout["split"]):
             for block, name in PROFILES.items():
                 seed = 0 if split == "public" else seeds[block]
@@ -146,7 +189,7 @@ def reports(output, *, image_bytes=None, reserved_bytes=None):
     if guest:
         for row in rows:
             name = row["profile"]
-            if name == "shared":
+            if row["status"] != "measured":
                 continue
             split = row["split"]
             best = min(VARIANTS[:2], key=lambda v: costs[split, v, name])
