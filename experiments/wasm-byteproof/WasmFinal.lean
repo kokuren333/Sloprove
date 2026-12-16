@@ -134,5 +134,5 @@ def main (args : List String) : IO UInt32 := do
     IO.println "REJECTED: x=1 gives reference=1, candidate=0 in the Lean model"
     return 1
   | .unsupported =>
-    IO.println "UNSUPPORTED: bytes do not match an admitted whole module"
+    IO.println "UNSUPPORTED: expected reference bytes on the left and an admitted candidate on the right"
     return 2
