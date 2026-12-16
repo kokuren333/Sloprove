@@ -84,6 +84,127 @@ def recovery():
     require(max8.checked(*FIXTURE, "scan") == fixed, "max8 baseline changed")
 
 
+def cache_rows():
+    for xs in product((-1, 1), repeat=10):
+        result = max8.checked(xs, (0, 1, 2), "cache")
+        expected = tuple(1 if 1 in xs[i:i+8] else -1 for i in range(3))
+        # Exactly the outgoing unique maximum forces a rescan, even if
+        # the incoming element turns out to have that same value.
+        expired = sum(xs[i] > max(xs[i+1:i+8]) for i in (0, 1))
+        require(result.outputs == expected and result.events["expired"] == expired
+                and result.events["seed"] == 1 + expired, "cached binary sweep")
+
+    starts = tuple(range(10))
+    for xs, cost, seeds, writes in ((tuple(range(17, 0, -1)), 469, 10, 10),
+                                    ((MAX_I32,) * 17, 325, 1, 10)):
+        result = max8.checked(xs, starts, "cache")
+        require(result.events["seed"] == result.events["discard"] == seeds
+                and result.events["cache_write"] == writes and result.cost == cost
+                and bench.cache_balance(result.events)["delta_vs_scan"]
+                == cost - max8.checked(xs, starts, "scan").cost, "cache lifetime")
+
+    # Cold entry and three gaps cost 27. The winner at 31 survives
+    # each following step without another write.
+    xs = (0,) * 31 + (1,) + (0,) * 4
+    offsets = (0, 8, 16, 24, 25, 26, 27, 28)
+    for n, delta in ((6, 9), (7, 0), (8, -9)):
+        run = max8.checked(xs, offsets[:n], "cache")
+        balance = bench.cache_balance(run.events)
+        require(balance["reuses_for_strict_gain_at_same_overhead"] == 4 and
+                balance["delta_vs_scan"] == delta ==
+                run.cost - max8.checked(xs, offsets[:n], "scan").cost, "strict cache gain")
+
+    xs = (MAX_I32, MAX_I32) + (MIN_I32,) * 23
+    for policy in ("cache", *max8.CACHE_RULES):
+        run = max8.checked(xs, (0, 1, 2, 2, 0, 8), policy)
+        require(not run.rolled_back and run.outputs == (
+            MAX_I32, MAX_I32, MIN_I32, MIN_I32, MAX_I32, MIN_I32), "cache extremes")
+        prefix = tuple(range(18))
+        initial = max8.checked(xs, prefix, policy)
+        k = max8.CACHE_RULES.get(policy, 0)
+        require(initial.decisions == ("scan",) * k + ("cache",) * (18-k),
+                "wrong cache entry")
+        for tail, last in ((MAX_I32, 18), (MIN_I32, 25)):
+            longer = max8.checked(xs + (tail,) * 8, prefix + (last,), policy)
+            require(initial.decisions == longer.decisions[:-1] and
+                    initial.outputs == longer.outputs[:-1], "cache lookahead")
+            if last == 25:
+                require(longer.events["invalidate"] == 1 and
+                        longer.events["switch"] == (2 if k else 0) and
+                        longer.events["fallback"] == int(bool(k)), "cache gap")
+    with patch.object(max8, "_attempt", side_effect=RuntimeError("ran invalid cache row")):
+        for policy, offsets in (("cache", (0, -1)), ("cache-2", (0, 18)),
+                                ("cache-3", (0,)), ("cache-01", (0,))):
+            try:
+                max8.checked(xs, offsets, policy)
+            except ValueError:
+                continue
+            raise RuntimeError("invalid cache input accepted")
+
+
+def cache_experiment():
+    pilot = bench.CACHED
+    report = json.loads(json.dumps(bench.report(pilot)))
+    require(report["correct"] and report["status"] == "fixture" and
+            len(report["fixture_outputs"]) == 13 and
+            all(tuple(v) == EXPECTED for v in report["fixture_outputs"].values()),
+            "cached fixture")
+    require({s for _, s, _ in pilot.held}.isdisjoint(
+        s for _, s, _ in (*bench.TRAIN, *bench.HELD)), "reused panel seeds")
+    m = report["metrics"]
+    training = m["training"]
+    require(len(training["thresholds"]) == 10 and training["cost"] == 397712 and
+            training["checking_included"] == 180700 and training["generation_and_ranking"] == 20
+            and m["checking_included"] == 842020, "expanded search accounting")
+    for panel in (training["initial"], m["held_out"]):
+        runs = panel["runs"]
+        for name, trace in runs["cache"]["traces"].items():
+            require(trace["balance"]["delta_vs_scan"] ==
+                    trace["cost"] - runs["scan"]["traces"][name]["cost"], "cache break-even")
+            best = min(runs[p]["traces"][name]["cost"] for p in pilot.fixed)
+            for run in runs.values():
+                row = run["traces"][name]
+                require(row["regret"] == row["cost"] - best, "cache trace regret")
+    runs = m["held_out"]["runs"]
+    require(m["frozen_strategy"] == "cache" and m["frozen_threshold"] == 2 and
+            runs["before"]["policy"] == 2 and runs["after"]["policy"] == "cache-2" and
+            [runs[p]["cost"] for p in (*pilot.fixed, "before", "after")] ==
+            [270684, 327022, 271378, 283417, 280941], "cache panel cost")
+    balance = m["fixed_cache_balance"]
+    require(balance["delta_vs_scan"] == 694 and balance["reuses"] == 2689 and
+            balance["reuses_for_strict_gain_at_same_overhead"] == 2767 and
+            m["held_out"]["best_fixed"] == "scan" and runs["after"]["regret"] == 10257 and
+            runs["after"]["events"]["switch"] == 147 and m["end_to_end"] == 1831154 and
+            m["vs_before"]["panels_to_strict_gain"] == 627 and
+            m["vs_best_fixed"]["panels_to_strict_gain"] is None and
+            m["decision"] == "reject cost" and m["retained"] == "scan", "cache economics")
+
+    original = max8._attempt
+
+    def corrupt(xs, starts, policy, events):
+        values, decisions = original(xs, starts, policy, events)
+        if policy == "cache-2" and len(starts) == steps + 1:
+            return values[::-1], decisions
+        return values, decisions
+
+    with patch.object(max8, "_attempt", corrupt):
+        steps = bench.TRAIN_STEPS
+        winner, failed = bench.synthesize(pilot)
+        require(winner != "cache-2" and failed["cost"] > training["cost"] and
+                any(t["policy"] == "cache-2" and t["rejected"] for t in failed["thresholds"]),
+                "failed cache training")
+        steps = bench.HELD_STEPS
+        rejected = bench.report(pilot)
+        bad = rejected["metrics"]
+        events = bad["held_out"]["runs"]["after"]["events"]
+        require(not rejected["correct"] and bad["decision"] == "reject mismatch" and
+                bad["retained"] == "scan" and bad["vs_best_fixed"] is None and
+                bad["end_to_end"] > m["end_to_end"] and events["rollback"] == 6 and
+                events["publish"] == 6150 and events["check"] == 12312, "cache rollback")
+    print("max8 cache", balance["reuses"], "reuses, regret", runs["after"]["regret"],
+          "modeled events", m["end_to_end"], m["decision"])
+
+
 def smoke():
     check_rows()
     recovery()
@@ -113,3 +234,5 @@ def smoke():
             "max8 break-even or retention")
     print("max8 fixture", list(EXPECTED), "modeled events", m["end_to_end"],
           "best fixed scan", runs["scan"]["cost"], m["decision"])
+    cache_rows()
+    cache_experiment()

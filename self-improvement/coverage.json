@@ -1,7 +1,7 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Compare bounded max8 selector search with checked fixed policies",
+  "milestone": "Measure cached max8 reuse and selector break even against fixed scan",
   "date": "2026-12-16",
   "max8": {
     "command": "python3 -B self-improvement/max8_bench.py",
@@ -14,6 +14,34 @@
     "checks": "max8_checks.py",
     "lean_proof": false,
     "l3_input": false,
+    "cached_pilot": {
+      "command": "python3 -B self-improvement/max8_bench.py --cache",
+      "variant": "causal-cache-v2",
+      "status": "fixture",
+      "limits": {
+        "signed_bits": 32, "samples": [8, 8200], "starts": [1, 1025],
+        "width": 8, "queue_entries": 8, "cache_pairs": 1, "row_retries": 1,
+        "fixed": ["scan", "deque", "cache"], "reuse_stride": 1,
+        "rules": [2, 1, 4, 8, 16, "cache-1", "cache-2", "cache-4", "cache-8", "cache-16"],
+        "training_seeds": [11, 12, 13, 14, 15], "training_windows_per_row": 129,
+        "held_out_seeds": [31, 32, 33, 34, 35, 36], "held_out_windows_per_row": 1025
+      },
+      "fixture_policies": 13, "binary_streams": 1024,
+      "before": 2, "after": "cache-2",
+      "modeled_events": {
+        "training": 397712, "generation_and_ranking_included": 20,
+        "training_checking_included": 180700, "total_checking_included": 842020,
+        "held_out": {"scan": 270684, "deque": 327022, "cache": 271378, "before": 283417, "after": 280941},
+        "after_regret": 10257, "end_to_end": 1831154
+      },
+      "fixed_cache_balance": {
+        "reuses": 2689, "updates": 291, "rescans": 3461, "expired": 383, "gaps": 3072,
+        "reuses_for_strict_gain_at_same_overhead": 2767, "delta_vs_scan": 694
+      },
+      "panels_to_strict_gain_vs_before": 627,
+      "panels_to_strict_gain_vs_best_fixed": null,
+      "decision": "reject cost", "retained": "scan"
+    },
     "limits": {
       "signed_bits": 32, "samples": [8, 8200], "starts": [1, 1025],
       "width": 8, "queue_entries": 8, "row_retries": 1,

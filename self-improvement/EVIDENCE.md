@@ -1,4 +1,117 @@
-# Compare bounded max8 selector search with checked fixed policies
+# Measure cached max8 reuse and selector break even against fixed scan
+
+2026-12-16. **Retain fixed scan.** All 13 policies returned `[8,8,5,9,8]`
+on public max8-v1. On 6,150 fresh synthetic windows, fixed cache lost by
+694 modeled events to scan. The frozen cache rule saved 2,476 over the
+prior deque rule but lost 10,257 to scan. End to end the experiment cost
+1,831,154 against 270,684 for one checked scan panel.
+
+Reviewed the supplied preliminary comparison, local recompilation notes
+and published lane reports. Independently checked these primary sources
+before editing.
+
+- [Bottleneck 1.3.7 move_argmax](https://bottleneck.readthedocs.io/en/stable/bottleneck.move.html#bottleneck.move.move_argmax)
+  returns the rightmost tie as a float64 position counted from the right.
+  Increasing windows give zero and decreasing windows give width minus
+  one. Use the newest equal winner and test both extremes. Store an
+  absolute integer index to compare directly with the next start.
+- [Rust Iterator::max_by_key](https://doc.rust-lang.org/core/iter/trait.Iterator.html#method.max_by_key)
+  keeps the last item at the greatest key and returns `None` on empty
+  input. Apply the same tie rule when reseeding left to right. This
+  reduction specifies one result. Bottleneck specifies a moving series.
+  Neither measures the work saved by retaining a single winner.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  requires exact inverse state and recomputes the frame if `minvfunc`
+  returns null. When the winner expires the pair cannot identify the
+  runner-up. Charge a complete rescan even if the incoming value ties.
+
+## Replay the cache experiment
+
+```sh
+python3 -B self-improvement/max8_bench.py --cache
+```
+
+The [launcher](max8_bench.py) runs offline with standard Python 3.10+
+and prints one `sloprove-bench-v1` JSON object, variant `causal-cache-v2`,
+status `fixture`. Built-in rows only. The [unchanged contract](max8_spec.py)
+requires immutable tuples of 8–8,200 signed i32 samples and 1–1,025
+valid zero-based starts. Validate the whole row before dispatch and check
+every ordered output against the slice oracle before publication.
+
+The [cache](max8.py) holds one index and value per row. With stride one,
+a surviving winner dominates the seven retained samples. Compare only
+the incoming sample and replace on equality. A missing or expired winner
+requires eight reads and seven comparisons. Clear on every nonunit step,
+including repeats and reversals. Rejected storing just the value because
+an outgoing equal value alone cannot distinguish the last copy. The
+published runtime evidence also considers edits between requests. Here
+the immutable row rules those out. No sibling code or L3 input was used.
+
+Reuse the five training rows below. Compare scan, deque, cache and the
+prior frozen deque k=2 first. These cost 28,450, 34,403, 28,522 and
+30,437 events. Rank deque thresholds 2, 1, 4, 8, 16 then cache thresholds
+1, 2, 4, 8, 16 with the prior score counted once and earlier ties kept.
+Freeze **cache k=2** at 29,988 before generating seeds 31–36. Integers
+in the report denote deque thresholds. Both rules enter reuse on the
+second consecutive observed unit stride and return to scan on a gap.
+Only sample streams are fresh. Stride patterns repeat by design.
+
+| Trace | Scan | Deque | Cache | Before | After | After regret | Switches after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Stride 1 | 37946 | 31571 | 31006 | 34663 | 34104 | 3098 | 1 |
+| Stride 8 | 52282 | 77456 | 59456 | 57407 | 57407 | 5125 | 0 |
+| Alternating | 45114 | 54481 | 45115 | 50239 | 50239 | 5125 | 0 |
+| Blocks of 8 | 45114 | 54497 | 45333 | 48708 | 47465 | 2351 | 128 |
+| Blocks of 64 | 45114 | 54501 | 45233 | 46343 | 45950 | 836 | 16 |
+| Blocks of 512 | 45114 | 54516 | 45235 | 46057 | 45776 | 662 | 2 |
+| Whole panel | 270684 | 327022 | 271378 | 283417 | 280941 | 10257 | 147 |
+
+### Two break even calculations
+
+Keep the earlier event weights and switch charges below. For **fixed
+cache minus scan**, each cold seed costs six extra events for detection,
+remembering, lookup, seed, pair write and eventual discard. A gap adds
+invalidation to those six. Expiry adds an index test and expiry event
+to the six. Reuse saves 13 reads and comparisons less four control
+events and one extra write if the winner changes. The observed difference
+is `6×6 + 7×3072 + 8×383 + 291 − 9×2689 = 694`. At those same miss and
+update counts, strict gain needs 2,767 reuses. This is a conditional
+threshold for additional unchanged hits. Changing the input mix can
+also change expiry and write counts.
+
+For **selector search**, training cost 397,712 including 20 generation
+and ranking events. The four held-out controls added 1,152,501 and the
+proposal 280,941. Oracle validation, scans and output checks accounted
+for 842,020 across all phases. Strict gain against the prior rule takes
+627 identical panels with setup paid once. There is no break-even
+against scan. Reject on cost. The diagnostic fixture and tests are
+outside these totals.
+
+### Checks and handoff
+
+Both launcher modes and the [max8 smoke hook](max8_checks.py) passed
+on Python 3.14.4. The default JSON stayed byte-identical and the expanded
+report matched [coverage](coverage.json). Run the hook alone with
+`python3 -B -c 'import sys; sys.path.insert(0,"self-improvement"); import max8_checks; max8_checks.smoke()'`.
+All 1,024 binary streams of length ten at starts 0, 1, 2 matched ordered
+maxima and expected expirations. Ten decreasing windows forced ten seeds
+and cost 469 against scan's 391. Ten equal windows used one seed and
+cost 325. After three gaps, two, three and four unchanged hits gave
+deltas +9, 0 and −9. The cost identity matched all eleven panel rows.
+Signed extremes, divergent suffixes and invalid ranges passed. Injected
+training corruption excluded cache k=2 and increased cost. A separate
+held-out fault charged six scan retries, published only the 6,150 checked
+values and rejected the rule.
+
+Host simulation only. No native program or game, target or program holdout,
+timing, guest measurement or Lean proof of max8. The supervisor gate remains
+external. **Research handoff.** Please prove that an absolute rightmost
+argmax in a signed eight-element window remains exact after one forward
+step and comparison with the incoming sample when the index survives.
+Include equality, expiry and cold reseeding after gaps. Keep this
+transform outside verified selection pending independent checks.
+
+## Earlier bounded max8 selector search with checked fixed policies
 
 2026-12-16. **Retain fixed scan.** On 6,150 held-out synthetic windows
 the frozen rule saved 12,477 modeled events over the original rule but

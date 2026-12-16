@@ -1,10 +1,12 @@
-"""Run the fixed offline max8-v1 experiment and emit one fixture report."""
+"""Run one offline max8-v1 experiment and emit one fixture report."""
+import argparse
 from collections import Counter
+from dataclasses import dataclass
 from itertools import accumulate, cycle, islice
 import json
 import platform
 
-from max8 import BEFORE, FIXED, THRESHOLDS, checked
+from max8 import ALL_FIXED, BEFORE, CACHE_RULES, FIXED, THRESHOLDS, checked
 from max8_spec import EXPECTED, FIXTURE
 
 # Each descriptor gives a name, sample seed and repeated (stride, count) runs.
@@ -15,6 +17,21 @@ HELD = (("stride1", 21, ((1, 1),)), ("stride8", 22, ((8, 1),)),
         ("alternating", 23, ((1, 1), (8, 1))), ("block8", 24, ((1, 8), (8, 8))),
         ("block64", 25, ((1, 64), (8, 64))), ("block512", 26, ((1, 512), (8, 512))))
 TRAIN_STEPS, HELD_STEPS = 128, 1024
+
+
+@dataclass(frozen=True)
+class Pilot:
+    variant: str
+    fixed: tuple
+    rules: tuple  # Prior rule first, then alternatives in tie-break order.
+    held: tuple
+
+
+ORIGINAL = Pilot("causal-threshold-v1", FIXED, THRESHOLDS, HELD)
+# Start from v1's frozen deque threshold. Keep workload shapes, replace samples.
+CACHED = Pilot("causal-cache-v2", ALL_FIXED,
+               (2, BEFORE, *THRESHOLDS[2:], *CACHE_RULES),
+               tuple((name, seed + 10, runs) for name, seed, runs in HELD))
 
 
 def panel(descriptors, transitions):
@@ -31,6 +48,21 @@ def panel(descriptors, transitions):
     return rows
 
 
+def cache_balance(events):
+    """Fixed cache minus scan with one eventual discard per seed."""
+    hits = events["expiration_test"] - events["expired"]
+    updates = events["cache_write"] - events["seed"]
+    # Seed adds detect, remember, lookup, seed, write and discard.
+    # Gaps invalidate. Expiry tests and removes the outgoing winner.
+    # A hit saves seven reads and six compares less four control events.
+    overhead = (6 * events["initialize"] + 7 * events["invalidate"]
+                + 8 * events["expired"] + updates)
+    return {"reuses": hits, "updates": updates, "rescans": events["seed"],
+            "expired": events["expired"], "gaps": events["invalidate"],
+            "reuses_for_strict_gain_at_same_overhead": overhead // 9 + 1,
+            "delta_vs_scan": overhead - 9 * hits}
+
+
 def evaluate(rows, policy):
     events = Counter()
     traces = {}
@@ -41,45 +73,52 @@ def evaluate(rows, policy):
             rejected.append(name)
         events.update(result.events)
         traces[name] = {"cost": result.cost, "switches": result.events["switch"]}
+        if policy == "cache":
+            traces[name]["balance"] = cache_balance(result.events)
     return {"policy": policy, "cost": sum(events.values()), "events": dict(events),
             "traces": traces, "rejected": rejected}
 
 
-def compare(rows, variants):
+def compare(rows, variants, fixed=FIXED):
     runs = {label: evaluate(rows, policy) for label, policy in variants.items()}
-    best = min(FIXED, key=lambda label: runs[label]["cost"])
+    best = min(fixed, key=lambda label: runs[label]["cost"])
     for run in runs.values():
         run["regret"] = run["cost"] - runs[best]["cost"]
         for name, trace in run["traces"].items():
             trace["regret"] = trace["cost"] - min(
-                runs[p]["traces"][name]["cost"] for p in FIXED)
+                runs[p]["traces"][name]["cost"] for p in fixed)
     return {"best_fixed": best, "runs": runs}
 
 
-def synthesize():
+def checking_cost(runs):
+    return sum(run["events"][key] for run in runs
+               for key in ("oracle_validation", "oracle_scan", "check"))
+
+
+def synthesize(pilot=ORIGINAL):
     rows = panel(TRAIN, TRAIN_STEPS)
-    comparison = compare(rows, {"scan": "scan", "deque": "deque", "before": BEFORE})
+    controls = {p: p for p in pilot.fixed}
+    winner = pilot.rules[0]
+    comparison = compare(rows, {**controls, "before": winner}, pilot.fixed)
     runs = comparison["runs"]
     if runs["before"]["rejected"]:
         raise RuntimeError("invalid initial selector")
-    # Reuse the original rule's score. Ties retain the earlier threshold.
-    winner = BEFORE
-    scores = {BEFORE: runs["before"]}
-    for threshold in THRESHOLDS[1:]:
-        trial = evaluate(rows, threshold)
-        scores[threshold] = trial
+    # Reuse the original rule's score. Ties retain the earlier rule.
+    scores = {winner: runs["before"]}
+    for rule in pilot.rules[1:]:
+        trial = evaluate(rows, rule)
+        scores[rule] = trial
         if not trial["rejected"] and trial["cost"] < scores[winner]["cost"]:
-            winner = threshold
+            winner = rule
     # One proposal and ranking operation per rule, including rejected ones.
     generation = 2 * len(scores)
-    attempts = [runs[p] for p in FIXED] + list(scores.values())
+    attempts = [runs[p] for p in pilot.fixed] + list(scores.values())
     return winner, {
         "initial": comparison, "thresholds": [
             {k: run[k] for k in ("policy", "cost", "rejected")} for run in scores.values()
         ],
         "generation_and_ranking": generation,
-        "checking_included": sum(r["events"][k] for r in attempts
-                                 for k in ("oracle_validation", "oracle_scan", "check")),
+        "checking_included": checking_cost(attempts),
         "cost": generation + sum(r["cost"] for r in attempts),
     }
 
@@ -90,15 +129,16 @@ def economics(setup, after, baseline):
             "panels_to_strict_gain": setup // saving + 1 if saving > 0 else None}
 
 
-def experiment():
-    frozen, training = synthesize()
-    held = compare(panel(HELD, HELD_STEPS), {"scan": "scan", "deque": "deque",
-                                            "before": BEFORE, "after": frozen})
+def experiment(pilot=ORIGINAL):
+    frozen, training = synthesize(pilot)
+    variants = {p: p for p in pilot.fixed}
+    variants.update(before=pilot.rules[0], after=frozen)
+    held = compare(panel(pilot.held, HELD_STEPS), variants, pilot.fixed)
     runs = held["runs"]
     if runs["before"]["rejected"]:
         raise RuntimeError("initial selector mismatch on held-out rows")
     # Charge the experiment for all comparator replays as well as training.
-    controls = sum(runs[p]["cost"] for p in (*FIXED, "before"))
+    controls = sum(runs[p]["cost"] for p in (*pilot.fixed, "before"))
     setup = training["cost"] + controls
     after = runs["after"]
     against_fixed = economics(setup, after["cost"], runs[held["best_fixed"]]["cost"])
@@ -110,33 +150,41 @@ def experiment():
         decision = "reject cost"
     else:
         decision = "eligible for review"
-    return {"training": training, "frozen_threshold": frozen, "held_out": held,
-            "held_out_control_cost": controls, "end_to_end": setup + after["cost"],
-            "vs_best_fixed": against_fixed, "vs_before": against_before,
-            "decision": decision, "retained": "scan"}
+    metrics = {"training": training, "frozen_threshold": CACHE_RULES.get(frozen, frozen),
+               "held_out": held, "held_out_control_cost": controls,
+               "end_to_end": setup + after["cost"],
+               "vs_best_fixed": against_fixed, "vs_before": against_before,
+               "decision": decision, "retained": "scan"}
+    if "cache" in pilot.fixed:
+        metrics["frozen_strategy"] = "cache" if frozen in CACHE_RULES else "deque"
+        metrics["fixed_cache_balance"] = cache_balance(Counter(runs["cache"]["events"]))
+        metrics["checking_included"] = training["checking_included"] + checking_cost(runs.values())
+    return metrics
 
 
-def report():
+def report(pilot=ORIGINAL):
     outputs = {}
-    for policy in (*FIXED, *THRESHOLDS):
+    for policy in (*pilot.fixed, *pilot.rules):
         run = checked(*FIXTURE, policy)
         if run.rolled_back or run.outputs != EXPECTED:
             raise RuntimeError("fixture mismatch")
         outputs[str(policy)] = run.outputs
-    metrics = experiment()
+    metrics = experiment(pilot)
     return {
         "schema": "sloprove-bench-v1", "workload": "max8-v1",
-        "variant": "causal-threshold-v1", "status": "fixture",
+        "variant": pilot.variant, "status": "fixture",
         "correct": not metrics["held_out"]["runs"]["after"]["rejected"],
         "target": "offline Python event model v1", "python": platform.python_version(),
         "verification": "ordered host oracle comparison only, no max8 Lean proof",
         "units": "modeled events, switches and whole panels",
         "inputs": {"samples": FIXTURE[0], "starts": FIXTURE[1],
                    "generator": "LCG32 v1", "training": TRAIN, "training_steps": TRAIN_STEPS,
-                   "held_out": HELD, "held_out_steps": HELD_STEPS},
+                   "held_out": pilot.held, "held_out_steps": HELD_STEPS},
         "fixture_outputs": outputs, "metrics": metrics,
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(report(), sort_keys=True))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--cache", action="store_true", help="run the expanded cache search")
+    print(json.dumps(report(CACHED if parser.parse_args().cache else ORIGINAL), sort_keys=True))
