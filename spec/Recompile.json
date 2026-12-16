@@ -1,6 +1,22 @@
 {
-  "milestone": "Conditional active zero removal and a checked Watris data frame",
-  "commit_title": "Prove zero segment elision and check the Watris byte change",
+  "milestone": "Complete section framing for the Watris zero-elision certificate",
+  "commit_title": "Prove bounded Wasm section framing for Watris byte pairs",
+  "wasm_frame": {
+    "evidence": "spec/RecompileWasmFrame.md",
+    "tests": "tests/RecompileWasmFrame.lean",
+    "entry": "Recompile.Wasm.Frame.verify",
+    "certificate": "#/wasm_zero/certificate",
+    "limits": {"input_probe_bytes": 2988, "output_probe_bytes": 2709,
+      "sections_including_data": 32, "minimal_size_leb_bytes": 2,
+      "standard_ids_in_order": [1,2,3,5,6,7,8,10,11], "custom_name": "target_features"},
+    "checks": {"data_sections": 1, "data_count_sections": 0,
+      "input_data_half_open": [2391,2912], "output_data_half_open": [2391,2633],
+      "complete_consumption": true, "equal_surrounding_bytes": true},
+    "controls": ["paired data-count ID at 2912 and 2633", "code length crosses cut",
+      "embedded IDs", "duplicate data", "truncated and padded sizes", "32 vs 33 sections"],
+    "proof_scope": "Version 1 framing and conditional ordered memory equality for the fixed byte pair profile. Payload interpretation, module validity, host, evidence, hashes and traces external.",
+    "verification": "Lean 4.36.0 targeted checks, pinned pair, refusals and standalone controls passed 2026-12-16. Supervisor gate pending."
+  },
   "wasm_zero": {
     "evidence": "spec/RecompileWasmZero.md",
     "tests": "tests/RecompileWasmZero.lean",
@@ -129,6 +145,11 @@
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wasm_frame_size_sound": "AxiomProofs.Recompile.Wasm.Frame.size_sound",
+    "wasm_frame_walk_sound": "AxiomProofs.Recompile.Wasm.Frame.walk_sound",
+    "wasm_frame_excluded": "AxiomProofs.Recompile.Wasm.Frame.excluded",
+    "wasm_frame_surrounds_sound": "AxiomProofs.Recompile.Wasm.Frame.surrounds_sound",
+    "wasm_frame_verify_sound": "AxiomProofs.Recompile.Wasm.Frame.verify_sound",
     "wasm_zero_elide": "AxiomProofs.Recompile.Wasm.Zero.elide",
     "wasm_zero_check_iff": "AxiomProofs.Recompile.Wasm.Zero.check_iff",
     "wasm_zero_check_sound": "AxiomProofs.Recompile.Wasm.Zero.check_sound",
@@ -2264,6 +2285,13 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmFrame",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmFrame.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmFrame.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmFrame.lean",
+      "env -u SLOPROVE_WASM_FIXTURES lake env lean -DwarningAsError=true --run tests/RecompileWasmFrame.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmFrame.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmFrame.lean --check-pair --fresh-zero --no-passive-reads --no-index-uses",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmZero",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmZero.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmZero.lean",
@@ -2579,9 +2607,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Optimizer v0.1 supersedes Max8. The ordered memory lemma, pinned frame and negative controls establish the first size baseline. Move to decoder evidence before widening eligibility.",
+  "switch": "Both enclosing slices now have complete section proofs and paired negative controls. Move inside section 11 before widening the profile. The size baseline is unchanged.",
   "next": [
-    "Bind a bounded active-data decoder to the proved plan. Check section framing, offsets, data count and index uses independently of supplied flags. Reject unsupported modules.",
+    "Prove decoding of both framed data vectors to the ordered plans, including active mode, signed constants, lengths and exact exhaustion.",
+    "Bind memory index and minimum to import bytes. Keep independent well-formedness and host evidence until consumer and freshness obligations are discharged.",
     "Compare pinned CLI bytes and independent game traces under the same host contract. Keep LLVM fib2 and stronger zero-filled assumptions separate."
   ],
   "deferred": [

@@ -102,6 +102,7 @@ import AxiomProofs.RecompileSM83ADC
 import AxiomProofs.RecompileSweep
 import AxiomProofs.RecompileWasm
 import AxiomProofs.RecompileWasmDiagnostic
+import AxiomProofs.RecompileWasmFrame
 import AxiomProofs.RecompileWasmMeter
 import AxiomProofs.RecompileWasmPrint
 import AxiomProofs.RecompileWasmScan
