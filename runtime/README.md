@@ -3,13 +3,49 @@
 Run from the repository root with the pinned Lean toolchain, Python 3,
 clang-21 with RV64 support, ld.lld, llvm-objcopy, llvm-nm and QEMU virt
 (qemu-system-riscv64, tested on 10.2.1). No root, guest firmware, model
-or guest network required. The smoke test builds both temporary images,
+or guest network required. The smoke test builds temporary images,
 checks the linked blocks and boots them.
 
 ```sh
 python3 -B runtime/smoke.py
 python3 -B runtime/smoke.py --console
 ```
+
+## Replay signed Max8 on the host and RV64
+
+```sh
+python3 -B runtime/smoke.py --max8
+```
+
+This offline diagnostic runs [one C replay](max8_replay.c) on the host,
+then boots a test image twice with the linked COUNT_LT blocks. Use the
+default monitor body. No stdin, custom stream, new console key or live
+policy input. Each execution has a 12 second deadline. The image shares
+the 16 KiB limit including 4 KiB of stack. Its test entry runs the signed
+probe, the replay and then the ordinary small kernel through PASS.
+The full smoke suite includes this check. To run only the host checks
+with Clang, use `python3 -B runtime/max8_test.py`.
+
+The combined command writes 42 newline-delimited `sloprove-bench-v1`
+objects to stdout after success. Diagnostics go to stderr. Each target
+has three variants and seven profiles. Filter on `profile=shared` for
+the five public fixture results. Only the six synthetic profiles in
+QEMU have instruction measurements. `guest_instructions` compares against
+the cheaper whole fixed run for that profile. Add
+`checked_replay_guest_instructions` to include a separate traversal with
+the oracle and event counters. See [results and limits](EVIDENCE.md).
+
+The [candidate](max8.h) accepts a contiguous stable slice at a zero-based
+origin within 8,200 signed i32 samples. Callers supply valid disjoint
+storage and reset between strategies. Each accepted start must have
+eight available samples. Refusal preserves the output, cache and history.
+The cache stores eight values by absolute index modulo eight. Reuse
+requires the previous rightmost maximum to survive and every retained
+value to match. Otherwise replace the snapshot with a fresh scan.
+Version 1 of the causal selector starts with two full scans, then tries
+the cache only after a completed stride of +1. Leaving cached mode
+discards eligibility. Returning starts cold. All three options are
+test fixtures outside the Lean proof and runtime admission policy.
 
 ## Replay the checked monitor offline
 

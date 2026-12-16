@@ -1,60 +1,137 @@
-# Check final RV64 queue B refusal after queue A completes
+# Replay signed Max8 with exact cache checks and causal switching on RV64
 
-2026-12-16. Reviewed the preliminary comparison, supplied lane reports,
-[local research](../spec/RecompileResearch.md), [RV64 contract](../spec/RecompileRV64.md)
-and guest sources. Independently checked these primary references before editing.
+2026-12-16. Reviewed the preliminary comparison, supplied sibling reports,
+[local research](../spec/RecompileResearch.md) and [RV64 scope](../spec/RecompileRV64.md).
+Independently checked both primary references before editing.
 
-- [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html)
-  checks database integrity and transaction completion or rollback after
-  simulated crash damage. It also injects I/O or allocation failure during
-  recovery. Apply the second failure to the private retry. Check every
-  previously published window and the untouched tail separately from the
-  two scores, which can change only on completion of both jobs.
-- [Linux 7.0 fault injection](https://docs.kernel.org/7.0/fault-injection/fault-injection.html#proc-entries)
-  distinguishes a delivered `fail-nth` fault (zero readback) from one
-  still pending (positive). SQLite motivates checking what survived.
-  Linux motivates checking what actually failed. Require lowercase
-  `p`, one retry and both before/after pairs in the guest record.
-  No host fault injection or persistent storage is involved.
+- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+  requires an inverse transition to reconstruct retained state exactly.
+  A null from `minvfunc` requests a full frame recomputation. Invalidate
+  on an expired winner or any unequal retained sample, even when the
+  resulting maximum would be unchanged.
+- [Bottleneck 1.3.7.post0.dev7 move_argmax](https://bottleneck.readthedocs.io/en/latest/reference.html#bottleneck.move_argmax)
+  returns the rightmost tie, indexed from zero at the right edge, as
+  float64. Keep the rightmost winner as an absolute integer index so
+  a backward step cannot promote an equal value on its left. PostgreSQL
+  motivates the fallback and Bottleneck the tie rule. Neither addresses
+  edits between calls or the RV64 cost of validating eight signed values.
 
-## Last publication with one job already complete
+## Shared result
 
-Kept fault selection in two suite-only builds of [the same queues](queues.h).
-Rejected adding a UART selector or enlarging the 16384-byte reservation.
-Only the trusted build defines `TEST_FAULT_B`. The ordinary operator
-keys still target A. No changes to admission, proposal authority, emitted
-predicate bytes or guest budgets. The single-fault fixture prints the
-ordinary help text. Its checked result identifies B by `retried=p`.
+[Run and bounds](README.md#replay-signed-max8-on-the-host-and-rv64) ·
+[Machine-readable coverage](coverage.json) · [Replay](max8_replay.c)
 
-[Schedule.final_b_retry_scores](Schedule.lean) reuses the local final
-attempt lemma with jobs exchanged. Given cursors (16,15) and a missed
-B offer, a second miss leaves B unchanged with one credit, 31 total
-commits and both prior scores. An exact retry gives 32 and selects both
-pending scores. The theorem assumes the cursors and supplied scores.
-The research lane's reported interleaving work motivated testing the
-global prefix. This branch does not import or assume that revision.
+`python3 -B runtime/smoke.py --max8` passed. Reference, cached and causal
+returned **[8,8,5,9,8]** at starts [0,1,3,11,12] on host and RV64 QEMU.
+The 42 JSON lines include these six public fixtures and 18 synthetic
+trace records per target. Only guest traces have measured costs.
+The research report lists the same maxima. The product report covers
+an independent VM and x86-64 route. Neither implementation is imported.
 
-`python3 -B runtime/smoke.py` passed both sizes, Lean emission and schedule
-checks, linked byte and channel refusals, serial tests and 14 traced cold
-boots. All four double failures exited 1 as required. The separate
-`python3 -B runtime/smoke.py --replay` passed at 61187 instructions.
-The [ordinary my pz sample](README.md#check-refusal-when-the-retry-also-fails)
-also passed with one retry at P. The two operator stage lines require
-15 and 11 ASCII bytes before LF. The [B test](README.md#check-bs-last-credit-after-a-finishes)
-uses only scripted input with a 12 second deadline per boot.
+**Keep full recomputation for these traces.** Guest instructions per
+1,025-window traversal follow. The last column subtracts the cheaper
+whole fixed run from causal. No crossover at the tested block lengths.
 
-For both B policies the private count changed 6 → 7. A correct pair
-retry published 6 once, giving 32 commits and 12 events. Learning
-replaced (0,15) with (7,8). With `TEST_BAD_RETRY`, the pair sum changed
-6 → 4. Both halted before quit at 31 commits and 11 events. Learning
-held (0,15), fixed held (0,0). Both cursors, caches, stride masks and
-all 97 log bytes matched the independent release schedule and Lean sums.
-The 93-byte prefix included A's completed `0P3` and ended at `0o6`.
-The old `0p3` and NUL survived where an early write would give `0p6`.
-Nine edited learned records failed, covering three score changes, a
-stale A completion, early B publication, either missing flip, an extra
-event and a changed NUL. Cold one-retry replays matched their earlier
-costs and replies against the oracle. Clean controls completed too.
+| Strides | Full | Cached | Causal | Cached hits | Causal hits | Switches | Difference |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 106019 | 213484 | 223530 | 940 | 938 | 1 | +117511 |
+| 8 | 106131 | 201968 | 121506 | 0 | 0 | 0 | +15375 |
+| Alternating | 110627 | 212378 | 170902 | 470 | 0 | 1023 | +60275 |
+| Blocks 8 | 110683 | 212334 | 175686 | 470 | 354 | 128 | +65003 |
+| Blocks 64 | 110683 | 212334 | 176960 | 470 | 454 | 16 | +66277 |
+| Blocks 512 | 110683 | 212334 | 177155 | 470 | 468 | 2 | +66472 |
+
+Even stride one lost with 940 hits. Each such hit checks seven retained
+values and installs one. At stride eight the selector never switched,
+yet detection and dispatch cost 15375 more than full. Alternation sent
+all 512 cache attempts through cold initialization.
+
+| Six traces in one boot | Full | Cached | Causal |
+| --- | ---: | ---: | ---: |
+| Execution | 654826 | 1264832 | 1045739 |
+| Separate checked replay | 1398913 | 2734619 | 2152204 |
+| Both traversals | 2053739 | 3999451 | 3197943 |
+
+## Design and measurement boundary
+
+[Max8](max8.h) stores eight i32 values by absolute index modulo eight.
+Reject a scalar-only cache because a retained nonwinner can change
+to INT32_MAX. Check the range before access. If the winner survives
+and the intersection matches exactly, scan just the incoming interval.
+Every miss replaces all eight slots. Version 1 starts full and uses
+cached mode iff the last two accepted starts advanced by one. Bypass
+discards the old snapshot. No future starts, tuning or training.
+
+All profiles start at zero. Apply 1024 increments of 1 or 8, with
+mixed runs starting at 1 and alternating every 1, 8, 64 or 512 increments.
+For j = i mod 256, x[i] = ((j² + 17j + 3) mod 53) − 26.
+The 263-value backing array includes seven repeated boundary values.
+Absolute indices reach 8199. Only development inputs were used.
+Freeze this rule and generator before any separate holdout evaluation.
+
+Clang 21.1.8 `-Os`, LLD 23.1.1, QEMU 10.2.1 virt, one RV64IM Zicsr
+TCG hart, icount shift 0, 32 MiB, no BIOS or NIC. The test entry
+runs a signed probe before Max8 and the unchanged small kernel after.
+Two cold boots matched including counters and PASS. The image used
+9076 bytes, 1120 BSS, 12 padding and 4096 stack reserved, totaling
+14304 of 16384. Max8 stack depth was not sampled.
+
+One rdinstret interval per execution includes reset, generating starts,
+slice selection, bounds, decisions, cache checks, updates, fallback,
+switches and an ordered result and path digest store. The checked
+traversal independently scans right to left for every result, inspects
+each valid snapshot and counts events. Its separate interval includes
+that execution. The measured traversal must match the checked digest.
+The [Python oracle](max8_test.py) reconstructs maxima and choices and
+checks the 32-bit digest and counts. A digest alone can collide.
+Excluded stream setup, edge tests, boot, serial output, compilation,
+host checks and Lean emission. An initial guest link needed memcpy
+for copying test state. Replaying both prefixes independently fixed
+that failure without a library. Build attempts were not timed.
+
+## Checks and handoff
+
+`python3 -B runtime/max8_test.py` passed. GCC 15.2.0 at `-O2` with
+`-fsanitize=undefined,bounds -fno-sanitize-recover=all` also passed.
+Parsed all 42 records and recomputed every fixed margin. The C tests
+covered 17 displacements with 64 single-position overlap edits and
+17 unchanged controls, backward ties, signed extremes, eight divergent
+prefix pairs and 11 invalid ranges per strategy preserving output
+and history. `python3 -B runtime/smoke.py` passed the combined replay,
+linked refusals, Lean monitor and schedule checks, prior serial and
+rollback tests and all 14 prior stack observations.
+
+Max8 is an isolated test candidate. No new Lean theorem or deployment
+eligibility. The existing mask proofs do not cover Max8, C, launcher,
+costs or QEMU. No physical hardware, held-out programs or targets,
+external benchmark scores or full repository gate in this lane.
+Independent supervisor verification remains required.
+
+**Next for research.** Extend the reported signed reduction result to
+two eight-sample slices with arbitrary valid starts. Prove that retaining
+a surviving rightmost maximum across an equal intersection and folding
+the incoming interval recovers both the fresh value and its rightmost
+absolute index, including backward ties. Cover full replacement on miss
+and unmodified state on refusal.
+
+## Prior final queue B refusal
+
+2026-12-16. [SQLite testing §§3.3–3.4](https://www.sqlite.org/testing.html)
+and [Linux 7.0 fail-nth](https://docs.kernel.org/7.0/fault-injection/fault-injection.html#proc-entries)
+motivated checking retry damage and actual fault delivery separately.
+Suite-only TEST_FAULT_B preserves ordinary A keys and budgets.
+[Schedule.final_b_retry_scores](Schedule.lean) assumes (16,15) cursors
+and supplied scores. A second miss holds both scores and B's last
+credit at 31 commits. Success gives 32 and selects both pending scores.
+The requested fixed-buffer prefix proof remains open.
+
+The suite passed with four expected double failures, 14 traced boots
+and nine edited learned records refused. Separate `--replay` cost 61187.
+At B the private 6 → 7 recovered once to 6 and 12 events. Learning
+changed (0,15) to (7,8). A retry 6 → 4 stopped with 11 events, learning
+(0,15) or fixed (0,0). All 97 log bytes matched, including A's 0P3,
+the prefix through 0o6, old 0p3 and NUL. The ordinary A sample
+`my pz` also passed. See [B test](README.md#check-bs-last-credit-after-a-finishes).
 
 | B fixture | Setup | Mixed | Changed | Total | Observed stack B |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -1,5 +1,6 @@
 """Build only the local, proof-selected guest. No arbitrary guest input."""
 import ast
+from contextlib import redirect_stdout
 from itertools import accumulate
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess as sp
 import tempfile
 import sys
 
+import max8_test
 import stack_test
 
 os.chdir(Path(__file__).resolve().parents[1])
@@ -764,7 +766,7 @@ def test_rolling(cmd, counts, observe):
 
 
 def test(policy, mode):
-    console = mode != "small"
+    console = mode not in ("small", "--max8")
     if not (0 < len(policy) <= 32 and policy.isascii() and policy.startswith("COUNT_LT ")):
         raise SystemExit("invalid phrasing")
     modules = ("AxiomProofs.RecompileRV64", "AxiomLang.Surface")
@@ -786,14 +788,28 @@ def test(policy, mode):
         counts = [ast.literal_eval(line) for line in oracle.splitlines()]
         check(len(counts) == 2 and all(len(row) == 31 and all(0 <= x <= 8 for x in row)
                                       for row in counts), "invalid window counts")
+    if mode == "--max8":
+        return test_max8(blocks)
     build_and_boot(blocks, counts, mode)
     if mode == "suite":
         build_and_boot(blocks, counts, "retry_b")
         build_and_boot(blocks, counts, "bad_scratch")
+        test_max8(blocks)
+
+
+def test_max8(blocks):
+    host = max8_test.host()
+    guest = build_and_boot(blocks, None, "--max8")
+    print("max8 passed", len(host), "host and", len(guest), "guest records")
+    for row in guest:
+        if row["variant"] == "causal" and row["status"] == "measured":
+            print(row["profile"], row["best_fixed"], row["metrics"])
+    return host + guest
 
 
 def build_and_boot(blocks, counts, mode):
-    console = mode != "small"
+    max8 = mode == "--max8"
+    console = mode != "small" and not max8
     final_window = "p" if mode in ("retry_b", "bad_retry_b") else "P"
     faults = ("p4", "pz") if final_window == "p" else ("g4", "pz")
     bad_retry = mode in ("bad_retry", "bad_retry_b")
@@ -805,11 +821,14 @@ def build_and_boot(blocks, counts, mode):
             ",".join(map(str, block)) + "\nret\n"
             for name, block in zip(ENTRIES, blocks)))
         objs = []
-        for src in ("runtime/boot.S", "runtime/kernel.c", "runtime/probe.S", asm):
+        driver = "runtime/max8_replay.c" if max8 else "runtime/kernel.c"
+        for src in ("runtime/boot.S", driver, "runtime/probe.S", asm):
             obj = base / (Path(src).stem + ".o")
             run(os.environ.get("RVCC","clang-21"), "--target=riscv64-unknown-elf",
                 "-march=rv64im_zicsr", "-mabi=lp64", "-mcmodel=medany", "-mno-relax",
                 *(["-DCONSOLE"] if console else []),
+                *(["-Dkernel=max8_boot"] if max8 and src == "runtime/boot.S" else []),
+                *(["-DMAX8_GUEST"] if max8 and src == driver else []),
                 *(["-DTEST_BAD_SCRATCH"] if mode == "bad_scratch" else []),
                 *(["-DTEST_BAD_RETRY"] if bad_retry else []),
                 *(["-DTEST_FAULT_B"] if final_window == "p" else []),
@@ -820,7 +839,7 @@ def build_and_boot(blocks, counts, mode):
         run("llvm-objcopy", "-O", "binary", elf, flat)
         image = flat.read_bytes()
         syms = linked_symbols(elf)
-        if mode in ("small", "suite"):
+        if mode in ("small", "suite", "--max8"):
             test_entry_binding(elf, image, syms, blocks)
         text = check_entries(elf.read_bytes(), image, syms, blocks)
         print("checked v1 COUNT_LT 7", *(f"{name}={syms[name]:#x}" for name in ENTRIES))
@@ -865,6 +884,7 @@ def build_and_boot(blocks, counts, mode):
                       "work", costs[n:], "total", sum(costs))
             compare_retry_costs(cmd, counts, before["pz"], observe, final_window)
             return
+        previous = None
         for _ in range(2):
             trace = run(*cmd, timeout=12)
             print(trace, end="")
@@ -872,6 +892,16 @@ def build_and_boot(blocks, counts, mode):
             check("checksum=4320" in trace and trace.endswith("PASS\n"), "guest failed")
             base_cost, hot = map(int, re.search(r"base=(\d+) hot=(\d+)", trace).groups())
             check(0 < hot < base_cost, "no net guest instruction gain")
+            if max8:
+                check(previous is None or previous == trace, "max8 cold replay changed")
+                previous = trace
+        if max8:
+            body, marker, _ = trace.partition("Sloprove OS / RV64\n")
+            check(marker and len(trace) <= 8192, "invalid max8 boot record")
+            reserved = syms["stack_top"] - BASE
+            check(reserved <= 16384 and syms["stack_top"] - syms["bss_end"] == 4096 and
+                  f"image={len(image)} reserved={reserved}\n" in trace, "max8 reservation")
+            return max8_test.reports(body, image_bytes=len(image), reserved_bytes=reserved)
         observe("", trace)
         print("image bytes", len(image))
 
@@ -880,7 +910,11 @@ if __name__ == "__main__":
     # Give Lean the bounded body as one argument. Do not pass the
     # proposal environment variable on to the build tools or emulator.
     policy = os.environ.pop("SLOPROVE_POLICY", "COUNT_LT 7")
-    if sys.argv[1:] in (["--console"], ["--replay"]):
+    if sys.argv[1:] == ["--max8"]:
+        with redirect_stdout(sys.stderr):
+            rows = test(policy, "--max8")
+        max8_test.publish(rows)
+    elif sys.argv[1:] in (["--console"], ["--replay"]):
         test(policy, sys.argv[1])
     elif not sys.argv[1:]:
         stack_test.test_observer()
@@ -888,4 +922,4 @@ if __name__ == "__main__":
         test(policy, "suite")
         test_replay_channels()
     else:
-        raise SystemExit("expected --console, --replay or no arguments")
+        raise SystemExit("expected --console, --replay, --max8 or no arguments")
