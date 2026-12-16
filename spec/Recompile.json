@@ -1,6 +1,34 @@
 {
-  "milestone": "Rightmost signed Max8 reuse with certified winner and budgeted serial recovery",
-  "commit_title": "Verify rightmost Max8 reuse and expiration through AxiomVM",
+  "milestone": "Rightmost signed Max8 across sequential point writes and budgeted VM recovery",
+  "commit_title": "Verify Max8 cache invalidation and recovery after point writes",
+  "max8_update": {
+    "evidence": "spec/RecompileMax8Update.md",
+    "tests": "tests/RecompileMax8Update.lean",
+    "fixture": {
+      "schema": "sloprove-bench-v1", "workload": "max8-v1", "variant": "point-update-vm",
+      "status": "fixture", "correct": true, "metrics": {},
+      "starts": [0,1,3,11,12], "maxima": [8,8,5,9,8]
+    },
+    "entries": ["Recompile.Max8.Update.rebind", "Recompile.Max8.Update.referenceTrace",
+      "AxiomProofs.Recompile.Max8.Update.edit", "AxiomProofs.Recompile.Max8.Update.replay",
+      "AxiomProofs.Recompile.Max8.Winner.advance"],
+    "contract": "Sequential Array Int32 snapshots. Nat index < size. Clear on any write in [start,start+8). Invalid edit stops replay. Query requires start+8 <= size. Denial preserves writes and clears the cache. No automatic retry.",
+    "bounds": {
+      "edit": {"index_checks": 1, "sample_reads": 0, "vm_fuel": 0,
+        "valid_writes": 1, "valid_cache_lookups": 1, "occupied_interval_comparisons_max": 2,
+        "invalid_writes": 0, "invalid_cache_lookups": 0},
+      "query_axes": ["sample_reads", "vm_stack_slots", "vm_fuel", "live_operands", "host_value_equalities", "cache_entries"],
+      "reuse": [1,3,6,2,1,1], "fresh_or_expired": [8,3,42,2,7,1],
+      "denied": {"sample_reads": 0, "vm_fuel": 0, "published": false},
+      "gate_bits": 30, "env_slots": 2, "fuel_per_call": 6
+    },
+    "controls": {"seed": 0, "query": 1, "columns": ["index","value","fuel","route","result","winner"],
+      "edits": [[8,12,6,"reuse",12,8],[4,12,42,"fresh",12,4],[2,-10,42,"fresh",7,1],
+        [7,8,42,"fresh",8,7],[4,12,41,"fresh",null,null]],
+      "sweep": {"cases": 780, "cleared": 312, "reuse": 360, "expired": 72, "fresh": 288, "reject": 60}},
+    "scope": "Full-grant event traces and per-query grant checks in Lean and AxiomVM. No concurrent or unreported writes, native correspondence, physical resource bound, timing or holdout.",
+    "verification": "Lean 4.36.0 targeted checks passed 2026-12-16. Supervisor uncached gate pending."
+  },
   "max8_winner": {
     "evidence": "spec/RecompileMax8.md",
     "tests": "tests/RecompileMax8Winner.lean",
@@ -70,6 +98,16 @@
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "max8_update_disjoint": "AxiomProofs.Recompile.Max8.Update.disjoint",
+    "max8_update_accepted": "AxiomProofs.Recompile.Max8.Update.accepted",
+    "max8_update_refused": "AxiomProofs.Recompile.Max8.Update.refused",
+    "max8_update_retained": "AxiomProofs.Recompile.Max8.Update.retained",
+    "max8_update_reuse_iff": "AxiomProofs.Recompile.Max8.Update.reuse_iff",
+    "max8_update_invalidated": "AxiomProofs.Recompile.Max8.Update.invalidated",
+    "max8_update_recovery_iff": "AxiomProofs.Recompile.Max8.Update.recovery_iff",
+    "max8_update_recovery_vm": "AxiomProofs.Recompile.Max8.Update.recovery_vm",
+    "max8_update_recovery_denied": "AxiomProofs.Recompile.Max8.Update.recovery_denied",
+    "max8_update_replay_exact": "AxiomProofs.Recompile.Max8.Update.replay_exact",
     "max8_winner_append_exact": "AxiomProofs.Recompile.Max8.Winner.append_exact",
     "max8_winner_scan_exact": "AxiomProofs.Recompile.Max8.Winner.scan_exact",
     "max8_winner_reference_exact": "AxiomProofs.Recompile.Max8.Winner.reference_exact",
@@ -2189,6 +2227,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMax8Update",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMax8Update.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMax8Update.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileMax8Update.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileMax8Update.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMax8Winner",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMax8Winner.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMax8Winner.lean",
@@ -2493,7 +2536,7 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "The runtime tie policy now has a signed VM proof. Index tracking changes tie reuse but adds host work. Move to fixed-target join correspondence before any performance decision. Revisit cache validation for mutable runtime state.",
+  "switch": "Sequential point writes now have a certificate proof, stale-winner controls and a fixed VM baseline. Switch to emitted joins. Revisit runtime mutation when every intervening write can be accounted for.",
   "next": [
     "Check the compiler lane's emitted signed Max8 joins against the typed gate for one fixed target, including signed extremes and wrong-join controls.",
     "Freeze policies and accounting before separate held-out inputs, programs and targets. Compare all costs including lookup, invalidation, switching, refusal and validation against the best feasible fixed plan."
