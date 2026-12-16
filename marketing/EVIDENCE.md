@@ -1,4 +1,71 @@
-# Cross check LLVM Shootout fib2 timing output and ELF sizes offline
+# Measure pinned LLVM fib2 Wasm size and cold and warm calls in Node
+
+2026-12-16 · [Method and limits](bench/FIB2.md) · [Runner](bench/fib2.mjs)
+· [Raw timings and pins](bench/fib2-results.json) · [Tests](bench/fib2.test.mjs)
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked these primary sources.
+
+- [LLVM fib2.c](https://raw.githubusercontent.com/llvm/llvm-test-suite/main/SingleSource/Benchmarks/Shootout/fib2.c)
+  recurses with two unit bases and defaults to 43 in main. The online
+  pinned revision was unavailable. Checked the supplied source against
+  its digest and revision. Use an iterative oracle and cap the exported
+  kernel at 30. Keep native lit results separate.
+- [V8 compilation pipeline](https://v8.dev/docs/wasm-compilation-pipeline)
+  describes lazy Liftoff compilation and background TurboFan tiering
+  without replacing an active call. [Node v26.15.0 timing API](https://nodejs.org/api/process.html#processhrtimebigint)
+  provides elapsed nanoseconds by subtracting `hrtime.bigint()` readings.
+  This clock cannot identify a tier. Reject pooled cold and warm means.
+  Use seven fresh processes per build, each with a timed first call,
+  five checked warmups and three timed calls at 30.
+- [Wasm binary sections](https://webassembly.github.io/spec/core/binary/modules.html)
+  use length-delimited payloads with IDs 10 for code, 11 for data and
+  12 for data count. Walk boundaries because a code byte 11 can also
+  end an expression. Reject unfamiliar layouts.
+
+**Proof boundary.** Published research `a86b4196` proves conditional
+ordered-write equivalence and the Watris frame change under required
+evidence, including zero host bytes at [6800,7072). The ordinary pilot
+reports scope and validates bytes. Only its separate checked wrapper
+pins Watris and invokes Lean on the candidate under asserted freshness.
+Read-only inspection only. No Lean coverage for fib2, actual host state,
+CLI glue, general Wasm or timing. No Sloprove fib2 candidate supplied.
+
+**Clang Oz was smallest.** Binaryen saved 8 bytes over O2 and lost by
+12 to Oz. The 118 bytes outside code hashed identically. No data
+section exists, so the zero pass has no target. The unchanged controls
+are local copies and carry no optimizer result.
+
+| wasm32 build | bytes | code bytes | validate µs | module µs | instance µs | first ms | warm ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Clang O2 | 184 | 66 | 98.433 | 154.591 | 82.762 | 6.717 | 4.918 |
+| Clang Oz | 164 | 46 | 88.220 | 164.781 | 85.369 | 5.234 | 3.525 |
+| Binaryen Oz on O2 | 176 | 58 | 96.234 | 163.869 | 89.139 | 7.220 | 5.561 |
+
+Medians from `node marketing/bench/fib2.mjs` on Linux x64, Node 26.13.1,
+V8 14.6.202.34-node.40. All 13 fixture checksums passed. All three
+modules validated and all 315 calls matched, including [1,1,2,89,10946,1346269]
+at [0,1,2,10,20,30]. The smaller Binaryen build had a higher warm median
+than O2 here. Shared process state and host noise limit timing comparisons.
+No official score, speed claim or rebuild.
+
+`node --test --test-isolation=none marketing/bench/*.test.mjs` passed
+99 tests. Seven focused tests also passed without the fixture variable,
+with one optional run skipped. Wrong answers in each call position,
+pin mismatches, extra sections and incomplete samples were rejected.
+Missing configuration, extra CLI option and unknown variant exited 1
+without metrics. The existing Wasm demo passed `bash -n` only this run.
+No full gate or PR execution. The supplied PR handoff lists base
+`0660c88c` for #1 and #66. It supplies no new execution checks to
+resolve the earlier holds, including #24 and #28.
+
+**Handoff.** Research should target a checked code-section rewrite for
+the single exported fib function, preserving i32 results, call behavior
+and traps with an explicit stack bound. With the other 118 bytes fixed,
+beating Oz requires at most 45 framed code bytes. Product should supply
+a pinned output and proof scope before a fourth timed row is added.
+
+## Earlier native LLVM Shootout fib2 timing output and ELF sizes
 
 2026-12-16 · [Offline replay and capture](bench/LLVM.md) · [Importer](bench/llvm.mjs)
 · [Synthetic capture](bench/llvm-fixture.json) · [Tests](bench/llvm.test.mjs)

@@ -1,0 +1,149 @@
+{
+  "date": "2026-12-16",
+  "schema": "sloprove-bench-v1",
+  "workload": "llvm-test-suite-Shootout-fib2-wasm32",
+  "status": "measured",
+  "comparable": false,
+  "correct": true,
+  "revision": "991f4160d4d6019d00064127d0a50ef905cc057e",
+  "source_sha256": "eb4e3db8eab1a8100fa3daa3b7584543414b2fcdd6d001725aa4350da46a698a",
+  "target": "wasm32",
+  "node": "v26.13.1",
+  "v8": "14.6.202.34-node.40",
+  "os": "linux",
+  "arch": "x64",
+  "inputs": [0,1,2,10,20,30],
+  "expected": [1,1,2,89,10946,1346269],
+  "timed_input": 30,
+  "rounds": 7,
+  "warmups": 5,
+  "repeats": 3,
+  "builds": [
+    {
+      "variant": "O2",
+      "control": {
+        "schema": "sloprove-wasm-v1",
+        "pass": "elide-zero-active-v1",
+        "objective": "size",
+        "target": "wasm",
+        "status": "unchanged",
+        "reason": "no_data",
+        "optimizer_run": false,
+        "input_sha256": "e757de609b9a6af88d3a4d4b6b0a6cf32c4f099dd3862773669a300d77d30337",
+        "output_sha256": "e757de609b9a6af88d3a4d4b6b0a6cf32c4f099dd3862773669a300d77d30337",
+        "input_bytes": 184,
+        "output_bytes": 184,
+        "saved_bytes": 0,
+        "assumptions": {
+          "fresh_zero": false,
+          "requires_fresh_zero": false
+        },
+        "checks": {
+          "node_validate_input": true,
+          "node_validate_output": true,
+          "data_count_absent": true,
+          "segments": 0,
+          "code_section_bytes": 66,
+          "custom_section_bytes": 75,
+          "outside_code_sha256": "4faea3dbcdc81ca5eebb96ee74d8ec451d1c7be8462ca992b9f2409a8712ed9b"
+        },
+        "proof_scope": "None for fib2. Independent identity control only."
+      },
+      "samples_ns": [
+        {"validate":98433,"compile":162256,"instantiate":82762,"first":7352433,"warm":[6301474,6260396,6309966]},
+        {"validate":99067,"compile":163778,"instantiate":99321,"first":7333382,"warm":[6297944,6354633,6295567]},
+        {"validate":96987,"compile":139482,"instantiate":69902,"first":5680422,"warm":[4852851,4756549,4828620]},
+        {"validate":117898,"compile":153802,"instantiate":90749,"first":7237276,"warm":[6281747,6295940,6291012]},
+        {"validate":105037,"compile":136401,"instantiate":72782,"first":5691481,"warm":[4843783,4720041,4631741]},
+        {"validate":83915,"compile":154591,"instantiate":71972,"first":6052158,"warm":[4715716,4650228,5265558]},
+        {"validate":92619,"compile":171729,"instantiate":197472,"first":6717445,"warm":[4917926,4681207,4731514]}
+      ],
+      "answers": [1,1,2,89,10946,1346269],
+      "median_ns": {"validate":98433,"compile":154591,"instantiate":82762,"first":6717445,"warm":4917926}
+    },
+    {
+      "variant": "Oz",
+      "control": {
+        "schema": "sloprove-wasm-v1",
+        "pass": "elide-zero-active-v1",
+        "objective": "size",
+        "target": "wasm",
+        "status": "unchanged",
+        "reason": "no_data",
+        "optimizer_run": false,
+        "input_sha256": "bff9238b1d2fc15b0b8adc89f7979da6acf787744af8be872e456beb6afded5a",
+        "output_sha256": "bff9238b1d2fc15b0b8adc89f7979da6acf787744af8be872e456beb6afded5a",
+        "input_bytes": 164,
+        "output_bytes": 164,
+        "saved_bytes": 0,
+        "assumptions": {
+          "fresh_zero": false,
+          "requires_fresh_zero": false
+        },
+        "checks": {
+          "node_validate_input": true,
+          "node_validate_output": true,
+          "data_count_absent": true,
+          "segments": 0,
+          "code_section_bytes": 46,
+          "custom_section_bytes": 75,
+          "outside_code_sha256": "4faea3dbcdc81ca5eebb96ee74d8ec451d1c7be8462ca992b9f2409a8712ed9b"
+        },
+        "proof_scope": "None for fib2. Independent identity control only."
+      },
+      "samples_ns": [
+        {"validate":94751,"compile":179415,"instantiate":88926,"first":5797460,"warm":[4379488,4322045,4322734]},
+        {"validate":91169,"compile":151003,"instantiate":110982,"first":6039300,"warm":[4380587,4326980,4331335]},
+        {"validate":96102,"compile":167722,"instantiate":85369,"first":5302447,"warm":[3384781,3414026,3524536]},
+        {"validate":83080,"compile":167822,"instantiate":77010,"first":5234238,"warm":[3469122,3628138,3499025]},
+        {"validate":84890,"compile":139569,"instantiate":88019,"first":5151831,"warm":[3521978,3464457,3453389]},
+        {"validate":88220,"compile":149650,"instantiate":71184,"first":4960201,"warm":[4200918,3572079,3659404]},
+        {"validate":81005,"compile":164781,"instantiate":75177,"first":4637452,"warm":[3513143,3450169,3509687]}
+      ],
+      "answers": [1,1,2,89,10946,1346269],
+      "median_ns": {"validate":88220,"compile":164781,"instantiate":85369,"first":5234238,"warm":3524536}
+    },
+    {
+      "variant": "binaryen",
+      "control": {
+        "schema": "sloprove-wasm-v1",
+        "pass": "elide-zero-active-v1",
+        "objective": "size",
+        "target": "wasm",
+        "status": "unchanged",
+        "reason": "no_data",
+        "optimizer_run": false,
+        "input_sha256": "a2c88ec78ebdcb36f0fc327a46bd5b60994b0dcabc9906ce23ecbc55085a0897",
+        "output_sha256": "a2c88ec78ebdcb36f0fc327a46bd5b60994b0dcabc9906ce23ecbc55085a0897",
+        "input_bytes": 176,
+        "output_bytes": 176,
+        "saved_bytes": 0,
+        "assumptions": {
+          "fresh_zero": false,
+          "requires_fresh_zero": false
+        },
+        "checks": {
+          "node_validate_input": true,
+          "node_validate_output": true,
+          "data_count_absent": true,
+          "segments": 0,
+          "code_section_bytes": 58,
+          "custom_section_bytes": 75,
+          "outside_code_sha256": "4faea3dbcdc81ca5eebb96ee74d8ec451d1c7be8462ca992b9f2409a8712ed9b"
+        },
+        "proof_scope": "None for fib2. Independent identity control only."
+      },
+      "samples_ns": [
+        {"validate":96018,"compile":170677,"instantiate":91613,"first":7436145,"warm":[5560700,4858131,4812424]},
+        {"validate":97337,"compile":168136,"instantiate":93210,"first":7178537,"warm":[6378655,6366102,6369325]},
+        {"validate":103689,"compile":163869,"instantiate":84901,"first":7219682,"warm":[6290985,5431712,4956628]},
+        {"validate":102383,"compile":182229,"instantiate":90235,"first":7401151,"warm":[6339528,6289580,6287206]},
+        {"validate":82568,"compile":156016,"instantiate":73901,"first":5948511,"warm":[5036186,4850598,4818739]},
+        {"validate":75493,"compile":155468,"instantiate":75898,"first":5942574,"warm":[4775856,4646614,4742239]},
+        {"validate":96234,"compile":156928,"instantiate":89139,"first":7320425,"warm":[6370442,6398786,6355521]}
+      ],
+      "answers": [1,1,2,89,10946,1346269],
+      "median_ns": {"validate":96234,"compile":163869,"instantiate":89139,"first":7219682,"warm":5560700}
+    }
+  ]
+}

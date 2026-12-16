@@ -1,4 +1,10 @@
-# Sloprove Bench offline import
+# Sloprove Bench
+
+For direct wasm32 kernel measurements with the supplied local pins, run
+`node marketing/bench/fib2.mjs`. See [fib2 in Node](FIB2.md) for setup,
+proof scope and limits, and [the recorded samples](fib2-results.json).
+
+## Offline import
 
 For the LLVM test-suite, run `node marketing/bench/llvm.mjs --fixture`.
 See [Shootout-fib2](LLVM.md) for the six-file capture and limits.
