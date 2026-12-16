@@ -1,5 +1,81 @@
 # OSS Game Bench
 
+## Check the 0 A.D. nonvisual replay sample
+
+Run these offline examples from the repository root with Python 3
+and its standard library. The first checks [synthetic diagnostics](replay-synthetic.json)
+against a [separate frozen manifest](replay-reference.json). The second
+reports an unavailable engine.
+
+```sh
+python3 -B cybersprite/bench/replay.py < cybersprite/bench/replay-synthetic.json
+printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/replay.py
+```
+
+Expect one `sloprove-bench-v1` report for `0ad-replay-v1`, variant
+`reference`. The sample covers turns 0 through 40 with full checks at
+0, 19 and 39 plus a separate final state. All hashes, mod versions and
+the revision are invented. No engine, game data or replay file is needed.
+
+| Evidence | Exit | Status | Correct |
+| --- | ---: | --- | --- |
+| All scheduled hashes and final state agree | 0 | fixture | true |
+| Exact unavailable record | 0 | skipped | null |
+| Complete record with a differing hash | 1 | failed | false |
+| Incomplete, malformed, different configuration or abnormal exit | 2 | failed | null |
+
+### Diagnostic format and bounds
+
+Use one UTF-8 JSON object on stdin, at most 262,144 bytes including
+whitespace. The separate manifest is limited to 32,768 bytes. File reads
+stop at the respective limit plus one. Match the keys and types in the
+samples exactly. Duplicate keys and extra fields fail. The CLI accepts
+no arguments and uses only the adjacent synthetic reference.
+
+- Bind the exact engine revision, ordered `name@version` mods, source
+  and lowercase SHA-256 of the complete original `commands.txt` bytes.
+  The CLI cannot verify these declarations. Require integer exit code 0.
+- Keep every turn, hash and final diagnostic in emission order, one string
+  per line without line terminators. Exclude unrelated logging. This
+  profile allows 1–8,192 consecutive turns from zero with one constant
+  positive unsigned 32-bit turn length. Require at least one full check.
+- Use exact `Turn N (L)...` markers. Match each scheduled marker with the
+  immediately following `hash ok (H)` or `hash MISMATCH (H != R)` line.
+  H is the computed hash. R must equal the frozen replay value and differ
+  from H. Quick hashes, extra checks and inconsistent mismatch messages
+  invalidate the record. End with exactly one `# Final state: H` line.
+  All state hashes use 32 lowercase hex digits in this profile.
+- A complete disagreement identifies the first differing checkpoint
+  or the final state. Malformed evidence anywhere takes priority.
+  Only success returns the checked turns and final hash. All reports
+  have empty metrics.
+
+### External capture prerequisites and provenance
+
+1. A separate installation needs a pinned Pyrogenesis build, matching
+   data and mods, and a public replay with full checks. Use the
+   [nonvisual replay mode](https://raw.githubusercontent.com/0ad/0ad/master/binaries/system/readme.txt)
+   with full tests enabled and quick tests disabled. Confirm version,
+   mod compatibility, digest, complete diagnostics and clean exit
+   outside this parser. Refuse incompatible mods or replay errors
+   before normalization. Keep raw logs and commands out of the lane.
+2. Have the supervisor independently verify and freeze the reference
+   before evaluating a capture. Use logged turn numbers at actual full
+   checks and the independently observed final state. Never derive the
+   reference from a candidate. For this separate caller interface,
+   `replay.check(raw, reference=manifest_bytes)` takes two UTF-8 JSON
+   byte strings with matching `source` set to `recorded`. This remains
+   a fixture comparison. The parser cannot authenticate either input.
+3. [Engine replay code](https://raw.githubusercontent.com/0ad/0ad/master/source/ps/Replay.cpp)
+   carries GPL v2 or later. [Release 28 artwork](https://play0ad.com/new-release-0-a-d-release-28-boiorix/)
+   uses CC BY-SA 3.0. Check separate mod and replay permissions for
+   any external capture. No engine source, artwork or replay is bundled.
+
+The [state serializer](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/system/ComponentManagerSerialization.cpp)
+omits local entities. Agreement only covers the reported hashes at
+selected points. No rendering statistics, execution cost, L0–L4
+transform or formal simulation equivalence is established.
+
 ## Check the public Stockfish sample
 
 From the repository root, use Python 3 with its standard library. Tested
@@ -27,7 +103,7 @@ To report that no engine ran, use the explicit skip record.
 printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/stockfish.py
 ```
 
-## Input contract
+### Input contract
 
 Supply one UTF-8 JSON object on stdin, at most 4,096 bytes including
 whitespace. The parser reads at most 4,097 bytes. Use the exact keys and
@@ -58,7 +134,7 @@ Only success includes case results. Failure indices are zero-based.
 Recorded summaries also stay at fixture status. No engine is launched,
 no timing is collected and no L0–L4 transformation is supported.
 
-## Prerequisites and provenance
+### Prerequisites and provenance
 
 - **External execution** requires a separately installed
   [Stockfish 17.1](https://github.com/official-stockfish/Stockfish/releases/tag/sf_17.1)
@@ -75,9 +151,10 @@ no timing is collected and no L0–L4 transformation is supported.
   identify ODbL training data. That statement alone does not establish
   the license of a network file.
 
-These three public positions are development inputs. Reserve unseen chess
+## Evaluation split
+
+The synthetic replay and three public positions are development inputs. Reserve unseen chess
 positions, new replay inputs and a separate target until the protocol and
-parameters are frozen. Reserve all of SuperTuxKart from tuning. Future
-0 A.D. nonvisual replay checks should compare state hashes by turn.
+parameters are frozen. Reserve all of SuperTuxKart from tuning.
 Keep rendering frame times and external scores separate from simulation
 correctness and the public max8 integration fixture.

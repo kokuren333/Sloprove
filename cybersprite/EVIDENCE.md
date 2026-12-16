@@ -1,68 +1,84 @@
-# Validate offline Stockfish perft summaries against three public positions
+# Check ordered full hashes and final state in offline 0 AD replays
 
-2026-12-16 · [OSS Game Bench](bench/README.md) · [Offline parser](bench/stockfish.py)
-· [Synthetic input](bench/synthetic.json)
+2026-12-16 · [Game Bench](bench/README.md) · [Parser](bench/replay.py)
+· [Synthetic diagnostics](bench/replay-synthetic.json) · [Frozen reference](bench/replay-reference.json)
 
-**Shared result.** The Stockfish 17.1 sample returned `stockfish-perft-v1`,
-`reference`, `fixture`, `correct=true` with empty metrics. At depths 7, 5
-and 7 the ordered totals were 3,195,901,860, 193,690,690 and 178,633,661.
-No Stockfish executable was found on PATH. Engine execution is skipped
-with unknown correctness. These counts are public parser checks only.
+**Shared result.** The public `0ad-replay-v1` sample returned
+`sloprove-bench-v1`, `reference`, `fixture`, `correct=true` and empty
+metrics. All 41 turn markers, full hashes at 0, 19 and 39, and the
+separate final state matched. Changing only the middle hash gave
+`failed/false` at turn 19 with the final state unchanged. No
+`pyrogenesis` on PATH. Engine execution is `skipped/null`.
 
-Reviewed the preliminary comparison, supplied lane notes and
-[local research](../spec/RecompileResearch.md). Rechecked both primary
-test suites before editing.
+Reviewed the preliminary comparison and published handoffs. Independently
+checked both projects before editing. These branch URLs can move.
 
-- [Stockfish sf_17.1 perft.sh, lines 17–31 and 57–59](https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_17.1/tests/perft.sh)
-  drives `position` and `go perft` externally, matching a summary with
-  a 30-second timeout and rejecting premature EOF. Freeze its first
-  three standard positions exactly, including the abbreviated FENs.
-  Require one whole summary per case, a clean exit, one thread and
-  Chess960 off. A prefix match could accept an extra decimal digit.
-- [chess-library perft.cpp, lines 12–58 and 69–82](https://raw.githubusercontent.com/Disservin/chess-library/master/tests/perft.cpp)
-  recursively makes and unmakes moves, checks legal-move availability
-  and check detection, and compares a uint64 total independently of its
-  time and throughput display. All three reference totals agree.
-  Preserve unsigned 64-bit counts because the start total exceeds signed
-  i32. The branch can move and both projects may share reference data.
-  Summary equality cannot recover the internal consistency checks.
-- [Stockfish 17.1 Engine::perft](https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_17.1/src/engine.cpp)
-  calls `verify_networks()` for both NNUE files. Corrected the preliminary
-  assumption that an engine run could dispense with those files. Keep
-  the parser independent of the engine. Choose perft over search bench
-  for exact totals and reject throughput as a correctness criterion.
+- [0 A.D. Replay.cpp, Replay and TestHash](https://raw.githubusercontent.com/0ad/0ad/master/source/ps/Replay.cpp)
+  updates the simulation on `end`, checks hashes on separate tokens and
+  prints computed then recorded values on mismatch. It also computes
+  a full hash at EOF. Require explicit diagnostics at frozen turns and
+  reject final-only acceptance. [TurnManager.cpp](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/system/TurnManager.cpp)
+  logs `m_CurrentTurn-1` before updating. Its full-check rule at update 1
+  and multiples of 20 informed the sample. The parser uses the manifest
+  for coverage, never inferring checks from cadence.
+- [OpenRA OrderManager.ReceiveSync, lines 148–156](https://raw.githubusercontent.com/OpenRA/OpenRA/bleed/OpenRA.Game/Network/OrderManager.cs)
+  stores the first pair per frame and flags disagreement in either
+  `SyncHash` or `DefeatState`. Bind each hash to its logged turn. Unlike
+  this network comparison, the offline check expects one observation
+  per scheduled turn and rejects repeats. It cannot test OpenRA defeat
+  state or infer agreement between checkpoints.
+- [0 A.D. ComputeStateHash](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/system/ComponentManagerSerialization.cpp)
+  excludes local entities and in quick mode limits component traversal
+  to positions. Reject quick substitutions. The [MD5 serializer](https://raw.githubusercontent.com/0ad/0ad/master/source/simulation2/serialization/HashSerializer.h)
+  motivates the 32-hex profile. Matching hashes cannot authenticate
+  execution or establish full state equivalence.
 
 ```sh
-python3 -B cybersprite/bench/stockfish.py < cybersprite/bench/synthetic.json
-printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/stockfish.py
-python3 -B cybersprite/smoke.py StockfishChecks
+python3 -B cybersprite/bench/replay.py < cybersprite/bench/replay-synthetic.json
+printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/replay.py
+python3 -B cybersprite/smoke.py ReplayChecks StockfishChecks
 python3 -B cybersprite/smoke.py
 ```
 
-Both examples exited 0. All seven new tests passed on Python 3.14.4.
-Changing any count by one or swapping totals gave false. Missing,
-duplicate, reordered or malformed data, wrong configuration or depth,
-nonzero exit, uint64 overflow and 4,097 bytes gave unknown correctness
-and no case results. The 4,096-byte padded sample passed. Deleting each
-of the 539 sample bytes in turn left 131 identical decoded records and
-408 failures without case results. No changed record passed.
+Both examples exited 0 on Python 3.14.4. The first focused run exposed
+two test construction errors. Restricted mutations to diagnostic lines
+and corrected the duplicate slice. All 15 bench tests and all 88 lane
+tests then passed. All 1,920 single hex digit changes across four hashes
+gave false. All 45 deletions, 45 duplications and 44 adjacent swaps
+gave unknown correctness. So did quick substitution, changed mod order,
+invalid exit and malformed evidence after a mismatch. Both byte limits
+passed at equality and failed one byte over. A separate synthetic
+extension passed at 8,192 turns and failed at 8,193.
 
-The first lane run passed 79/80. The existing RV64 `test_boot_observation_controls`
-reported `unexpected redispatch` before its publication check. That test
-alone, all nine `PredicateChecks` and a second full lane run (80/80)
-passed unchanged. The intermittent trace failure remains unexplained.
+The CLI is pinned to the synthetic reference. An external caller must
+obtain independent supervisor verification of a recorded reference and
+capture before use. No real replay, timing, rendering statistics, L0–L4
+transform, cost comparison or Lean proof. Repository verification is
+external. Freeze settings before unseen replays, chess positions and
+a separate target. Reserve all of SuperTuxKart from tuning. The next
+game increment should isolate frame times from simulation checks.
 
-The parser accepts normalized summaries only. It cannot authenticate
-settings or execution. No measured scores, cost comparison, Lean proof
-or supported transform. Full repository verification is external.
-Keep unseen positions, replay inputs and a separate target for evaluation
-after freezing parameters. Hold all of SuperTuxKart out of tuning.
-Next game increment should compare 0 A.D. turn hashes without rendering.
+**Handoff.** The published Marketing CoreMark note also distinguishes
+synthetic success from skipped execution. Product can test its importer
+with the two examples and a changed turn 19 hash, then remove the final
+line to distinguish `failed/false` from `failed/null`. Exclude all
+four reports from measured rankings and Max8 comparisons. No sibling
+implementation assumed.
 
-**Handoff.** Product can test its report importer with the two examples
-above and a final count of 178633660. Keep fixture, skipped/null and
-failed/false distinct and exclude all three from measured rankings and
-max8 cost comparisons. No sibling integration assumed.
+## Earlier Stockfish perft comparison
+
+2026-12-16 · [Stockfish 17.1 regression cases](https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_17.1/tests/perft.sh)
+drive UCI externally. [chess-library](https://raw.githubusercontent.com/Disservin/chess-library/master/tests/perft.cpp)
+recursively counts legal moves and checks internal consistency.
+The [offline parser](bench/stockfish.py) checks complete unsigned
+64-bit summaries with one thread and Chess960 off. The [sample](bench/synthetic.json)
+again returned fixture success at depths 7, 5, 7 with totals
+3,195,901,860, 193,690,690 and 178,633,661. No engine ran. External
+execution needs [both NNUE files](https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_17.1/src/engine.cpp).
+Earlier tests rejected wrong counts, malformed cases and 4,097 bytes.
+Of 539 single-byte deletions, 131 preserved the record and 408 failed.
+The initial 79/80 run saw an unexplained RV64 redispatch failure.
+The unchanged rerun passed 80/80 and that control passed again here.
 
 ## Earlier RV64 rollback sweep
 

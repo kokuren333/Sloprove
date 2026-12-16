@@ -13,7 +13,7 @@ import zlib
 
 import bridge
 import export
-from bench import stockfish
+from bench import replay, stockfish
 from rv64 import boot
 from rv64 import compare as rv
 from rv64 import footprint
@@ -1682,6 +1682,145 @@ class StockfishChecks(unittest.TestCase):
             self.assertEqual(report["status"], status)
             self.assertIs(report["correct"], correct)
             self.assertEqual(report["metrics"], {})
+        run = subprocess.run([*cmd, "--run"], input=self.raw, capture_output=True, timeout=10)
+        self.assertEqual((run.returncode, run.stdout), (2, b""))
+
+
+class ReplayChecks(unittest.TestCase):
+    def setUp(self):
+        self.raw = Path(replay.__file__).with_name("replay-synthetic.json").read_bytes()
+        self.doc = json.loads(self.raw)
+        self.lines = self.doc["diagnostics"]
+        self.reference = replay.REFERENCE.read_bytes()
+        self.manifest = json.loads(self.reference)
+
+    def rejected(self, doc, correct=None, **kwargs):
+        raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
+        report = replay.check(raw, **kwargs)
+        self.assertEqual(report["status"], "failed")
+        self.assertIs(report["correct"], correct)
+        self.assertEqual(report["metrics"], {})
+        self.assertTrue({"full_hash_turns", "final", "last_turn"}.isdisjoint(report))
+        return report
+
+    def test_frozen_sequence(self):
+        report = replay.check(self.raw)
+        self.assertEqual(report["schema"], "sloprove-bench-v1")
+        self.assertEqual(report["workload"], "0ad-replay-v1")
+        self.assertEqual(report["variant"], "reference")
+        self.assertEqual(report["status"], "fixture")
+        self.assertIs(report["correct"], True)
+        self.assertEqual(report["metrics"], {})
+        self.assertEqual(report["source"], "synthetic")
+        self.assertEqual(report["full_hash_turns"], [0, 19, 39])
+        self.assertEqual(report["last_turn"], 40)
+        self.assertEqual(report["final"], "abcdef0123456789abcdef0123456789")
+        for key in ("engine_revision", "mods", "replay_sha256"):
+            self.assertEqual(report[key], self.doc[key])
+
+    def test_all_single_hex_changes(self):
+        # Even an "ok" message must agree with the independent manifest.
+        for index, turn in ((1, 0), (21, 19), (42, 39), (44, None)):
+            line = self.lines[index]
+            original = line.removeprefix("hash ok (").removesuffix(")").removeprefix("# Final state: ")
+            self.assertEqual(len(original), 32)
+            for i, old in enumerate(original):
+                for digit in "0123456789abcdef":
+                    if digit != old:
+                        changed = original[:i] + digit + original[i + 1:]
+                        self.lines[index] = line.replace(original, changed)
+                        result = self.rejected(self.doc, False, reference=self.reference)
+                        self.assertEqual(result.get("turn"), turn)
+            self.lines[index] = line
+
+    def test_engine_mismatch_and_incomplete_record(self):
+        actual, expected = "a" * 32, "2" * 32
+        middle = self.lines.index(f"hash ok ({expected})")
+        for bad in (f"hash MISMATCH ({expected} != {actual})",
+                    f"hash MISMATCH ({expected} != {expected})",
+                    f"hash-quick ok ({expected})", f"hash ok ({expected})\n",
+                    f"hash ok ({'A' * 32})", f"hash ok ({expected[:-1]})", None):
+            self.lines[middle] = bad
+            self.rejected(self.doc)
+        self.lines[middle] = f"hash MISMATCH ({actual} != {expected})"
+        self.assertEqual(self.rejected(self.doc, False)["turn"], 19)
+        self.lines[1] = f"hash ok ({actual})"
+        self.assertEqual(self.rejected(self.doc, False)["turn"], 0)
+        self.lines[-1] += " extra"
+        self.rejected(self.doc)
+
+    def test_missing_duplicate_and_out_of_order(self):
+        rows = self.lines
+        self.assertEqual(len(rows), 45)
+        for i in range(len(rows)):
+            self.rejected(dict(self.doc, diagnostics=rows[:i] + rows[i + 1:]))
+            self.rejected(dict(self.doc, diagnostics=rows[:i + 1] + rows[i:]))
+            if i:
+                swapped = rows.copy()
+                swapped[i - 1], swapped[i] = swapped[i], swapped[i - 1]
+                self.rejected(dict(self.doc, diagnostics=swapped))
+        self.rejected(dict(self.doc, diagnostics=rows[-1:]))
+        self.rejected(dict(self.doc, diagnostics=None))
+        for marker in ("Turn 01 (200)...", "Turn 2 (200)...", "Turn 1 (201)..."):
+            rows[2] = marker
+            self.rejected(self.doc)
+
+    def test_configuration_and_completion(self):
+        for key in self.doc:
+            self.rejected({k: v for k, v in self.doc.items() if k != key})
+        for key, value in (("source", "recorded"), ("source", "unavailable"),
+                           ("engine_revision", "synthetic-0ad-v2"), ("replay_sha256", "a" * 64),
+                           ("mods", self.doc["mods"][::-1]), ("exit_code", False),
+                           ("exit_code", 0.0), ("exit_code", 1), ("reference", self.manifest),
+                           ("fps", 120)):
+            self.rejected(dict(self.doc, **{key: value}))
+
+    def test_reference_binding_and_limits(self):
+        a, b, c = self.manifest["checkpoints"]
+        for rows in ([], [a, c], [a, a, c], [a, c, b], [[False, a[1]], b, c],
+                     [a, [20, b[1]], c], [a, b, [41, c[1]]], [a, b, [39, ""]]):
+            ref = dict(self.manifest, checkpoints=rows)
+            self.rejected(self.raw, reference=json.dumps(ref).encode())
+        for change in (dict(last_turn=8192), dict(turn_length=0), dict(final=""),
+                       dict(mods=["mod@1", "mod@2"]), dict(replay_sha256=""), dict(extra=0)):
+            ref = dict(self.manifest, **change)
+            self.rejected(self.raw, reference=json.dumps(ref).encode())
+        full = self.reference.ljust(32768)
+        self.assertEqual(replay.check(self.raw, reference=full), replay.check(self.raw))
+        for ref in (full + b" ", b"", b'{"mods":[],"mods":[]}'):
+            self.rejected(self.raw, reference=ref)
+
+    def test_recorded_requires_separate_reference(self):
+        # Exercise the external caller interface with invented data only.
+        binding = dict(source="recorded", engine_revision="mock-v2", mods=["mock@2"])
+        raw = json.dumps(dict(self.doc, **binding)).encode()
+        self.rejected(raw)
+        ref = json.dumps(dict(self.manifest, **binding)).encode()
+        result = replay.check(raw, reference=ref)
+        self.assertEqual(result["status"], "fixture")
+        self.assertIs(result["correct"], True)
+        self.assertEqual(result["metrics"], {})
+
+    def test_json_limits_and_cli(self):
+        full = self.raw.ljust(262144)
+        self.assertEqual(replay.check(full), replay.check(self.raw))
+        for raw in (b"\xff", b"null", b"[" * 1500 + b"]" * 1500, self.raw + b"{}",
+                    self.raw.replace(b'"exit_code":', b'"exit_code":1,"exit_code":')):
+            self.rejected(raw)
+        cmd = [sys.executable, "-B", replay.__file__]
+        for raw, code, status, correct in (
+                (self.raw, 0, "fixture", True),
+                (b'{"source":"unavailable"}', 0, "skipped", None),
+                (self.raw.replace(b"2" * 32, b"f" * 32), 1, "failed", False),
+                (self.raw.replace(b"hash ok", b"hash-quick ok"), 2, "failed", None),
+                (b"", 2, "failed", None), (full + b" ", 2, "failed", None)):
+            run = subprocess.run(cmd, input=raw, capture_output=True, timeout=10)
+            self.assertEqual((run.returncode, run.stderr), (code, b""))
+            result = json.loads(run.stdout)
+            self.assertEqual(result, replay.check(raw))
+            self.assertEqual(result["status"], status)
+            self.assertIs(result["correct"], correct)
+            self.assertEqual(result["metrics"], {})
         run = subprocess.run([*cmd, "--run"], input=self.raw, capture_output=True, timeout=10)
         self.assertEqual((run.returncode, run.stdout), (2, b""))
 

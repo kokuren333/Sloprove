@@ -1,0 +1,14 @@
+{
+  "source": "synthetic",
+  "engine_revision": "synthetic-0ad-v1",
+  "mods": ["mod@fixture1", "public@fixture1"],
+  "replay_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "turn_length": 200,
+  "last_turn": 40,
+  "checkpoints": [
+    [0, "11111111111111111111111111111111"],
+    [19, "22222222222222222222222222222222"],
+    [39, "33333333333333333333333333333333"]
+  ],
+  "final": "abcdef0123456789abcdef0123456789"
+}
