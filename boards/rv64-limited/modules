@@ -1,0 +1,8 @@
+AxiomLang/Core
+AxiomLang/Surface
+AxiomLang/Entry
+AxiomVM/VM
+AxiomVM/Kernel
+AxiomVM/Restore
+AxiomVM/BootSession
+AxiomVM/SessionEntry
