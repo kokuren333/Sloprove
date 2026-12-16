@@ -1,7 +1,7 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Evaluate the frozen Max8 selector on disjoint stride schedules",
+  "milestone": "Separate Max8 selector costs from maximum expiration with paired traces",
   "date": "2026-12-16",
   "max8": {
     "command": "python3 -B self-improvement/max8_bench.py",
@@ -14,6 +14,35 @@
     "checks": "max8_checks.py",
     "lean_proof": false,
     "l3_input": false,
+    "paired_diagnostic": {
+      "command": "python3 -B self-improvement/max8_bench.py --paired",
+      "variant": "causal-cache-paired-v1",
+      "status": "fixture",
+      "limits": {
+        "signed_bits": 32, "samples": [8, 8200], "starts": [1, 1025],
+        "width": 8, "queue_entries": 8, "cache_pairs": 1, "row_retries": 1,
+        "fixed": ["scan", "deque", "cache"], "reuse_stride": 1,
+        "training_rows": 5, "training_windows_per_row": 129, "rules": 10,
+        "reused_schedule_holdout_rows": 6, "new_holdout_schedules": 0,
+        "shared_lcg32_seed": 51, "patterns": ["increasing", "decreasing", "duplicates", "random"],
+        "duplicates": [-2147483648, 2147483647], "cells": 24, "windows_per_cell": 1025
+      },
+      "before": 2, "after": "cache-2", "best_fixed": "scan",
+      "modeled_events": {
+        "training": 397712, "generation_and_ranking_included": 20,
+        "training_checking_included": 180700, "total_checking_included": 2825980,
+        "diagnostic": {"scan": 1082736, "deque": 1279143, "cache": 1121815, "before": 1176989, "after": 1173441},
+        "diagnostic_control_cost": 4660683, "after_switches": 3252, "after_fallbacks": 1620,
+        "after_expired": 2163, "after_regret": 90705, "end_to_end": 6231836,
+        "selector_balance": {"increasing_vs_scan": 58580, "expiration_penalty": 34608, "writes_avoided": 2483, "delta_vs_scan": 90705},
+        "prior_schedule_holdout_balance": {"increasing_vs_scan": 14645, "expiration_penalty": 4064, "writes_avoided": 1507, "delta_vs_scan": 17202},
+        "prior_cached_pilot_balance": {"increasing_vs_scan": 7219, "expiration_penalty": 4912, "writes_avoided": 1874, "delta_vs_scan": 10257}
+      },
+      "panels_to_strict_gain_vs_before": 1426,
+      "panels_to_strict_gain_vs_best_fixed": null,
+      "decision": "reject cost", "retained": "scan",
+      "fault_control": {"row": "bursts/duplicates", "rollbacks": 1, "published": 24600, "extra_events": 17431}
+    },
     "schedule_holdout": {
       "command": "python3 -B self-improvement/max8_bench.py --holdout",
       "variant": "causal-cache-holdout-v1",

@@ -1,4 +1,106 @@
-# Evaluate the frozen Max8 selector on disjoint stride schedules
+# Separate Max8 selector costs from maximum expiration with paired traces
+
+2026-12-16. **Retain fixed scan.** The prior 17,202-event loss breaks
+down into 14,645 modeled events over scan with increasing values, 4,064
+extra for 254 expirations and 1,507 saved writes. On the new 24-cell
+diagnostic the frozen cache rule lost 90,705 to scan and saved 3,548
+over the prior deque rule. All 13 policies returned `[8,8,5,9,8]` on
+public max8-v1. The published Runtime replay also favored recomputation
+on its own inputs. Its guest instructions are separate from these counts.
+
+Reviewed the preliminary comparison and published handoffs. Independently
+checked both primary sources before editing.
+
+- [NIST/SEMATECH §5.3.3.2](https://www.itl.nist.gov/div898/handbook/pri/section3/pri332.htm)
+  places each of four dosages once in each of three furnace runs.
+  Likewise, hold starts fixed and replay each pattern once per schedule.
+  The design controls comparisons within a block. Our deterministic
+  replay has no randomized replicates or statistical inference.
+- [Bottleneck 1.3.7.post0.dev7 move_argmax](https://bottleneck.readthedocs.io/en/latest/bottleneck.move.html#bottleneck.move.move_argmax)
+  counts from the right and picks the rightmost tie. Width eight gives
+  offset zero on increasing values and seven on decreasing values.
+  This predicts which outgoing winners expire and motivates a tied
+  control. Its float64 offsets cannot validate signed i32 outputs.
+  We check every ordered maximum with the existing slice oracle.
+
+## Replay the paired diagnostic
+
+```sh
+python3 -B self-improvement/max8_bench.py --paired
+```
+
+Standard Python 3.10+, built-in inputs only. The [launcher](max8_bench.py)
+emits one `sloprove-bench-v1` JSON object, variant `causal-cache-paired-v1`,
+status `fixture`. The [contract](max8_spec.py) allows 8–8,200 signed i32
+samples and 1–1,025 valid zero-based starts per row. Each cell starts
+cold with 1,025 windows. The five training rows and ten-rule search
+stay unchanged. Require deque k=2 before and cache k=2 after, frozen
+before generating the diagnostic. Reject retuning on the reused schedules.
+Only observed strides drive decisions. The public fixture remains separate.
+
+For each of the six schedules below, start at zero and repeat its runs
+for 1,024 transitions. Reset the LCG to 51, advance with
+`(1664525 * state + 1013904223) mod 2^32` and subtract 2^31 for each
+sample through the final window. Use that prefix in original, ascending
+and descending order. The separate duplicate control alternates i32
+minimum and maximum, starting with minimum. Equal spans share inputs.
+These are paired diagnostics on previously seen schedules.
+
+| Pattern | Scan | Deque | Cache | Before | After | After expirations | After switches |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Increasing | 270684 | 313812 | 267648 | 292977 | 285329 | 0 | 813 |
+| Decreasing | 270684 | 313812 | 316800 | 292977 | 316305 | 1936 | 813 |
+| Duplicates | 270684 | 324582 | 266112 | 295169 | 284361 | 0 | 813 |
+| LCG order | 270684 | 326937 | 271255 | 295866 | 287446 | 227 | 813 |
+| Whole panel | 1082736 | 1279143 | 1121815 | 1176989 | 1173441 | 2163 | 3252 |
+
+**Schedule effect.** With identical increasing inputs and 512 steps of
+each stride, bursts lost 2,117 to scan with 128 switches. gapFirst96And32
+lost 226 with 15 switches. The difference includes cold entries and lost
+reuse. On gapHeavy the selector never switched and still paid 5,125 for
+five control events per window.
+
+**Order effect.** Reversing increasing inputs added 30,976 across six
+rows with identical decisions. Each expired winner costs 21 events
+including eventual discard versus five for an increasing hit. Keeping a
+surviving winner without rewriting saves one. Thus the whole panel lost
+`4 × 14645 + 16 × 2163 − 2483 = 90705` to scan. The JSON gives per-cell
+counts and regret against the cheapest fixed policy at each scope.
+On gapFirst96And32 with duplicates the selector beat scan by 22 yet
+lost 740 to fixed cache.
+
+**Why the prior loss grew.** Replaying both historical schedule sets
+with prefixes of the same increasing stream raised the loss from 7,219
+to 14,645. On their original inputs the net expiration and write cost
+fell from 3,038 to 2,557. Together these explain the increase from
+10,257 to 17,202. The 481-event offset depends on both values and the
+windows visited, so it cannot be attributed to the seed alone.
+
+Training cost 397,712 including 20 generation and ranking events.
+The four comparators cost 4,660,683. Adding the proposal gives 6,231,836
+including 2,825,980 for checking. Paying setup once requires 1,426
+identical panels for strict gain over the prior rule. The proposal never
+breaks even against scan. Data preparation, diagnostic analysis, tests and
+formatting are outside the model.
+
+On Python 3.14.4 the [smoke hook](max8_checks.py) passed with
+`python3 -B -c 'import max8_checks; max8_checks.smoke()'` from
+`self-improvement/`. All five policies matched 24,600 ordered outputs
+each. Tests checked departures directly against the seven survivors,
+refused seven invalid or reused seeds and reproduced the prior loss.
+A bad final maximum on bursts/duplicates forced one scan retry, added
+17,431 and published 24,600 checked values. The proposal was rejected.
+Two paired launches matched byte for byte and all three earlier reports
+kept their original hashes.
+
+Host simulation only. No native program, game, target transfer, L3 input,
+timing or Lean certification of this selector. Supervisor verification
+remains external. **Runtime handoff.** Replay bursts and gapFirst96And32
+on RV64 with the same ascending and reversed seed-51 prefix, no writes.
+Check ordered maxima and count guest instructions, expirations and
+switches separately. No sibling code imported.
+
+## Earlier frozen Max8 selector on disjoint stride schedules
 
 2026-12-16. **Retain fixed scan.** On six new schedules the frozen cache
 rule saved 7,993 modeled events over the prior deque rule and lost 17,202

@@ -295,6 +295,122 @@ def holdout_experiment():
           "modeled events", m["end_to_end"], m["decision"])
 
 
+def paired_experiment():
+    pilot = bench.PAIRED
+    report = json.loads(json.dumps(bench.report(pilot)))
+    m = report["metrics"]
+    runs = m["diagnostic"]["runs"]
+    require(report["variant"] == "causal-cache-paired-v1" and report["status"] == "fixture"
+            and report["correct"] and "held_out" not in report["inputs"]
+            and report["inputs"]["shared_seed"] == 51 and len(report["fixture_outputs"]) == 13
+            and all(tuple(v) == EXPECTED for v in report["fixture_outputs"].values())
+            and (runs["after"]["policy"], m["training"]) == bench.synthesize(bench.HOLDOUT)
+            and runs["before"]["policy"] == 2 and runs["after"]["policy"] == "cache-2",
+            "paired fixture or frozen rules")
+    rows = bench.paired_panel(pilot)
+    require(len(rows) == 24 and all(set(r["traces"]) == set(rows) for r in runs.values()),
+            "incomplete paired panel")
+    prior = bench.panel(bench.HOLDOUT.held, bench.HELD_STEPS)
+    common = rows["gapHeavy/random"][0]
+    for schedule, (_, starts) in prior.items():
+        xs = common[:starts[-1] + 8]
+        inc = tuple(sorted(xs))
+        require(len(set(inc)) == len(xs), "monotone inputs contain ties")
+        patterns = {"increasing": inc, "decreasing": inc[::-1], "random": xs,
+                    "duplicates": ((MIN_I32, MAX_I32) * (len(xs) // 2 + 1))[:len(xs)]}
+        # Two consecutive +1 steps are necessary and sufficient for both rules.
+        active = [i >= 2 and s == starts[i-2] + 2 for i, s in enumerate(starts)]
+        for pattern, values in patterns.items():
+            name = f"{schedule}/{pattern}"
+            require(rows[name] == (values, starts), "unpaired values or starts")
+            expected = tuple(max(values[s:s+8]) for s in starts)
+            best = min(runs[p]["traces"][name]["cost"] for p in pilot.fixed)
+            for label, run in runs.items():
+                result = max8.checked(values, starts, run["policy"])
+                trace = run["traces"][name]
+                require(not result.rolled_back and result.outputs == expected
+                        and trace["events"] == result.events and trace["cost"] == result.cost
+                        and trace["regret"] == result.cost - best
+                        and trace["checking_included"] == len(xs) + 17 * len(starts) + 3,
+                        "paired output or accounting")
+                if label in ("before", "after"):
+                    reuse = "deque" if label == "before" else "cache"
+                    require(result.decisions == tuple(reuse if a else "scan" for a in active)
+                            and trace["switches"] == sum(a != b for a, b in pairwise(active)),
+                            "value-dependent decisions")
+                if label in ("cache", "after"):
+                    # Only a unique departing winner expires. A tied survivor wins.
+                    expired = sum(values[s] > max(values[s+1:s+8])
+                                  for i, (s, t) in enumerate(pairwise(starts))
+                                  if t == s + 1 and (label == "cache" or active[i]))
+                    require(trace["expired"] == expired, "incorrect expiration count")
+            after = runs["after"]["traces"][name]
+            rising = runs["after"]["traces"][f"{schedule}/increasing"]
+            balance = after["balance"]
+            require(balance["expiration_penalty"] == 16 * after["expired"]
+                    and after["cost"] - rising["cost"] ==
+                    16 * after["expired"] - balance["writes_avoided"]
+                    and balance["delta_vs_scan"] == after["cost"] - runs["scan"]["traces"][name]["cost"],
+                    "paired contrast")
+    require([runs[p]["cost"] for p in (*pilot.fixed, "before", "after")] ==
+            [1082736, 1279143, 1121815, 1176989, 1173441]
+            and m["diagnostic"]["best_fixed"] == "scan" and runs["after"]["regret"] == 90705
+            and runs["after"]["events"]["switch"] == 3252
+            and m["selector_balance"] == {"increasing_vs_scan": 58580, "expiration_penalty": 34608,
+                                          "writes_avoided": 2483, "delta_vs_scan": 90705}
+            and m["checking_included"] == 2825980 and m["diagnostic_control_cost"] == 4660683
+            and m["end_to_end"] == 6231836 and m["vs_before"]["panels_to_strict_gain"] == 1426
+            and m["vs_best_fixed"]["panels_to_strict_gain"] is None
+            and m["decision"] == "reject cost" and m["retained"] == "scan", "paired economics")
+    prior_events = bench.evaluate(prior, "cache-2")["events"]
+    require(bench.selector_balance(prior_events) ==
+            {"increasing_vs_scan": 14645, "expiration_penalty": 4064,
+             "writes_avoided": 1507, "delta_vs_scan": 17202}, "prior loss attribution")
+    earlier = bench.panel(bench.CACHED.held, bench.HELD_STEPS)
+    earlier_events = bench.evaluate(earlier, "cache-2")["events"]
+    require(bench.selector_balance(earlier_events) ==
+            {"increasing_vs_scan": 7219, "expiration_penalty": 4912,
+             "writes_avoided": 1874, "delta_vs_scan": 10257}, "cache pilot loss attribution")
+    # Check both historical schedule sets against one identical increasing stream.
+    for historical, expected_delta in ((earlier, 7219), (prior, 14645)):
+        rising = {name: (tuple(range(len(xs))), starts)
+                  for name, (xs, starts) in historical.items()}
+        require(bench.evaluate(rising, "cache-2")["cost"] - bench.evaluate(rising, "scan")["cost"]
+                == expected_delta, "increasing schedule control")
+    paired_recovery(rows, m["end_to_end"])
+    print("max8 paired", len(rows), "cells, regret", runs["after"]["regret"],
+          "modeled events", m["end_to_end"], m["decision"])
+
+
+def paired_recovery(rows, clean_cost):
+    for seed in (True, -1, 11, 21, 31, 41, 2**32):
+        try:
+            bench.paired_panel(replace(bench.PAIRED, paired_seed=seed))
+        except ValueError:
+            continue
+        raise RuntimeError("accepted invalid or reused paired seed")
+
+    original = max8._attempt
+    target = "bursts/duplicates"
+
+    def corrupt(xs, starts, policy, events):
+        values, decisions = original(xs, starts, policy, events)
+        if policy == "cache-2" and (xs, starts) == rows[target]:
+            values = (*values[:-1], MIN_I32)
+        return values, decisions
+
+    with patch.object(max8, "_attempt", corrupt):
+        report = bench.report(bench.PAIRED)
+    bad = report["metrics"]
+    after = bad["diagnostic"]["runs"]["after"]
+    require(not report["correct"] and after["rejected"] == [target]
+            and bad["decision"] == "reject mismatch" and bad["retained"] == "scan"
+            and bad["vs_best_fixed"] is None and bad["vs_before"] is None
+            and "selector_balance" not in bad and bad["end_to_end"] - clean_cost == 17431
+            and after["events"]["rollback"] == 1 and after["events"]["publish"] == 24600
+            and after["traces"][target]["events"]["check"] == 2052, "paired rollback")
+
+
 def smoke():
     check_rows()
     recovery()
@@ -328,3 +444,4 @@ def smoke():
     cache_experiment()
     holdout_partition()
     holdout_experiment()
+    paired_experiment()
