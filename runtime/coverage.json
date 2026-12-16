@@ -8,9 +8,17 @@
     "schema": "sloprove-wasm-v1",
     "pass": "elide-zero-active-v1",
     "lean_module": "runtime/WasmFrame.lean",
-    "lean_theorems": ["RuntimeFrame.checked_frame", "RuntimeFrame.checked_byte"],
-    "scope": "Paired frames, bounded disjoint cut and equal byte overlays given the supplied frame, memory minimum and fresh zero range. No engine, parser, host, CLI or Wasm execution proof.",
-    "requires": ["fresh_zero", "no_data_count", "validated_input_and_output", "lean_frame"],
+    "lean_theorems": [
+      "RuntimeFrame.checked_frame", "RuntimeFrame.checked_byte",
+      "RuntimeFrame.checked_initialization", "RuntimeFrame.zero_minimum_refused"
+    ],
+    "scope": "Paired frames with matching decoded data starts and memory minima. All writes fit the minimum. A disjoint zero cut preserves ordered byte overlays given a fresh zero range. No proof of standard decoding, host, engine, CLI or Wasm execution.",
+    "requires": ["fresh_zero", "no_data_count", "validated_input_and_output", "lean_frame", "lean_min_bytes"],
+    "memory_decoder": {
+      "entry": "RuntimeFrame.memoryAtData", "flags": [0, 1], "page_bytes": 65536,
+      "max_pages": 65536, "memories": 1, "declaration_sections": [2, 5],
+      "opaque_sections_before_data": [0, 1, 3, 6, 7, 10], "stop_section": 11
+    },
     "limits": {
       "input_bytes": 65536, "sections": 32, "vector_items": 256, "segments": 64,
       "name_bytes": 256, "leb_bytes": 5, "validation_seconds": 5, "frame_seconds": 15

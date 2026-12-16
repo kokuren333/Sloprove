@@ -1,69 +1,75 @@
-# Check Wasm data frames and replay zero elision on Watris
+# Prove Wasm zero elision bounds from encoded memory minima
 
-2026-12-16 · [CLI and rebuild notes](WASM.md) · [IR](wasm_ir.py)
-· [Frame proofs](WasmFrame.lean) · [Controls](wasm_test.py)
-· [Pins and limits](coverage.json)
+2026-12-16 · [Proofs](WasmFrame.lean) · [Controls](wasm_test.py) ·
+[CLI and reproduction](WASM.md) · [Coverage and pins](coverage.json)
 
-Reviewed the preliminary comparison, local research and published
-handoffs before editing. Independently checked these primary sources.
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+published handoffs and supervisor contract. Independently checked these
+primary sources before editing.
 
-- [WebAssembly Core 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
-  assigns active memory 0 to data flag 0. Section 12, if present, must
-  match the vector count. Without it the function bodies may contain
-  no data indices. Require engine validation and refuse all counts,
-  including unused ones. Scanning raw opcodes would mistake the bytes
-  fc 09 inside an i32.const immediate for data.drop.
-- [Binaryen MemoryPacking.cpp](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
-  (main, lines 123–179 and 180–269) tracks referrers, gates imported
-  memory on `zeroFilledMemory` and reasons about overlap and traps
-  using the declared minimum. Earlier writes can survive a later trap.
-  Unlike that splitting pass, keep every previous record in order,
-  require each extent in bounds and reject even a prior zero overlapping
-  the cut. Current main guides the checks. The measured fixtures used
-  Binaryen 119.
+- [Core 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html#binary-importsec)
+  and [binary types](https://webassembly.github.io/spec/core/binary/types.html#binary-limits)
+  (2026-12-11) encode section 2 as a vector of two names and an external
+  type per entry. Tag 02 selects memory. Flag 01 gives i32 addressing
+  with minimum then maximum. Follow section, vector and name lengths.
+  A descriptor search would accept the same four bytes in a function name.
+- [Bytecode Alliance wasmparser MemoryType::from_reader](https://raw.githubusercontent.com/bytecodealliance/wasm-tools/main/crates/wasmparser/src/readers/core/memories.rs)
+  (main, lines 19–55) handles maximum, shared, memory64 and custom page
+  size as distinct flag bits. [MemoryType](https://docs.rs/wasmparser/latest/wasmparser/struct.MemoryType.html)
+  documents 65,536 bytes by default. The implementation accommodates
+  extensions beyond the two Core encodings we use. Accept only flags
+  0 and 1 and derive bytes from the minimum. Neither source establishes
+  the initial contents of a host import.
 
-**Watris saved 279 bytes (9.34%).** The checked CLI changed 2,987 to
-2,708 bytes, 272 below normal and **9 above** Binaryen under the same
-zero assumption. SHA-256 matched the supplied pilot exactly,
-`b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74`.
-Input data section [2391,2912) retained writes (6560,169) and (6736,56).
-Only index 2 with payload [2640,2912) at [6800,7072) was removed.
-The 75-byte suffix survived unchanged.
+**Watris still saves 279 bytes.** The seventh import ends in
+`02 01 01 01` at [128,132). Lean read one page and data start 2391
+in both streams. The 2,987-byte original yielded the exact 2,708-byte
+pilot, 272 bytes smaller than normal and **9 bytes larger** than
+Binaryen with zero-filled memory. All 12 fixture checksums matched.
+[Build notes](WASM.md#reproduction-and-comparison) record tool versions,
+upstream revisions, commands and compiler provenance limits.
 
-- `lean -DwarningAsError=true runtime/WasmFrame.lean` passed. For an
-  accepted frame, `checked_frame` binds the two complete byte streams
-  and proves bounds and disjointness. `checked_byte` proves pointwise
-  equality in the ordered overlay model given initial zeroes on the
-  cut. The reader supplies the section boundary and memory limit. These
-  proofs are independent of the published Research `a86b419` reference.
-  No proof of standard decoding, host freshness, CLI, engines or Wasm
-  execution. A supplied dirty snapshot blocks even an asserted cut.
-- `python3 -B runtime/smoke.py --wasm` passed, including 24 malformed
-  or unsupported layouts, truncations, overlap, dirty endpoints,
-  memory.init and data.drop with and without count, valid opaque
-  immediates, a length-width change, corrupted retained bytes and suffix,
-  deterministic reports and exclusive output. The controls also passed
-  without the optional directory. All 12 supplied checksums matched.
-  All seven pinned Wasm inputs round-tripped byte for byte.
-- The four builds matched across 260 checkpoints and 9,245 calls per
-  build. The two schedules ended with 68 differing bytes inside the cut.
-  With byte 6800 initially 255 the original cleared it and the checked
-  output retained 255 at instantiation. This is a counterexample to
-  unconditional removal. Trace equality is bounded to this headless
-  shim. No performance inference. The [WASM-4 functions](https://wasm4.org/docs/reference/functions/)
-  specify blit depth by bit 0 and disk transfer lengths. Capture these
-  pointed bytes and results at call time.
-- LLVM fib2 O2, Oz and Binaryen were 184, 164 and 176 bytes. No data
-  segment qualified. All 57 function results agreed with the recurrence.
-  `python3 -B runtime/smoke.py` passed including the existing RV64
-  checks. Repository-wide verification remains external.
+- `lean -DwarningAsError=true runtime/WasmFrame.lean` passed.
+  `checked_initialization` connects the bounded decoder on both streams
+  to `checked_frame` and `checked_byte`. Every write fits the decoded
+  minimum. Ordered byte overlays agree given initial zeroes on the cut.
+  `zero_minimum_refused` excludes every proposed limit for a decoded
+  zero minimum. The CLI reports `checks.lean_min_bytes` only on a cut.
+- `python3 -B runtime/smoke.py --wasm` passed with and without fixtures.
+  Ten synthetic pairs failed direct Lean checks, including an engine-valid
+  minimum-zero maximum-one module with a claimed 65,536-byte limit,
+  truncated and extra bytes, unsupported flags, duplicate memory, a name
+  decoy and a cut inside a custom payload. Changing only byte 130 to zero
+  in both pinned streams also failed with the original claim. Neither
+  mutation was instantiated. The positive boundary case combined 65,536
+  input bytes, 32 sections, 256 imports, five-byte indices and 65,536
+  pages without allocating guest memory.
+- All seven pinned modules round-tripped. Four builds matched at 260
+  checkpoints with 9,245 calls per build. Final schedules differed at
+  68 bytes inside the cut. Seeding byte 6800 with 255 gave 0 on the
+  original and 255 on the checked output. LLVM fib2 O2, Oz and Binaryen
+  remained 184, 164 and 176 bytes with no eligible data and 57 correct
+  results. These runs are bounded observations. Lean does not prove
+  standard decoder correspondence, host freshness, CLI, engine behavior,
+  complete execution or performance. Full verification remains external.
 
-**Next for Research.** Connect the bounded flag-zero section encoder
-and the standard decoder with an inverse theorem for canonical LEB32,
-including a section length crossing 128. Then relate the decoded pair
-to ordered initialization with the memory minimum read from the module.
-The Product and Cybersprite observations are coordination references
-only. No sibling implementation was imported.
+**Next for Research.** The published framing handoff at `0e06ba1` is
+a separate reference. Prove that its section-2 slice and first data
+offset agree with the memory walk for the common canonical subset,
+including a two-byte section size. Then carry the decoded minimum into
+the initialization theorem. No sibling code was imported.
+
+## Earlier Watris frame and replay
+
+2026-12-16. [Core data counts](https://webassembly.github.io/spec/core/binary/modules.html)
+and [Binaryen MemoryPacking](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
+motivated engine validation, refusal of data counts and preservation
+of preceding records. Index 2 wrote 272 zeroes at [6800,7072).
+Writes (6560,169) and (6736,56) and the 75-byte suffix survived.
+The earlier proofs assumed a frame and byte limit. The focused checks
+covered 24 malformed or unsupported layouts, truncations, overlaps,
+dirty endpoints, consumers, opaque immediates, length changes and
+exclusive output. The earlier runtime suite including RV64 passed.
 
 ## Earlier Max8 recovery after a refused request
 

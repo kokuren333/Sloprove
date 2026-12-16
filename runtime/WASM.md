@@ -51,18 +51,41 @@ The CLI has no live host access. Its flag is an assertion.
   preceding indices and bytes. An empty data vector stays present.
 - The pass sends both complete modules and numeric slice descriptors to
   [WasmFrame.lean](WasmFrame.lean) over stdin and argv. Lean runs with
-  warnings as errors and a 15 second timeout. The checker re-encodes
-  section lengths, counts, offsets and payload lengths from the supplied
-  frame, regenerates the zero tail and compares both streams. A failure
-  or missing checker blocks output.
+  warnings as errors and a 15 second timeout. The checker re-encodes the
+  data section length, count, offsets and payload lengths, regenerates
+  the zero tail and compares both streams. A failure or missing checker
+  blocks output.
+
+## Memory bound and proof scope
+
+`RuntimeFrame.memoryAtData` walks each stream from the v1 header to the
+first data section, allowing at most 32 sections including that section.
+It isolates each preceding payload by length, checks section order and
+reads import and memory vectors to exhaustion. It skips length-delimited
+names and reads function type indices. Exactly one imported or defined
+memory must use flag 0 or 1. Both limits are checked when present.
+Only the minimum supplies space. Other accepted payloads before data
+remain opaque in Lean. The checks for UTF-8, custom metadata and sections
+after data remain external.
+
+The pass requires both decoded data starts to equal the proposed start
+and both minima times 65,536 to equal the proposed byte bound. The JSON
+field `checks.lean_min_bytes` reports that bound on a cut and is null on
+a round trip. Watris has import section [46,132) with seven entries.
+The final entry for `env.memory` ends in `02 01 01 01` at [128,132).
+That gives one page at initialization. The data section starts at 2391
+in both streams. With the minimum byte at 130 changed to zero, even
+a maximum of one page cannot justify the cut.
 
 `RuntimeFrame.checked_frame` proves a successful `check` binds the pair
 to the same surrounding bytes and retained records with a bounded,
 disjoint zero cut. `checked_byte` proves equality of the ordered byte
-overlays at every address given the initial zero range. Bounds refer to
-the supplied limit. These theorems assume the frame and memory evidence
-supplied to the checker. They do not establish the Wasm decoding of the
-frame, the codec's correspondence to the standard, the host assertion,
+overlays at every address given the initial zero range.
+`checked_initialization` combines these results with the two decoder
+results and bounds **every** write by the decoded minimum.
+`zero_minimum_refused` rules out acceptance for any proposed limit
+when the decoder reads zero pages. These results do not establish
+correspondence of either codec to the standard, the host assertion,
 engine, I/O, CLI, deployment, execution traces or performance. The model
 does not observe individual writes, custom tooling or resource costs.
 The published Research result at `a86b4196aee71486a633df3231eefb68f76b4834`
@@ -71,8 +94,9 @@ is a separate reference. This lane imports only Std for the frame check.
 ## Reproduction and comparison
 
 Run `python3 -B runtime/smoke.py --wasm` for the focused gate, also part
-of `python3 -B runtime/smoke.py`. Self-contained synthetic controls use
-validation only. The optional replay uses the environment directory or
+of `python3 -B runtime/smoke.py`. Synthetic modules exercise parsing,
+validation and direct Lean checks without instantiation. The optional
+replay uses the environment directory or
 the supervisor's default fixture directory when unset. If the
 directory is absent, only the pinned checks skip. An existing directory
 must contain all seven matching builds in [coverage.json](coverage.json).

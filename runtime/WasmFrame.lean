@@ -1,12 +1,91 @@
 import Std
 
 /-! Independent byte check for the runtime's single-memory, flag-zero data frame.
-The caller supplies the section boundaries, the declared minimum in bytes and
-the initial zero contract. No instruction decoding or Wasm execution here. -/
+Check the proposed data boundary and minimum against the module bytes.
+The host supplies the initial zero contract. No instruction decoding here. -/
 
 namespace RuntimeFrame
 
 abbrev Bytes := List UInt8
+
+/- Read only as far as the first data section. Keep section payloads isolated
+so a short descriptor cannot borrow bytes from the next section. -/
+namespace Memory
+
+def leb : Nat → Bytes → Option (Nat × Bytes)
+  | fuel + 1, b :: rest => do
+    if b.toNat < 128 then return (b.toNat, rest)
+    let (high, tail) ← leb fuel rest
+    return (b.toNat % 128 + 128 * high, tail)
+  | _, _ => none
+
+def u32 (xs : Bytes) : Option (Nat × Bytes) := do
+  let (n, rest) ← leb 5 xs
+  guard (n < 2^32)
+  return (n, rest)
+
+def sized (cap : Nat) (xs : Bytes) : Option (Bytes × Bytes) := do
+  let (n, rest) ← u32 xs
+  guard (n ≤ cap)
+  let (body, tail) := rest.splitAt n
+  guard (body.length = n)
+  return (body, tail)
+
+/-- Only ordinary unshared wasm32. The maximum never supplies initial space. -/
+def limits (xs : Bytes) : Option (Nat × Bytes) := do
+  let flags :: rest := xs | none
+  guard (flags == 0 || flags == 1)
+  let (low, tail) ← u32 rest
+  guard (low ≤ 65536)
+  if flags == 0 then return (low, tail)
+  let (high, more) ← u32 tail
+  guard (low ≤ high ∧ high ≤ 65536)
+  return (low, more)
+
+/-- The inner option records whether memory 0 has been declared. -/
+def imports : Nat → Bytes → Option Nat → Option (Option Nat)
+  | 0, rest, found => if rest.isEmpty then some found else none
+  | n + 1, xs, found => do
+    let (_, rest) ← sized 256 xs
+    let (_, tag :: descriptor) ← sized 256 rest | none
+    if tag == 0 then
+      let (_, tail) ← u32 descriptor
+      imports n tail found
+    else
+      guard (tag == 2 && found.isNone)
+      let (pages, tail) ← limits descriptor
+      imports n tail (some pages)
+
+def declaration (id : UInt8) (body : Bytes) (found : Option Nat) :
+    Option (Option Nat) := do
+  if id != 2 && id != 5 then return found
+  let (count, rest) ← u32 body
+  guard (count ≤ 256)
+  if id == 2 then
+    imports count rest found
+  else
+    if count == 0 && rest.isEmpty then return found
+    guard (count == 1 && found.isNone)
+    let (pages, []) ← limits rest | none
+    return some pages
+
+def sections : Nat → Bytes → UInt8 → Option Nat → Option (Nat × Nat)
+  | fuel + 1, id :: rest, prev, found => do
+    if id == 11 then return (← found, rest.length + 1)
+    guard (id == 0 || (prev < id && [1, 2, 3, 5, 6, 7, 10].contains id))
+    let (body, tail) ← sized 65536 rest
+    let next ← declaration id body found
+    sections fuel tail (max prev id) next
+  | _, _, _, _ => none
+
+end Memory
+
+/-- Initial pages and the byte offset of section 11 in a complete stream. -/
+def memoryAtData (xs : Bytes) : Option (Nat × Nat) := do
+  guard (xs.length ≤ 65536)
+  let 0 :: 97 :: 115 :: 109 :: 1 :: 0 :: 0 :: 0 :: rest := xs | none
+  let (pages, remaining) ← Memory.sections 32 rest 0 none
+  return (pages, xs.length - remaining)
 
 structure Write where
   addr : Nat
@@ -43,7 +122,15 @@ def Frame.zero (f : Frame) : Write := ⟨f.addr, List.replicate f.size 0⟩
 def Frame.wrap (f : Frame) (ws : List Write) : Bytes :=
   f.before ++ dataSection ws ++ f.after
 
+def memoryMatches (f : Frame) (src dst : Bytes) : Bool :=
+  match memoryAtData src with
+  | none => false
+  | some (pages, pos) =>
+    pos == f.before.length && f.limit == pages * 65536 &&
+    memoryAtData dst == some (pages, pos)
+
 def check (f : Frame) (src dst : Bytes) : Bool :=
+  memoryMatches f src dst &&
   decide (0 < f.size ∧ f.addr + f.size ≤ f.limit) &&
   f.kept.all (fun w => decide (w.stop ≤ f.limit ∧
     (w.stop ≤ f.addr ∨ f.addr + f.size ≤ w.addr ∨ w.bytes.length = 0))) &&
@@ -58,7 +145,7 @@ theorem checked_frame {f : Frame} {src dst : Bytes} (ok : check f src dst = true
     (∀ i, f.addr ≤ i → i < f.zero.stop →
       ∀ w ∈ f.kept, w.addr ≤ i → i < w.stop → False) := by
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq] at ok
-  obtain ⟨⟨⟨⟨pos, bound⟩, prior⟩, input⟩, output⟩ := ok
+  obtain ⟨⟨⟨⟨_, pos, bound⟩, prior⟩, input⟩, output⟩ := ok
   refine ⟨input, output, ?_, ?_, fun w hw => (prior w hw).1, ?_⟩
   · simpa [Frame.zero]
   · simpa [Write.stop, Frame.zero]
@@ -95,6 +182,47 @@ theorem checked_byte {f : Frame} {src dst : Bytes} (ok : check f src dst = true)
       rw [same _ free, fresh hit.1 hit.2]
       simp [Frame.zero, idx]
   · rfl
+
+/-- The two independently read minima bound every original write. Given the
+host contract, dropping the last write preserves all initialized bytes. -/
+theorem checked_initialization {f : Frame} {src dst : Bytes} (ok : check f src dst = true) :
+    ∃ pages, memoryAtData src = some (pages, f.before.length) ∧
+      memoryAtData dst = some (pages, f.before.length) ∧
+      f.limit = pages * 65536 ∧ 0 < pages ∧
+      (∀ w ∈ f.kept ++ [f.zero], w.stop ≤ pages * 65536) ∧
+      (∀ i old, (f.addr ≤ i → i < f.addr + f.size → old = 0) →
+        (f.kept ++ [f.zero]).foldl (overlay i) old = f.kept.foldl (overlay i) old) := by
+  obtain ⟨_, _, pos, bound, prior, _⟩ := checked_frame ok
+  have matchesMemory : memoryMatches f src dst = true := by
+    simp only [check, Bool.and_eq_true] at ok
+    exact ok.1.1.1.1
+  unfold memoryMatches at matchesMemory
+  split at matchesMemory
+  · contradiction
+  · next pages offset decoded =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at matchesMemory
+      obtain ⟨⟨rfl, limit⟩, output⟩ := matchesMemory
+      refine ⟨pages, decoded, output, limit, ?_, ?_, checked_byte ok⟩
+      · unfold Write.stop at bound
+        omega
+      · intro w hw
+        rw [← limit]
+        simp only [List.mem_append, List.mem_singleton] at hw
+        rcases hw with h | rfl
+        · exact prior w h
+        · exact bound
+
+/-- No choice of proposed byte limit can justify a nonempty cut in zero pages. -/
+theorem zero_minimum_refused {src : Bytes} {offset : Nat}
+    (zero : memoryAtData src = some (0, offset)) (f : Frame) (dst : Bytes) :
+    check f src dst = false := by
+  cases h : check f src dst with
+  | false => rfl
+  | true =>
+    obtain ⟨pages, decoded, _, _, pos, _⟩ := checked_initialization h
+    rw [zero] at decoded
+    have : 0 = pages := congrArg Prod.fst (Option.some.inj decoded)
+    omega
 
 /-- Arguments select slices, never code. Rebuilding the headers here checks
 the Python reader's locations and claimed lengths against the actual pair. -/

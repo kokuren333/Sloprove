@@ -318,10 +318,12 @@ def process(source, *, elide=False, fresh_zero=False, snapshot=None):
         "checks": {"node_validate_input": True, "node_validate_output": True,
                    "byte_round_trip": True, "data_count_absent": True,
                    "snapshot_checked": snapshot is not None and bool(ir.segments),
+                   "lean_min_bytes": ir.memory["min_bytes"] if elide else None,
                    "lean_frame": elide, "removed_index": len(ir.segments)-1 if elide else None},
-        "proof_scope": ("RuntimeFrame.checked_frame and checked_byte cover paired frames, bounds "
-                        "and equal overlays given the supplied frame, memory minimum and fresh zero "
-                        "range. Host, parsing, CLI and Wasm behavior are outside the proof." if elide else
+        "proof_scope": ("RuntimeFrame.checked_frame and checked_initialization bind both frames "
+                        "to the decoded data start and memory minimum and prove equal byte overlays "
+                        "given a fresh zero range. Standard decoding, host, engine, CLI and Wasm "
+                        "execution are outside the proof." if elide else
                         "No proof claimed for inspection or round trip."),
         "limits": LIMITS, "ir": ir.summary(), "unsupported": reasons,
     }

@@ -39,6 +39,69 @@ TAIL = section(11, b"\1" + ZERO)
 SUFFIX = section(0, b"\x0ftarget_features\0")
 
 
+def memory_controls():
+    empty = section(11, b"\0")
+    names = b"\3env\6memory"
+    one = b"\2\1\1\1"
+
+    def imported(descriptor):
+        return wasm.MAGIC + section(2, b"\1" + names + descriptor)
+
+    original = imported(one)
+    out, report = wasm.process(original + TAIL, elide=True, fresh_zero=True)
+    check(out == original + empty and report["checks"]["lean_min_bytes"] == 65536,
+          "one-page import")
+    # Two-byte section length and minimum, no maximum, descriptor-like name
+    # bytes and a function after the memory. No memory is allocated here.
+    types = section(1, b"\1\x60\0\0")
+    func = b"\3env" + wasm.encode(256) + one * 64 + b"\0\0"
+    many = wasm.MAGIC + types + section(2, b"\2" + names + b"\2\0\x80\1" + func)
+    out, report = wasm.process(many + TAIL, elide=True, fresh_zero=True)
+    check(out == many + empty and report["checks"]["lean_min_bytes"] == 128 * 65536,
+          "multibyte minimum or import length")
+
+    # Reach the input, section, import, LEB and page caps together. The
+    # 4 GiB byte bound is arithmetic only. The custom section has a 3-byte size.
+    padded_func = b"\0\0\0" + b"\x80"*4 + b"\0"
+    memory = names + b"\2\1" + wasm.encode(65536)*2
+    imports = section(2, wasm.encode(256) + padded_func*255 + memory)
+    before = wasm.MAGIC + SUFFIX*28 + types + imports
+    custom = b"\x0ftarget_features"
+    padding = 65536 - len(before) - len(TAIL) - len(custom) - 4
+    before += section(0, custom + bytes(padding))
+    out, report = wasm.process(before + TAIL, elide=True, fresh_zero=True)
+    check(report["input_bytes"] == 65536 and len(report["ir"]["sections"]) == 32 and
+          len(report["ir"]["imports"]) == 256 and report["checks"]["lean_min_bytes"] == 2**32
+          and out == before + empty, "memory decoder limits")
+
+    # Submit consistent byte pairs directly to Lean, even for prefixes the
+    # Python parser won't admit. Only the memory or boundary claim is false.
+    def proposed(before):
+        data = wasm.Section(11, len(before), TAIL[:2], TAIL[2:])
+        cut = wasm.Segment(data.body + 1, ZERO[:-1], 64, ZERO[-1:])
+        claim = wasm.Module(sections=[data], segments=[cut], memory={"min_bytes": 65536})
+        wasm.check_frame(claim, before + TAIL, before + empty)
+
+    def reject(before):
+        refused(proposed, before, reason="lean_frame_refused")
+
+    proposed(original)
+    minimum_zero = imported(b"\2\1\0\1")
+    wasm.validate(minimum_zero + TAIL)
+    refused(wasm.parse, minimum_zero + TAIL, reason="data_bounds")
+    reject(minimum_zero)
+    reject(imported(b"\2\1\2\2"))  # Require exact agreement even for an underestimate.
+    reject(imported(b"\2\1\1"))    # Missing maximum before the next section.
+    reject(imported(b"\2\3\1\1"))  # Shared
+    reject(imported(b"\2\5\1\1"))  # Memory64
+    reject(imported(b"\2\x09\1\1\0"))  # Custom page size
+    reject(imported(one + b"\0"))  # Extra byte after the import vector
+    reject(original + MEMORY)       # Imported and defined
+    reject(wasm.MAGIC + types + section(2, b"\1" + func))  # Name only
+    reject(PREFIX + section(0, b"\0" + TAIL)[:-len(TAIL)])  # Cut inside a custom section
+    print("Wasm memory controls passed including ten direct Lean refusals")
+
+
 def controls():
     # The cut shortens the data section length LEB from two bytes to one.
     kept = record(61, b"abc") + record(184, b"d")
@@ -245,7 +308,7 @@ def pinned(coverage):
         data = wasm.read_file(root / (name + ".wasm"))
         check(wasm.digest(data) == pin, "unexpected fixture digest")
         copy, report = wasm.process(data)
-        check(copy == data, "fixture round trip")
+        check(copy == data and report["checks"]["lean_min_bytes"] is None, "fixture round trip")
         if name.startswith("fib2-"):
             check(report["ir"]["memory"]["min_pages"] == 2 and
                   report["unsupported"] == ["fresh_zero_required", "no_active_data"],
@@ -261,6 +324,16 @@ def pinned(coverage):
           report["saved_bytes"] == 279 and report["pass"] == coverage["pass"] and
           report["schema"] == coverage["schema"], "Watris output changed")
     ir = report["ir"]
+    check(original[128:132] == b"\2\1\1\1" and
+          ir["imports"][-1] == dict(module="env", name="memory", kind="memory") and
+          report["checks"]["lean_min_bytes"] == 65536, "Watris memory declaration")
+    # Change only the encoded minimum on both sides, retain the one-page
+    # proposal and the exact data frame. Neither mutation is instantiated.
+    def zero_pages(data):
+        return data[:130] + b"\0" + data[131:]
+
+    refused(wasm.check_frame, wasm.parse(original), zero_pages(original), zero_pages(output),
+            reason="lean_frame_refused")
     check([(s["offset"], s["bytes"]) for s in ir["segments"]] ==
           [(6560, 169), (6736, 56), (6800, 272)] and
           ir["segments"][2]["payload_range"] == [2640, 2912] and
@@ -281,4 +354,5 @@ def run():
     coverage = json.loads(Path(__file__).with_name("coverage.json").read_text())["wasm_ir"]
     check(coverage["limits"] == wasm.LIMITS, "Wasm coverage limits changed")
     controls()
+    memory_controls()
     pinned(coverage)
