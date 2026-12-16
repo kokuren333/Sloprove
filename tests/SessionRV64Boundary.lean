@@ -528,3 +528,33 @@ example : [false, false].foldl afterInit false = false ∧
 
 #print axioms initPhaseHistory
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/- Two callers saw an empty slot before either acquired the lock. Model the
+   critical sections in acquisition order. Assume mutual exclusion, release
+   visibility to the next owner, no reset, and distinct nonzero caller IDs.
+   This is a serial trace model, not a proof of a target memory model. -/
+private def finishCold (slot : Option Nat) (id : Nat) (ok recheck : Bool) :
+    Option Nat :=
+  if !ok then slot else if recheck then publishOnce slot id else some id
+
+private def twoCold (ok₁ ok₂ recheck : Bool) : List (Option Nat) :=
+  let first := finishCold none 1 ok₁ recheck
+  [none, first, finishCold first 2 ok₂ recheck]
+
+example : twoCold false false true = [none, none, none] ∧
+    twoCold false true true = [none, none, some 2] ∧
+    twoCold true false true = [none, some 1, some 1] ∧
+    twoCold true true true = [none, some 1, some 1] := by decide
+
+-- Negative control. A stale decision from before acquisition loses publication.
+example : twoCold true true false = [none, some 1, some 2] ∧
+    twoCold true true false ≠ twoCold true true true := by decide
+
+theorem successfulRecheckStable (first later : Nat) (ok : Bool) :
+    finishCold (finishCold none first true true) later ok true = some first := by
+  cases ok <;> rfl
+
+#print axioms successfulRecheckStable
+end SessionRV64Boundary

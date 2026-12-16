@@ -20,7 +20,11 @@ Generator: PR #68 head `85a9a50`, `python3 scripts/gen_move_demo.py <cfg> <fresh
 both configs `--check` 4/4 OK. Chrome for Testing 160.0.8195.19. Node v24.22.1.
 
 The CLI exits nonzero on a CDP command error, including failed dispatches
-that would otherwise leave the expected position unchanged. The offline
+that would otherwise leave the expected position unchanged. Each step and
+reset also requires exactly one trusted DOM click on the requested button
+and the expected displayed position. In newly captured `ticks`, `btn` is
+the observed button ID and `requested_btn` is the requested button ID.
+Reset clicks are checked but are not serialized as ticks. The offline
 regression is `node --test scripts/test-cdp-web-input-oracle.mjs`.
 
 ## binjgb observer
@@ -31,7 +35,7 @@ is one update). Pass `--assert` only for cases expected to match: this
 returns nonzero if a sample does not have exactly one update or if ROM and
 spec disagree. Keep historical mismatch datasets in observer mode.
 
-## Results (2026-12-14, thread t/34 seq 37; corrected 2026-12-14 seq 41/42)
+## Historical results (2026-12-14, thread t/34 seq 37; corrected 2026-12-14 seq 41/42)
 
 - (0,100,2): on-load self-check `pairs=404 formula==table mismatches=0`,
   `traces: 6/6 ok`; all 6 seq-9 reversal cases match under real mouse input
@@ -51,7 +55,9 @@ spec disagree. Keep historical mismatch datasets in observer mode.
   counted as ticks; including resets would give 239 / 543 / 782.
 - Logs: `cdp-web-input-logs/move-100-2.jsonl`, `move-152-1.jsonl`
   (one JSON object per case, `ticks` carry `wall_ms`, `perf_ms_before`,
-  `perf_ms_after`, `x`).
+  `perf_ms_after`, `x`). These saved traces predate DOM target capture:
+  their `btn` is the requested ID and they contain no `requested_btn`.
+  They do not provide independent click-target evidence.
 
 ## What this does and does not close (t/34 seq 35 point 2)
 
