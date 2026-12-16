@@ -1,4 +1,77 @@
-# Measure pinned LLVM fib2 Wasm size and cold and warm calls in Node
+# Measure Watris zero elision and locate the nine byte gap to Binaryen
+
+2026-12-16 · [Method and limits](bench/WATRIS.md) · [Runner](bench/watris.mjs)
+· [Measured results](bench/watris-results.json) · [Tests](bench/watris.test.mjs)
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+published handoffs and read-only supervisor snapshot. Independently checked
+the following primary sources before editing.
+
+- [WebAssembly Core 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
+  (2026-12-11) require section 12 for any code reference to a data
+  index. Flag 0 selects active memory 0. Combine engine validation with
+  a bounded section walk that refuses section 12 and other data modes.
+  This excludes index consumers but says nothing about imported bytes.
+- [Binaryen 119 optimization options](https://raw.githubusercontent.com/WebAssembly/binaryen/version_119/src/tools/optimization-options.h)
+  lines 293–300 set `zeroFilledMemory` on `--zero-filled-memory`.
+  That assumes zero-initialized imported memory. Separate the two Oz
+  baselines and probe the extra addresses where this assumption matters.
+- [WASM-4 functions](https://wasm4.org/docs/reference/functions/)
+  specifies drawing through `DRAW_COLORS`, sprite data at the `blit`
+  pointer and actual byte counts for `diskr` and `diskw`. Capture colors,
+  payloads and return counts at call time. Equal pointers alone miss
+  scratch-buffer reuse. The shim does no rendering or sound playback.
+
+**Proof boundary.** At research `a86b4196`, `propose_sound` gives exact
+frames and common successful initialization conditional on required
+evidence and zeros throughout [6800,7072). The supervisor wrapper
+requires a pinned source, flag, candidate and exact Lean acceptance
+using a modeled zero host. Actual host freshness is external. Research
+`0e06ba18` reports bounded framing and Product `2766fbd5` reports Lean
+acceptance before output. Those are separate published handoffs. This
+run compared supplied bytes without invoking Lean or either CLI.
+No proof of CLI glue, general Wasm, gameplay, deployment or performance.
+
+**The pilot saved 279 bytes (9.34%) and lost by nine to Binaryen on
+fresh memory.** All 13 manifest entries passed. All four wasm32 builds
+validated. Original, normal Oz, pilot and zero-filled Oz measured 2987,
+2980, 2708 and 2699 bytes. Defined bodies 2 and 4 account for five and
+two bytes. Shorter data tails at 6728 and 6791 account for the other
+two. Setting either byte to one changed only the zero-filled Oz result
+relative to original. No speed inference.
+
+`node marketing/bench/watris.mjs --fresh-zero` on Node 26.13.1 matched
+all 65536 bytes at 4104 checkpoints and 210145 ordered calls per build.
+Memory changed on 4070 of 4096 updates after input injection. No disk
+writes occurred. Reject final-state-only comparison. With byte 6800 set
+to one, pilot and zero-filled Oz differed at instantiation but matched
+again after start. At 7071 both still differed after start.
+
+`node --test --test-isolation=none marketing/bench/*.test.mjs` passed
+109 tests including the three pinned fib2 builds. No new fib2 candidate
+was supplied. All ten Watris tests passed, including all 272 dirty byte
+positions, overlap, bounds, unknown eligibility and payload drift.
+Without the fixture variable nine passed and only live replay skipped.
+Missing flag, extra argument, unset and incomplete directories exited 1.
+`bash -n marketing/wasm-evaluation.sh` passed. No full gate or PR execution.
+
+**PR triage.** The supplied base is `0660c88c`. Reran only the existing
+offline [entry controls](pr/entry.py) for #1 and [revision regression](pr/revision.py)
+for #66 with Python isolated and bytecode disabled. Nine altered observations
+and nine incomplete or mismatched records were rejected. No evidence of
+a tested integration SHA. Keep #66 on hold. The #1 duplicate, #24 reread
+and #28 target allocation concerns remain open. #67 and #70–73 remain
+drafts in the handoff. No external actions.
+
+**Handoff.** Research should prove a suffix-trimming rule for retained
+active segments. Require bounds for the original length, untouched zero
+tail bytes at the time of each write, unchanged indices and exact frame
+sizes. Test 6728 and 6791 independently. Even with those two bytes saved,
+beating 2699 requires at least eight more bytes. Investigate bodies 2
+and 4 under explicit trap and call obligations. Product should supply
+a pinned output tied to its acceptance record for independent replay.
+
+## Earlier LLVM fib2 Wasm size and cold and warm calls in Node
 
 2026-12-16 · [Method and limits](bench/FIB2.md) · [Runner](bench/fib2.mjs)
 · [Raw timings and pins](bench/fib2-results.json) · [Tests](bench/fib2.test.mjs)

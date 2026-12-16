@@ -1,5 +1,9 @@
 # Sloprove Bench
 
+For the pinned Watris comparison, run
+`node marketing/bench/watris.mjs --fresh-zero`. See [setup and proof
+limits](WATRIS.md) and [the measured size and replay results](watris-results.json).
+
 For direct wasm32 kernel measurements with the supplied local pins, run
 `node marketing/bench/fib2.mjs`. See [fib2 in Node](FIB2.md) for setup,
 proof scope and limits, and [the recorded samples](fib2-results.json).

@@ -1,0 +1,194 @@
+{
+  "schema": "sloprove-wasm-v1",
+  "pass": "elide-zero-active-v1",
+  "objective": "size",
+  "target": "wasm32",
+  "workload": "watris",
+  "status": "changed",
+  "optimizer_run": false,
+  "revision": "a79314df03c7c859239f81a3958152c09c3aeaf9",
+  "source_sha256": {
+    "main.c": "5a8ea6766d7b6465e83cf4c4265ed8ad31b9b28799318b63b798335393cbee48",
+    "utils.c": "bdd00db059dafd44f6e2e9ec99997c3a8b646f5412f42fc5b1962e4cb96ac683",
+    "utils.h": "acebd1eef0d517f1f9bb664aa813f927b1cc4be1d484e93af7e2a60c42e828b6",
+    "wasm4.h": "498728f6ee5aa0be94a51fb14cb16daee3f0eed22e6e8ff8b73dfff3d72f1db0"
+  },
+  "node": "v26.13.1",
+  "v8": "14.6.202.34-node.40",
+  "os": "linux",
+  "arch": "x64",
+  "input_sha256": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+  "output_sha256": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+  "input_bytes": 2987,
+  "output_bytes": 2708,
+  "saved_bytes": 279,
+  "assumptions": {
+    "fresh_zero": true,
+    "requires_fresh_zero": true
+  },
+  "checks": {
+    "node_validate_input": true,
+    "node_validate_output": true,
+    "data_count_absent": true,
+    "removed_index": 2,
+    "offset": 6800,
+    "zero_bytes": 272,
+    "memory_bytes": 65536,
+    "updates_per_seed": 1024,
+    "checkpoints_per_seed": 1026,
+    "full_memory_equal": true,
+    "ordered_calls_equal": true,
+    "runs": [
+      {
+        "seed": 1,
+        "changed_updates": 1013,
+        "calls": {
+          "blit": 41260,
+          "diskw": 0,
+          "tone": 217,
+          "diskr": 1,
+          "rect": 4096,
+          "text": 8086
+        },
+        "trace_sha256": "b2e75700714208e92c7293e9eaec91b9be6c9375985fe660ed871803bd9f5efd"
+      },
+      {
+        "seed": 17,
+        "changed_updates": 1016,
+        "calls": {
+          "blit": 37856,
+          "diskw": 0,
+          "tone": 208,
+          "diskr": 1,
+          "rect": 4096,
+          "text": 8146
+        },
+        "trace_sha256": "f09c7f7d30746e9409e98af9fce037dce500da340481675254184c3f48bddcff"
+      },
+      {
+        "seed": 257,
+        "changed_updates": 1019,
+        "calls": {
+          "blit": 41804,
+          "diskw": 0,
+          "tone": 212,
+          "diskr": 1,
+          "rect": 4096,
+          "text": 8000
+        },
+        "trace_sha256": "210d097dbc2260437525a9e1b276453aa7050a5b2863693a98ab14cbb8a78509"
+      },
+      {
+        "seed": 65537,
+        "changed_updates": 1022,
+        "calls": {
+          "blit": 39724,
+          "diskw": 0,
+          "tone": 230,
+          "diskr": 1,
+          "rect": 4096,
+          "text": 8014
+        },
+        "trace_sha256": "e4f28d44f7d70c1ac7038c2920398614969f042162f653e286ee9f9bde5f2612"
+      }
+    ],
+    "dirty_controls": [
+      {
+        "offset": 6728,
+        "different_at_init": [
+          "binaryen"
+        ],
+        "different_after_start": [
+          "binaryen"
+        ]
+      },
+      {
+        "offset": 6791,
+        "different_at_init": [
+          "binaryen"
+        ],
+        "different_after_start": [
+          "binaryen"
+        ]
+      },
+      {
+        "offset": 6800,
+        "different_at_init": [
+          "pilot",
+          "binaryen"
+        ],
+        "different_after_start": []
+      },
+      {
+        "offset": 7071,
+        "different_at_init": [
+          "pilot",
+          "binaryen"
+        ],
+        "different_after_start": [
+          "pilot",
+          "binaryen"
+        ]
+      }
+    ]
+  },
+  "sizes": [
+    {
+      "name": "original",
+      "sha256": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+      "bytes": 2987,
+      "validated": true,
+      "code_bytes": 2218,
+      "data_bytes": 521
+    },
+    {
+      "name": "pilot",
+      "sha256": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+      "bytes": 2708,
+      "validated": true,
+      "code_bytes": 2218,
+      "data_bytes": 242
+    },
+    {
+      "name": "normal",
+      "sha256": "f663079d958225b7aa4dac92302df177cb700d66b3a294aeb9c1940a28186ea0",
+      "bytes": 2980,
+      "validated": true,
+      "code_bytes": 2211,
+      "data_bytes": 521
+    },
+    {
+      "name": "binaryen",
+      "sha256": "0aa0223b66c5e3f59e14c1bdad6e1457f95690aa7acd549d7eaff3e5dcae9d03",
+      "bytes": 2699,
+      "validated": true,
+      "code_bytes": 2211,
+      "data_bytes": 240
+    }
+  ],
+  "pilot_vs_binaryen": {
+    "changed_bodies": [
+      {
+        "ordinal": 2,
+        "pilot_bytes": 1397,
+        "binaryen_bytes": 1392
+      },
+      {
+        "ordinal": 4,
+        "pilot_bytes": 300,
+        "binaryen_bytes": 298
+      }
+    ],
+    "trimmed_zero_offsets": [
+      6728,
+      6791
+    ]
+  },
+  "proof_scope": "Conditional ordered initialization and fixed byte frames only. No gameplay or host proof.",
+  "research_revision": "a86b4196aee71486a633df3231eefb68f76b4834",
+  "enforcement": {
+    "product_cli_run": false,
+    "lean_run": false,
+    "host_page_checked": true
+  }
+}
