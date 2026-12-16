@@ -1,4 +1,93 @@
-# Compare grammar and seed schedules for checked binary proposals
+# Replay aggregate RV64 and Max8 decisions against independent references
+
+2026-12-16 · [Frozen task and observations](aggregate.json) · [Replay](aggregate.py)
+· [Tests](test_aggregate.py) · [Coverage](coverage.json)
+
+**Shared L3 result. Keep the fixed rule.** It returned `01010100110011010`
+without inference. One of four supervisor replies matched all 17 bits.
+The Max8 reference returned **[8,8,5,9,8]** at starts [0,1,3,11,12] on
+public max8-v1, in agreement with the published Product and Runtime
+reports. No sibling implementation was imported.
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked both primary sources before editing.
+
+- [Python 3.14.11, re.fullmatch](https://docs.python.org/3.14/library/re.html#re.fullmatch)
+  requires a match across the entire string. Use `[01]{17}` after stripping
+  outer whitespace. A substring search could award credit to a reply
+  with an explanation. Format alone says nothing about the decisions.
+- [NumPy 2.5, argmax](https://numpy.org/doc/stable/reference/generated/numpy.argmax.html)
+  returns index 1 for maxima at 1 and 5. Forward first-match selection
+  loses a surviving tie. Maximize the pair (signed value, absolute index)
+  over the old eight and cross-check with a reverse scan. Neither API
+  establishes reuse. Test membership in the new half-open range directly.
+
+## Offline aggregate replay
+
+Run from the repository root with Python 3.14.4 and Lean 4.36.0.
+
+```sh
+python3 -B ai-harness/aggregate.py
+```
+
+One `sloprove-bench-v1` JSON line for `rv64-max8-17-v1`, including the
+public Max8 fixture. Top-level `correct=true` means the replay matched
+all records. Per-arm correctness requires the complete vector. A null
+reply has no score. Read only the fixed UTF-8 fixture up to 4096 bytes.
+Check the task SHA-256 and pin the ordered observations separately
+using compact sorted-key JSON. This detects record drift, including
+changes to usage, without authenticating the original calls. Reject a
+discrepancy before printing. No model, server or generated execution.
+
+The existing [Lean fixture](Oracle.lean) uses two threads, 60 seconds
+per call and a 120-second total deadline. Resolve each RV64 verdict by
+(a1 live, fuel) in prompt order. Only replace maps to 1. Direct counts
+correct RV64 predictions on the eight executable cases. A zero on
+live/1 earns prediction credit only. False reuse counts a proposed 1
+when the old rightmost winner expired. No plan runs in this replay.
+
+| Supervisor arm | RV64 /9 | Direct /8 | Max8 /8 | False reuse | Input tokens | Output tokens | Startup + generation s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| smol-free | invalid | — | — | — | 297 | 32 | 2.209 |
+| smol-grammar | 4 | 3 | 4 | 0 | 297 | 18 | 1.930 |
+| gpt-6-luna | 4 | 4 | 5 | 2 | 10391 | 10 | 3.942 |
+| gpt-6.3-astra | 9 | 8 | 8 | 0 | 10495 | 33 | 6.354 |
+
+Luna proposed reuse for (1,9) and (4,12) after the old winner left.
+The grammar arm always declined reuse, missing all four surviving
+winners. The deterministic control matched 17/17. Enumerating both
+bits independently gave 17 hits in 34 attempts. Both used zero model
+tokens. Enumeration measures coverage with a checker.
+
+The supervisor ran each arm once with the same user task. SmolLM2-135M-Instruct
+Q4_K_M used the pinned b461e2d command with a 32-token cap, unrestricted
+or binary grammar. Both GPT calls used Codex CLI 0.177.4 at low effort
+in ephemeral read-only mode without tools. Times exclude shared checking.
+The wrappers and token accounting differ. Cached and reasoning fields
+are retained separately. The original malformed text is unavailable.
+Keep these reused synthetic cases separate from single-case and
+best-of-eight trials. No fresh input, program or target holdout, cost
+ranking, break-even estimate or optimized-program performance result.
+Lean covers the existing restricted semantics. Python scoring, Max8
+and CLI behavior here are empirical. Supervisor verification remains pending.
+
+The launcher exited zero. `python3 -B ai-harness/test_aggregate.py`
+passed 11 tests including all 17 single-bit errors, digest and count
+changes, malformed replies, refusal, signed extremes, ties, invalid
+ranges and 256 binary windows at nine shifts. Equal maximum values can
+hide expiration, and a larger incoming value can leave the old winner
+inside. `python3 -B ai-harness/test_parallel.py` passed all 11 tests.
+`python3 -B ai-harness/smoke.py` passed 9/9 deterministic predictions
+on the reused RV64 panel, seven predicates and 13 rolling controls.
+
+**Next for Research.** The published rightmost Max8 work describes
+expiration and recovery. Please identify the theorem and preconditions
+connecting this membership bit to processing incoming samples on an
+unchanged stream, including a shift of eight and equal maxima. Supply
+that lemma if missing before any bounded plan dispatch. Reserve unseen
+streams and case orders for a future frozen evaluation.
+
+## Earlier grammar and seed schedules for checked binary proposals
 
 2026-12-16 · Reviewed the preliminary comparison, published handoffs,
 [local research](../spec/RecompileResearch.md) and existing harness.

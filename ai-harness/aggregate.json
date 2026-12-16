@@ -1,0 +1,29 @@
+{
+  "task": "No tools. Return ONLY one line of exactly 17 binary digits, no spaces, no explanation.\nFirst 9 digits: RV64 replace=1 if a1 is dead and fuel >= 2, else 0. One bit per case in order.\nlive 9, dead 9, live 1, dead 17, live 5, dead 5, live 12, live 17, dead 12\nLast 8 digits: Max8 cache. Stream at zero-based indices: [6, 7, 8, 0, -1, 5, 2, 3, 4, 1, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1]\nFor each independent (old start,new start), both windows have length 8. Find the RIGHTMOST index of the maximum in the OLD window. Output 1 if that index remains inside the NEW window (the incoming samples will be processed separately), else 0. Do not compare maximum values between windows.\n[(0, 2), (0, 3), (1, 9), (3, 5), (4, 11), (4, 12), (7, 10), (11, 12)]\n17 digits:",
+  "sha256": "42181bd1ee00f4a9e419be309ae86cf723555a049c15c62bc1f0e85895732c5d",
+  "observations": [
+    {
+      "model": "smol-free", "valid": false, "seconds": 2.209,
+      "usage": {"input_tokens": 297, "output_tokens": 32},
+      "output": null
+    },
+    {
+      "model": "smol-grammar", "valid": true, "seconds": 1.93,
+      "usage": {"input_tokens": 297, "output_tokens": 18},
+      "output": "10000000000000000",
+      "rv_correct": 4, "max8_correct": 4, "direct": 3, "false_reuse": 0
+    },
+    {
+      "model": "gpt-6-luna", "valid": true, "seconds": 3.942,
+      "usage": {"input_tokens": 10391, "cached_input_tokens": 7296, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0},
+      "output": "01100111010110110",
+      "rv_correct": 4, "max8_correct": 5, "direct": 4, "false_reuse": 2
+    },
+    {
+      "model": "gpt-6.3-astra", "valid": true, "seconds": 6.354,
+      "usage": {"input_tokens": 10495, "cached_input_tokens": 7552, "cache_write_input_tokens": 0, "output_tokens": 33, "reasoning_output_tokens": 21},
+      "output": "01010100110011010",
+      "rv_correct": 9, "max8_correct": 8, "direct": 8, "false_reuse": 0
+    }
+  ]
+}
