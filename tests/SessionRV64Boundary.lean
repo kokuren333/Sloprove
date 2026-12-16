@@ -483,3 +483,78 @@ theorem rvLoopAlias (a b : Nat) (same : a = b) :
     (if a = b then 0 else a) = 0 := by simp [same]
 
 end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- A serialized cold call rechecks publication after taking the lock. -/
+private def publishOnce (slot : Option Nat) (fresh : Nat) : Option Nat :=
+  match slot with
+  | none => some fresh
+  | some n => some n
+
+theorem publishedStable (slot : Option Nat) (first later : Nat) :
+    publishOnce (publishOnce slot first) later = publishOnce slot first := by
+  cases slot <;> rfl
+
+example : ((2^192 - 1 : Int) * (2^192 + 1)) = (2^192 * 2^192) - 1 ∧
+    (-(2^192 : Int)) * (2^192 + 1) = -((2^192 * 2^192) + 2^192) := by decide
+
+example : trace (.litInt ((2^192 - 1 : Int) * (2^192 + 1) - ((2^192 * 2^192) - 20))) 0 =
+    some (0,1,[]) ∧
+    trace (.litInt ((2^192 - 1 : Int) * (2^192 + 1) - ((2^192 * 2^192) - 21))) 0 =
+    none := by decide
+
+#print axioms publishedStable
+#print axioms rowMulBound
+#print axioms rowMulSplit
+
+end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/-- Only successful module initialization reaches the end marker in entry. -/
+private def afterInit (ended success : Bool) := ended || success
+
+theorem initPhaseHistory (ended : Bool) (xs : List Bool) :
+    xs.foldl afterInit ended = (ended || xs.any id) := by
+  induction xs generalizing ended with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.foldl_cons, ih]
+    cases ended <;> cases x <;> simp [afterInit]
+
+example : [false, false].foldl afterInit false = false ∧
+    [false, true, false, true].foldl afterInit false = true := by decide
+
+#print axioms initPhaseHistory
+end SessionRV64Boundary
+
+namespace SessionRV64Boundary
+
+/- Two callers saw an empty slot before either acquired the lock. Model the
+   critical sections in acquisition order. Assume mutual exclusion, release
+   visibility to the next owner, no reset, and distinct nonzero caller IDs.
+   This is a serial trace model, not a proof of a target memory model. -/
+private def finishCold (slot : Option Nat) (id : Nat) (ok recheck : Bool) :
+    Option Nat :=
+  if !ok then slot else if recheck then publishOnce slot id else some id
+
+private def twoCold (ok₁ ok₂ recheck : Bool) : List (Option Nat) :=
+  let first := finishCold none 1 ok₁ recheck
+  [none, first, finishCold first 2 ok₂ recheck]
+
+example : twoCold false false true = [none, none, none] ∧
+    twoCold false true true = [none, none, some 2] ∧
+    twoCold true false true = [none, some 1, some 1] ∧
+    twoCold true true true = [none, some 1, some 1] := by decide
+
+-- Negative control. A stale decision from before acquisition loses publication.
+example : twoCold true true false = [none, some 1, some 2] ∧
+    twoCold true true false ≠ twoCold true true true := by decide
+
+theorem successfulRecheckStable (first later : Nat) (ok : Bool) :
+    finishCold (finishCold none first true true) later ok true = some first := by
+  cases ok <;> rfl
+
+#print axioms successfulRecheckStable
+end SessionRV64Boundary
