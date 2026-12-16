@@ -1,6 +1,30 @@
 {
-  "milestone": "Stride-aware signed Max8 with certified state and independently checked serial fallback",
-  "commit_title": "Verify stride-aware Max8 reuse and budgeted VM fallback",
+  "milestone": "Rightmost signed Max8 reuse with certified winner and budgeted serial recovery",
+  "commit_title": "Verify rightmost Max8 reuse and expiration through AxiomVM",
+  "max8_winner": {
+    "evidence": "spec/RecompileMax8.md",
+    "tests": "tests/RecompileMax8Winner.lean",
+    "fixture": {
+      "schema": "sloprove-bench-v1", "workload": "max8-v1", "variant": "rightmost-vm",
+      "status": "fixture", "correct": true, "metrics": {},
+      "starts": [0,1,3,11,12], "maxima": [8,8,5,9,8]
+    },
+    "entries": ["Recompile.Max8.Winner.replace", "Recompile.Max8.Winner.choose", "Recompile.Max8.Winner.step",
+      "AxiomProofs.Recompile.Max8.Winner.advance", "AxiomProofs.Recompile.Max8.Winner.trace"],
+    "contract": "Immutable Array Int32, Nat start, start + 8 <= size. Absolute rightmost winner. Adjacent surviving index only. Replace or refusal clears state. No automatic retry.",
+    "bounds": {
+      "axes": ["sample_reads", "vm_stack_slots", "vm_fuel", "live_operands", "host_value_equalities", "cache_entries"],
+      "reuse": [1,3,6,2,1,1], "fresh": [8,3,42,2,7,1], "expired": [8,3,42,2,7,1],
+      "denied": {"sample_reads": 0, "vm_fuel": 0, "published": false},
+      "entry": ["start", "absolute_index", "signed_value"], "gate_bits": 30, "env_slots": 2, "fuel_per_call": 6,
+      "index_survival_checks_per_adjacent_request": 1
+    },
+    "controls": {"edges": [2147483647,2147483647,-1], "expired_denial_fuel": 41,
+      "binary_streams": 1024, "transitions": 2048, "conservative_hits": 1016, "rightmost_hits": 2040,
+      "stride_panels": 6, "requests_per_panel": 1025},
+    "scope": "Logical grants and encoded VM gates only. No mutable state validation, native lowering, physical memory, timing or held-out evaluation.",
+    "verification": "Lean 4.36.0 targeted checks passed 2026-12-16. Supervisor uncached gate pending."
+  },
   "max8_select": {
     "evidence": "spec/RecompileMax8.md",
     "tests": "tests/RecompileMax8Select.lean",
@@ -46,6 +70,28 @@
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "max8_winner_append_exact": "AxiomProofs.Recompile.Max8.Winner.append_exact",
+    "max8_winner_scan_exact": "AxiomProofs.Recompile.Max8.Winner.scan_exact",
+    "max8_winner_reference_exact": "AxiomProofs.Recompile.Max8.Winner.reference_exact",
+    "max8_winner_serial_equiv": "AxiomProofs.Recompile.Max8.Winner.serial_equiv",
+    "max8_winner_expires_iff": "AxiomProofs.Recompile.Max8.Winner.expires_iff",
+    "max8_winner_conservative_reuse": "AxiomProofs.Recompile.Max8.Winner.conservative_reuse",
+    "max8_winner_survivor": "AxiomProofs.Recompile.Max8.Winner.survivor",
+    "max8_winner_route_fits": "AxiomProofs.Recompile.Max8.Winner.route_fits",
+    "max8_winner_rejected": "AxiomProofs.Recompile.Max8.Winner.rejected",
+    "max8_winner_invalidated": "AxiomProofs.Recompile.Max8.Winner.invalidated",
+    "max8_winner_execution": "AxiomProofs.Recompile.Max8.Winner.execution",
+    "max8_winner_admission_iff": "AxiomProofs.Recompile.Max8.Winner.admission_iff",
+    "max8_winner_reuse_iff": "AxiomProofs.Recompile.Max8.Winner.reuse_iff",
+    "max8_winner_fallback_iff": "AxiomProofs.Recompile.Max8.Winner.fallback_iff",
+    "max8_winner_fallback_vm": "AxiomProofs.Recompile.Max8.Winner.fallback_vm",
+    "max8_winner_published_exact": "AxiomProofs.Recompile.Max8.Winner.published_exact",
+    "max8_winner_step_exact": "AxiomProofs.Recompile.Max8.Winner.step_exact",
+    "max8_winner_publication": "AxiomProofs.Recompile.Max8.Winner.publication",
+    "max8_winner_preserved": "AxiomProofs.Recompile.Max8.Winner.preserved",
+    "max8_winner_cleared": "AxiomProofs.Recompile.Max8.Winner.cleared",
+    "max8_winner_funded": "AxiomProofs.Recompile.Max8.Winner.funded",
+    "max8_winner_trace_exact": "AxiomProofs.Recompile.Max8.Winner.trace_exact",
     "max8_select_survivor": "AxiomProofs.Recompile.Max8.Select.survivor",
     "max8_select_joinVM_exact": "AxiomProofs.Recompile.Max8.Select.joinVM_exact",
     "max8_select_step_exact": "AxiomProofs.Recompile.Max8.Select.step_exact",
@@ -2143,6 +2189,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMax8Winner",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMax8Winner.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMax8Winner.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileMax8Winner.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileMax8Winner.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMax8Select",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMax8Select.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMax8Select.lean",
@@ -2442,7 +2493,7 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Trace equivalence and refusal are covered. Equal modeled fuel masks different switch counts. Move to target correspondence before performance claims. Keep count variants deferred.",
+  "switch": "The runtime tie policy now has a signed VM proof. Index tracking changes tie reuse but adds host work. Move to fixed-target join correspondence before any performance decision. Revisit cache validation for mutable runtime state.",
   "next": [
     "Check the compiler lane's emitted signed Max8 joins against the typed gate for one fixed target, including signed extremes and wrong-join controls.",
     "Freeze policies and accounting before separate held-out inputs, programs and targets. Compare all costs including lookup, invalidation, switching, refusal and validation against the best feasible fixed plan."

@@ -15,6 +15,7 @@ import AxiomLang.RecompileHosted
 import AxiomLang.RecompileMask
 import AxiomLang.RecompileMax8
 import AxiomLang.RecompileMax8Select
+import AxiomLang.RecompileMax8Winner
 import AxiomLang.RecompileNES
 import AxiomLang.RecompileNESFusion
 import AxiomLang.RecompileNESLDA

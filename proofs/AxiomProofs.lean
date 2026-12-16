@@ -54,6 +54,7 @@ import AxiomProofs.RecompileHosted
 import AxiomProofs.RecompileMask
 import AxiomProofs.RecompileMax8
 import AxiomProofs.RecompileMax8Select
+import AxiomProofs.RecompileMax8Winner
 import AxiomProofs.RecompileNES
 import AxiomProofs.RecompileNESFusion
 import AxiomProofs.RecompileNESLDA
