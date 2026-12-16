@@ -1,5 +1,9 @@
 # Sloprove Bench offline import
 
+For the LLVM test-suite, run `node marketing/bench/llvm.mjs --fixture`.
+See [Shootout-fib2](LLVM.md) for the six-file capture and limits.
+Both readers require independent review before any comparison.
+
 Run the public CoreMark 1.0 example from the repository root with Node.js
 22.8 or newer on Linux. No packages, network or benchmark executable needed.
 

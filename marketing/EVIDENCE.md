@@ -1,64 +1,86 @@
-# Validate paired CoreMark logs and section sizes offline
+# Cross check LLVM Shootout fib2 timing output and ELF sizes offline
 
-2026-12-16 · [Offline pilot and operator instructions](bench/README.md)
-· [Importer](bench/coremark.mjs) · [Synthetic pair](bench/fixture.json)
+2026-12-16 · [Offline replay and capture](bench/LLVM.md) · [Importer](bench/llvm.mjs)
+· [Synthetic capture](bench/llvm-fixture.json) · [Tests](bench/llvm.test.mjs)
 
-**Shared result.** CoreMark 1.0 execution is `skipped`, correctness unknown.
-Neither `coremark` nor `coremark.exe` was on PATH and the lane contained
-no run logs. The parser sample and [public Max8 reference](bench/max8.mjs)
-both returned `sloprove-bench-v1`, `fixture`, `correct=true` and empty
-metrics. Max8 returned `[8,8,5,9,8]` at `[0,1,3,11,12]`. This agrees
-with the published Research `ca4af0c3` example. No sibling code was
-imported. Neither public input is a holdout.
+**Shared result.** Native LLVM Shootout-fib2 and CoreMark 1.0 remain
+`skipped` with unknown correctness. No llvm-lit, lit or Shootout-fib2
+on PATH and no LLVM capture in this lane. Both synthetic readers returned
+`sloprove-bench-v1`, `fixture`, `correct=true`, empty metrics and
+`comparable=false`. Public max8-v1 returned [8,8,5,9,8] at [0,1,3,11,12],
+matching the published Product `499e0749` example. No sibling code imported.
+No holdout or native score.
 
-Reviewed the supplied preliminary literature comparison, prior lane
-evidence and published handoffs. Independently checked these primary
-sources before editing.
+Reviewed the preliminary comparison, local research and published
+handoffs. Independently checked the following primary sources before editing.
 
-- [EEMBC CoreMark 1.0 rules](https://github.com/eembc/coremark/blob/main/README.md#run-rules)
-  require both seed sets at 2,000 bytes, ten seconds and uniform
-  compilation flags. PGO uses 8,8,8 at 1,200 bytes. The
-  [implementation](https://github.com/eembc/coremark/blob/main/core_main.c)
-  divides the data among three algorithms, recognizes `0xe9f5` and
-  `0x18f2` and emits the summary only for performance. Require both
-  666-byte reports and their respective list, matrix and state CRCs.
-  Reject a solitary throughput line. It cannot establish validation.
-- [POSIX timing](https://github.com/eembc/coremark/blob/main/posix/core_portme.c)
-  uses `clock_gettime(CLOCK_REALTIME)` with the default 1,000 ticks/s.
-  Check elapsed seconds against ticks and rate against iterations.
-  [GNU Binutils size](https://sourceware.org/binutils/docs/binutils/size.html)
-  counts read-only data in Berkeley `text`. Use `-A -d` to isolate
-  decimal `.text` and reconcile the section sum. Time measures only the
-  timed region, while sections describe file layout. Keep validation
-  time, file length and section bytes separate. Neither measures peak RAM.
+- The [LLVM guide](https://llvm.org/docs/TestSuiteGuide.html) uses
+  `llvm-lit -v -j 1 -o results.json` even for compile-only collection.
+  [TestSuiteTest.execute](https://raw.githubusercontent.com/llvm/llvm-test-suite/main/litsupport/test.py)
+  can return PASS on `noExecute`. Require a single matching RUN and
+  fpcmp comparison, the raw output, reference and zero exit status.
+  [fib2.c](https://raw.githubusercontent.com/llvm/llvm-test-suite/main/SingleSource/Benchmarks/Shootout/fib2.c)
+  defaults to 43 with both base cases 1. An iterative check gave 701408733.
+  The current reference file was unavailable online. Require operator
+  evidence even when the independently computed answer matches.
+- [LLVM timeit.py](https://raw.githubusercontent.com/llvm/llvm-test-suite/main/litsupport/modules/timeit.py)
+  sums user CPU seconds across RUN lines. [timeit.c](https://raw.githubusercontent.com/llvm/llvm-test-suite/main/tools/timeit.c)
+  writes exit, real, user and sys with four decimal places for times.
+  Match `exec_time` to user for one RUN. Reject aggregate results and
+  keep process wall seconds separate from lit elapsed and validation.
+- [LLVM codesize.py](https://raw.githubusercontent.com/llvm/llvm-test-suite/main/litsupport/modules/codesize.py)
+  reports file length as `size` and prefixes section names with `size.`.
+  [GNU size](https://sourceware.org/binutils/docs/binutils/size.html)
+  includes read-only data in Berkeley text. Compare ELF `size..text` to
+  System V `-A -d` and file length to the byte count. Share the bounded
+  reader and section sum check with CoreMark. Neither measures peak RAM.
 
-Node 26.13.1 on Linux. The following commands exited 0.
+On Linux with Node 26.13.1, `node --test --test-isolation=none marketing/bench/llvm.test.mjs`
+passed 46 tests. `node --test --test-isolation=none marketing/bench/*.test.mjs`
+passed all 91. In-memory captures kept real, user and system seconds
+distinct. Rehashed compile-only, duplicate, failed, missing-time,
+wrong-answer pairs, conflicting flags, changed executable digests and
+Berkeley-only cases all withheld metrics. `node marketing/bench/llvm.mjs --fixture`,
+the CoreMark fixture, both no-argument readers and Max8 exited 0 with
+the results above. An extra LLVM argument returned failed and exit 1.
+Operator shell examples passed `bash -n` only.
 
-- `node marketing/bench/coremark.mjs --fixture` and
-  `node marketing/bench/max8.mjs` produced the shared results above.
-  `node marketing/bench/coremark.mjs` returned `skipped`.
-- `node --test marketing/bench/coremark.test.mjs` passed.
-  `node --test --test-isolation=none marketing/bench/*.test.mjs` passed
-  45 tests, 42 for CoreMark and three for Max8. Synthetic data exercised
-  the import path in memory. Ten seconds passed and 9.999 failed.
-  Rehashed duplicate runs, bad CRCs, conflicting flags, inconsistent
-  rates, duplicate sections and mismatched executable digests failed.
-  Signed extremes and duplicate maxima passed. Invalid starts and
-  wrong answers exposed no partial maxima. Extra CLI arguments exited 1.
+Support covers one native Linux GNU ELF command format. A new runner
+format or clock noise can cause refusals. Source, flags, host and binary
+identity still require independent review. No PGO, LTO, transformations,
+matrix, end-to-end comparison, Lean claim or full verification gate.
+Embench remains pending. No new execution evidence in the supplied PR
+handoff changes the holds below. No PR code ran.
 
-Only the default single-context POSIX output and a narrow flag set are
-supported. Log hashes bind bytes to the manifest. Executable identity,
-file length, target, source and effective flags remain operator claims.
-No native score, transformation, matrix, held-out comparison, Lean
-claim or full gate. Supervisor verification remains mandatory. Embench
-and LLVM adapters are pending. The supplied PR heads add no new run
-evidence to the revision-specific holds below. No PR code ran.
+**Handoff.** Integration should capture the reviewed default input once
+with the exact suite commit, confirm the reference bytes and RUN and
+VERIFY lines, then independently reconcile all five metrics. Exclude
+these reports from ranking. Keep validation cost outside the process
+timer and include it in any later end-to-end comparison.
 
-**Handoff.** Integration should independently capture both runs and
-GNU size output from one reviewed baseline, verify the executable hash
-and full compile commands, then compare the imported fields against
-that record. Keep `comparable=false` results out of ranking. Freeze
-the target, input split and cost accounting before testing candidates.
+## Earlier paired CoreMark logs and section sizes
+
+2026-12-16 · [Capture instructions](bench/README.md) · [Importer](bench/coremark.mjs)
+· [Synthetic pair](bench/fixture.json)
+
+[EEMBC rules](https://github.com/eembc/coremark/blob/main/README.md#run-rules)
+require both seed sets at 2,000 bytes, ten seconds and uniform flags.
+PGO uses 8,8,8 at 1,200 bytes. The
+[implementation](https://github.com/eembc/coremark/blob/main/core_main.c)
+reports 666 bytes per algorithm. Check seed CRCs 0xe9f5 and 0x18f2,
+three algorithm CRCs and the performance-only summary. The
+[POSIX port](https://github.com/eembc/coremark/blob/main/posix/core_portme.c)
+uses CLOCK_REALTIME at 1,000 ticks/s. Compare seconds to ticks and
+rates to iterations. Retain separate validation and performance times.
+
+The earlier 42 CoreMark and three [Max8](bench/max8.test.mjs) tests
+passed. Ten seconds passed and 9.999 failed. Rehashed duplicates,
+bad CRCs, conflicting flags, inconsistent rates, duplicate sections
+and changed digests failed. Signed extremes and duplicate maxima passed.
+Invalid starts and wrong answers exposed no partial maxima. No native
+capture or executable available then. Integration still needs both
+reviewed POSIX runs from one executable with independently checked flags
+and size. Freeze input split, target and cost accounting before comparison.
 
 ## Earlier RV64 initialization providers in Sloprove PR 24 link evidence
 

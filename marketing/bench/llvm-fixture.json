@@ -1,0 +1,51 @@
+{
+  "manifest": {
+    "kind": "fixture",
+    "sourceRevision": "fixture",
+    "target": "x86_64-linux-gnu",
+    "compiler": "clang version 19.1.0",
+    "flags": "-O2 -DNDEBUG -Wno-error=incompatible-pointer-types",
+    "linkFlags": "-O2 -DNDEBUG -lm",
+    "litVersion": "19.1.0",
+    "llvmSizeVersion": "19.1.0",
+    "sizeVersion": "2.46",
+    "binaryBytes": 16384,
+    "binarySha256": "fixture",
+    "afterLitSha256": "fixture",
+    "afterSizeSha256": "fixture",
+    "litExit": 0,
+    "sizeExit": 0,
+    "sha256": {
+      "results.json": "850276a65604702beb541ec34e24c4668624c9d1d4d5652668be40d3a50d6887",
+      "run.time": "284bba93ea14447e474473ec033fb0adf205e6ce127f4e3785a2014a91ae82d4",
+      "run.out": "c078be5ffead4cc81e1726d5e837fa71dac5b26b5665d933dbded0cecd215f30",
+      "fib2.reference_output": "c078be5ffead4cc81e1726d5e837fa71dac5b26b5665d933dbded0cecd215f30",
+      "size.log": "19a09a1b5f71e19048d2fc6393905e7c3d1c3b787cbe37c6658b476cfa2775b9"
+    }
+  },
+  "results.json": {
+    "__version__": [
+      19,
+      1,
+      0
+    ],
+    "elapsed": 1.65,
+    "tests": [
+      {
+        "name": "test-suite :: SingleSource/Benchmarks/Shootout/Shootout-fib2.test",
+        "code": "PASS",
+        "elapsed": 1.6,
+        "output": "\nbuild/tools/timeit-target --timeout 7200 --report-counters --limit-core 0 --limit-cpu 7200 --limit-file-size 209715200 --limit-rss-size 838860800 --append-exitstatus --redirect-output build/SingleSource/Benchmarks/Shootout/Output/Shootout-fib2.test.out --redirect-input /dev/null --chdir build/SingleSource/Benchmarks/Shootout --summary build/SingleSource/Benchmarks/Shootout/Output/Shootout-fib2.test.time build/SingleSource/Benchmarks/Shootout/Shootout-fib2\nbuild/tools/fpcmp-target build/SingleSource/Benchmarks/Shootout/Output/Shootout-fib2.test.out build/SingleSource/Benchmarks/Shootout/fib2.reference_output",
+        "metrics": {
+          "exec_time": 1.25,
+          "size": 16384,
+          "size..text": 1024
+        }
+      }
+    ]
+  },
+  "run.time": "exit 0\nreal       1.5000\nuser       1.2500\nsys        0.0120\n",
+  "run.out": "701408733\nexit 0\n",
+  "fib2.reference_output": "701408733\nexit 0\n",
+  "size.log": "Shootout-fib2  :\nsection    size    addr\n.text      1024    4096\n.rodata     256    8192\n.data        16   12288\n.bss         64   12304\nTotal      1360\n\n"
+}
