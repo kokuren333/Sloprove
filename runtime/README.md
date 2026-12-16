@@ -26,9 +26,9 @@ probe, the replay and then the ordinary small kernel through PASS.
 The full smoke suite includes this check. To run only the host checks
 with Clang, use `python3 -B runtime/max8_test.py`.
 
-The combined command writes 90 newline-delimited `sloprove-bench-v1`
+The combined command writes 96 newline-delimited `sloprove-bench-v1`
 objects to stdout after success. Diagnostics go to stderr. Each target
-has three variants. Each variant has three public fixtures and six
+has three variants. Each variant has four public fixtures and six
 profiles each for `split=public` development
 and `split=heldout-input-v1` evaluation. Group by target, split and
 profile. Only QEMU trace rows have instruction measurements.
@@ -46,14 +46,24 @@ are zero-based. Apply the edit just before the indicated call.
 | `reverse-repeat` | 0 1 2 1 1 2 3 4 | Step 4 sets position 8 to i32 min | 4 8 8 8 4 4 4 4 |
 | `reverse-overlap` | 0 1 2 1 2 3 4 0 | Step 3 sets position 2 to i32 max | 4 8 8 8 8 8 8 4 |
 
-On reversal rows, `rightmost` gives the fresh oracle positions.
+The `boundary-recovery` fixture uses the [last twelve samples](coverage.json)
+at absolute indices 8188 through 8199. Each slice starts at the listed
+`origins` entry and ends just before 8200. Starts are
+8188, 8189, 8190, 8191, 8192, **8193**, 8191, 8192, 8191.
+Step 5 has only seven samples left. Require refusal with sentinel 42
+unchanged and report null for its maximum and rightmost position.
+Step 6 lowers position 8195 to i32 min, leaving the other i32 max
+at 8193. Every accepted step must match a control that skips step 5.
+
+On reversal and boundary rows, `rightmost` gives the fresh oracle positions.
 `cached_winners` is null at each full bypass. `paths` gives each
-observed scan, miss reason or hit. `next_cache` records the causal
+observed scan, miss reason, hit or refusal. `next_cache` records the causal
 flag after each step and stays false for both fixed strategies.
-Python compares the entire input, output, path, history, flag and
-each active winner and slot against the C record. The UART record
-encodes the twelve extreme values as bits with bit j set for a maximum
-at j. Each boot must fit 8,192 bytes of UART output. All three fixtures
+Python compares the input, slice bounds, output, path, history, flag and
+each active winner and slot against the C record. C checks that every
+input and active slot is an i32 extreme before encoding each array as
+bits. Bit j is set for i32 max at offset or physical slot j.
+Each boot must fit 8,192 bytes of UART output. All four fixtures
 have empty metrics and stay outside the measurement intervals.
 
 Each comparison trace starts at zero and takes 1,024 steps. Mixed runs alternate

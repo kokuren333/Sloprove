@@ -37,6 +37,18 @@
         }
       ]
     },
+    "public_boundary": {
+      "profile": "boundary-recovery",
+      "base": 8188,
+      "end_exclusive": 8200,
+      "initial_stream": [-2147483648, -2147483648, -2147483648, -2147483648, -2147483648, 2147483647, -2147483648, 2147483647, -2147483648, -2147483648, -2147483648, -2147483648],
+      "starts": [8188, 8189, 8190, 8191, 8192, 8193, 8191, 8192, 8191],
+      "origins": [8188, 8189, 8188, 8190, 8192, 8191, 8189, 8191, 8188],
+      "control_omits_step": 5,
+      "rejection_sentinel": 42,
+      "edit": {"before_step": 6, "index": 8195, "value": -2147483648},
+      "rightmost": [8195, 8195, 8195, 8195, 8195, null, 8193, 8193, 8193]
+    },
     "windows_per_profile": 1025,
     "fixed_strides": [1, 8],
     "alternating_block_lengths": [1, 8, 64, 512],
@@ -46,9 +58,9 @@
     "uart_limit_bytes_per_boot": 8192,
     "guest_reservation_limit_bytes": 16384,
     "guest_stack_reservation_bytes": 4096,
-    "observed_uart_bytes_per_boot": 6892,
-    "observed_image_bytes": 10652,
-    "observed_reserved_bytes": 15872,
+    "observed_uart_bytes_per_boot": 7867,
+    "observed_image_bytes": 11096,
+    "observed_reserved_bytes": 16320,
     "stack_depth_bytes": null,
     "held_out": true,
     "holdout": {

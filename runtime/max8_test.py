@@ -41,35 +41,75 @@ def oracle_step(mode, starts, i, window, previous):
     return best, index, path, (index, window) if cache else None
 
 
-def reversal_rows(lines, common, fixtures):
+def extreme_mask(values):
+    if any(v not in (-2**31, 2**31 - 1) for v in values):
+        raise RuntimeError("non-extreme value in Max8 fixture")
+    return sum(1 << j for j, v in enumerate(values) if v == 2**31 - 1)
+
+
+def reversal_rows(lines, common, replay):
     mode = common["variant"]
-    for test, case in enumerate(fixtures["cases"]):
-        stream = fixtures["initial_stream"].copy()
+
+    def read_step(run, i):
+        record = next(lines).split()
+        if record[:4] != ["reverse", str(VARIANTS.index(mode)), str(run), str(i)]:
+            raise RuntimeError(f"wrong Max8 record for {mode} run {run} step {i}")
+        return record[4:]
+
+    fixtures = replay["public_reversals"]
+    cases = [dict(case, initial_stream=fixtures["initial_stream"]) for case in fixtures["cases"]]
+    for test, case in enumerate([*cases, replay["public_boundary"]]):
+        stream = case["initial_stream"].copy()
+        base = case.get("base", 0)
+        end = base + len(stream)
+        if end != case.get("end_exclusive", end):
+            raise RuntimeError("wrong Max8 stream length")
         starts, edit = case["starts"], case["edit"]
+        origins = case.get("origins", [base] * len(starts))
+        omit = case.get("control_omits_step")
+        # The control runs first and retains the original step numbers.
+        control = {i: read_step(test, i) for i in range(len(starts))
+                   if omit is not None and i != omit}
+        run = test if omit is None else test + 1
         previous = None
+        accepted = []
         maxima, paths, cached_winners, next_cache = [], [], [], []
-        for i, start in enumerate(starts):
+        for i, (start, origin) in enumerate(zip(starts, origins, strict=True)):
             if i == edit["before_step"]:
-                stream[edit["index"]] = edit["value"]
-            window = tuple(stream[start:start+8])
-            best, index, path, previous = oracle_step(mode, starts, i, window, previous)
-            mask = sum(1 << j for j, v in enumerate(stream) if v == 2**31-1)
-            decision = mode == "causal" and i > 0 and start == starts[i-1] + 1
-            last = 0xffffffff if mode == "reference" else start
-            fields = [VARIANTS.index(mode), test, i, start, mask, best, path, last, int(decision)]
+                stream[edit["index"] - base] = edit["value"]
+            valid = base <= origin <= start and start + 8 <= end <= 8200
+            if valid != (i != omit):
+                raise RuntimeError("wrong Max8 fixture range")
+            if valid:
+                accepted.append(start)
+                window = tuple(stream[start-base:start-base+8])
+                best, index, path, previous = oracle_step(
+                    mode, accepted, len(accepted) - 1, window, previous)
+                if best != 2**31 - 1:
+                    raise RuntimeError("wrong Max8 fixture maximum")
+            else:
+                best, index, path = case["rejection_sentinel"], None, 0
+            decision = (mode == "causal" and len(accepted) >= 2 and
+                        accepted[-1] == accepted[-2] + 1)
+            last = 0xffffffff if mode == "reference" else accepted[-1]
+            fields = [start, origin, end - origin, extreme_mask(stream), best, path,
+                      last, int(decision)]
             if previous is not None:
-                fields.append(index)
-                # Slot j holds the unique absolute position congruent to j.
-                fields.extend(window[(j-start) % 8] & 0xffffffff for j in range(8))
-            if (best != 2**31-1 or index != case["rightmost"][i] or
-                    next(lines).split() != ["reverse", *map(str, fields)]):
+                winner, snapshot = previous
+                # Even after refusal, slots are indexed by the last accepted start.
+                slots = [snapshot[(j-last) % 8] for j in range(8)]
+                fields.extend([winner, extreme_mask(slots)])
+            record = read_step(run, i)
+            if index != case["rightmost"][i] or record != list(map(str, fields)):
                 raise RuntimeError(f"wrong {case['profile']} {mode} step {i}")
-            maxima.append(best)
-            paths.append(EVENTS[path-1])
-            cached_winners.append(index if previous is not None else None)
+            if i in control and control[i] != record:
+                raise RuntimeError(f"refusal changed {mode} step {i}")
+            maxima.append(best if valid else None)
+            paths.append(EVENTS[path-1] if valid else "refused")
+            cached_winners.append(previous[0] if previous is not None else None)
             next_cache.append(decision)
-        yield dict(common, **case, initial_stream=fixtures["initial_stream"], maxima=maxima,
-                   paths=paths, cached_winners=cached_winners, next_cache=next_cache, metrics={})
+        yield dict(common, **case, maxima=maxima, paths=paths, cached_winners=cached_winners,
+                   next_cache=next_cache, metrics={})
 
 
 def samples(seed):
@@ -158,7 +198,7 @@ def reports(output, *, image_bytes=None, reserved_bytes=None):
             raise RuntimeError("wrong max8 fixture")
         rows.append(dict(common, profile="shared", stream=VALUES, starts=STARTS,
                          maxima=maxima, metrics={}))
-        rows.extend(reversal_rows(lines, common, coverage["max8_replay"]["public_reversals"]))
+        rows.extend(reversal_rows(lines, common, coverage["max8_replay"]))
         for split in ("public", holdout["split"]):
             for block, name in PROFILES.items():
                 seed = 0 if split == "public" else seeds[block]

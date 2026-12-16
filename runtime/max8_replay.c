@@ -85,33 +85,57 @@ static void fixture(enum Strategy mode) {
     }
 }
 
-/* Public fixtures outside both timed passes. Each input contains only the
-   two i32 extremes, so twelve bits record the whole stream without loss. */
+/* These fixtures contain only i32 extremes. Encode each position exactly
+   to keep both the input and the physical ring within the UART budget. */
+static unsigned extreme_mask(const int32_t *x, int count) {
+    unsigned mask = 0;
+    for (int j = 0; j < count; ++j) {
+        require(x[j] == INT32_MIN || x[j] == INT32_MAX);
+        if (x[j] == INT32_MAX) mask |= 1u << j;
+    }
+    return mask;
+}
+
+/* The last two runs replay the same tail, first without the bad request
+   and then with it. Starts and origins are relative to each fixture base. */
 static void reversals(enum Strategy mode) {
-    static const int starts[][8] = {{0,1,2,1,1,2,3,4}, {0,1,2,1,2,3,4,0}};
-    for (int test = 0; test < 2; ++test) {
+    enum { REPEAT, OVERLAP, CONTROL, RECOVERY };
+    static const uint8_t starts[][9] = {
+        {0,1,2,1,1,2,3,4}, {0,1,2,1,2,3,4,0}, {0,1,2,3,4,5,3,4,3}
+    };
+    static const uint8_t origins[] = {0,1,0,2,4,3,1,3,0};
+    for (int test = REPEAT; test <= RECOVERY; ++test) {
+        int tail = test >= CONTROL;
+        int base = tail ? MAX_LENGTH - 12 : 0;
+        const uint8_t *moves = starts[tail ? CONTROL : test];
         int32_t x[12], out = 0;
         for (int j = 0; j < 12; ++j) x[j] = INT32_MIN;
-        x[4] = x[8] = INT32_MAX;
+        x[tail ? 5 : 4] = x[tail ? 7 : 8] = INT32_MAX;
         Max8 s;
         reset_max8(&s);
-        for (int i = 0; i < 8; ++i) {
-            int a = starts[test][i];
-            if (!test && i == 4) x[8] = INT32_MIN;
-            if (test && i == 3) x[2] = INT32_MAX;
-            unsigned mask = 0;
-            for (int j = 0; j < 12; ++j) {
-                require(x[j] == INT32_MIN || x[j] == INT32_MAX);
-                if (x[j] == INT32_MAX) mask |= 1u << j;
+        for (int i = 0; i < 8 + tail; ++i) {
+            int reject = tail && i == 5;
+            if (test == CONTROL && reject) continue;
+            int a = moves[i];
+            int offset = tail ? origins[i] : 0;
+            Samples src = {x + offset, base + offset, 12 - offset};
+            if (test == REPEAT && i == 4) x[8] = INT32_MIN;
+            if (test == OVERLAP && i == 3) x[2] = INT32_MAX;
+            if (tail && i == 6) x[7] = INT32_MIN;
+            unsigned mask = extreme_mask(x, 12);
+            if (reject) out = 42;
+            enum Path p = max8_step(&s, mode, src, base + a, &out);
+            if (reject) {
+                require(p == REFUSED && out == 42 && s.valid == (mode != REFERENCE));
+            } else {
+                check_window(&s, p, x + a, base + a, out);
             }
-            enum Path p = max8_step(&s, mode, (Samples){x, 0, 12}, a, &out);
-            check_window(&s, p, x + a, a, out);
-            say("reverse"); field(mode); field(test); field(i); field(a); field(mask);
+            say("reverse"); field(mode); field(test); field(i); field(base + a);
+            field(src.origin); field(src.count); field(mask);
             field((uint32_t)out); field(p); field((uint32_t)s.previous); field(s.next_cache);
-            /* Send actual physical slots. Never read inactive storage. */
             if (s.valid) {
                 field(s.winner);
-                for (int j = 0; j < WIDTH; ++j) field((uint32_t)s.ring[j]);
+                field(extreme_mask(s.ring, WIDTH));
             }
             put('\n');
         }

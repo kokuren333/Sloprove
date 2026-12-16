@@ -804,7 +804,8 @@ def test_max8(blocks):
         check(all(local.get(k) == remote.get(k) for k in
                   ("split", "profile", "variant", "inputs", "events", "maxima",
                    "starts", "initial_stream", "edit", "rightmost", "paths",
-                   "cached_winners", "next_cache")),
+                   "cached_winners", "next_cache", "origins", "base", "end_exclusive",
+                   "control_omits_step", "rejection_sentinel")),
               "max8 host and guest disagree")
     print("max8 passed", len(host), "host and", len(guest), "guest records")
     for row in guest:
