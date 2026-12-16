@@ -1,0 +1,67 @@
+{
+  "schema": "sloprove-wasm-v1",
+  "workload": "watris",
+  "pass": "elide-zero-active-v1",
+  "input_sha256": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+  "output_sha256": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+  "input_bytes": 2987,
+  "output_bytes": 2708,
+  "assumptions": {
+    "fresh_zero": true
+  },
+  "binaryen_oz": {
+    "normal": {
+      "bytes": 2980,
+      "sha256": "f663079d958225b7aa4dac92302df177cb700d66b3a294aeb9c1940a28186ea0"
+    },
+    "zero_filled_memory": {
+      "bytes": 2699,
+      "sha256": "0aa0223b66c5e3f59e14c1bdad6e1457f95690aa7acd549d7eaff3e5dcae9d03"
+    }
+  },
+  "checks": {
+    "all_four_equal": true,
+    "idle": {
+      "frames": 96,
+      "checkpoints": 98,
+      "input_sha256": "2ea9ab9198d1638007400cd2c3bef1cc745b864b76011a0e1bc52180ac6452d4",
+      "memory_sha256": "63cd4c81032d335d8d43ae2b15fb5c5e7669ce7fbe570d65e905f2a803058bbf",
+      "calls_sha256": "1fff254182be4db269663c3665c7acae82a1594dac4e49ed8ba7dde448b82905",
+      "counts": {
+        "blit": 768,
+        "rect": 384,
+        "text": 672,
+        "tone": 0,
+        "diskr": 1,
+        "diskw": 0
+      },
+      "changed_state_bytes": 2,
+      "final_disk_u32": 1
+    },
+    "active": {
+      "frames": 96,
+      "checkpoints": 98,
+      "input_sha256": "c57f75c0f0c9ddcb7680613f40bbe0a8da2abc3417f6d90a042e9e72ae325906",
+      "memory_sha256": "8830fc0a25ddde4bc59fa8cb816b3eb4caad6fc977ece83c262497d80a76ae71",
+      "calls_sha256": "c1e3e0c8bcdc47f31545862a1700981f55dce29624a242393759fbcdf9f361b1",
+      "counts": {
+        "blit": 4696,
+        "rect": 384,
+        "text": 672,
+        "tone": 20,
+        "diskr": 1,
+        "diskw": 1
+      },
+      "changed_state_bytes": 68,
+      "final_disk_u32": 40
+    },
+    "differing_final_board_bytes": 48,
+    "dirty_byte_6800": {
+      "original": 0,
+      "pilot": 1,
+      "normal": 0,
+      "binaryen": 1
+    }
+  },
+  "proof_scope": "Empirical pinned replay only. No Lean proof, rendering, playback or timing."
+}

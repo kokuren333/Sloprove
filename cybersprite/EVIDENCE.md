@@ -1,61 +1,79 @@
-# Cross check SuperTuxKart frame times against profiler totals and slow counts
+# Replay Watris across four pinned Wasm builds and check game state and saves
 
-2026-12-16 · [Game Bench](bench/README.md) · [Parser](bench/supertuxkart.py)
-· [Synthetic input](bench/supertuxkart-synthetic.json) · [Tests](smoke.py)
+2026-12-16 · [Run and limits](bench/README.md#replay-four-pinned-watris-builds)
+· [Checked JSON](bench/watris.json) · [Replay](bench/watris.mjs) · [Gate](smoke.py)
 
-**Shared result.** The third offline game adapter returned
-`sloprove-bench-v1`, `supertuxkart-frames-v1`, `reference`,
-`fixture`, `correct=null`, `comparable=false` and empty metrics.
-The synthetic CPU diagnostics gave 100 positive frames, 1,701 ms total,
-two slow frames at 60 FPS, p99 of 33,000 µs and maximum of 100,000 µs.
-Deleting the final row returned `failed/null` without diagnostics.
-No SuperTuxKart executable on PATH. Native execution is `skipped/null`.
+**The pilot saved 279 of 2,987 bytes (9.34%) and lost by 9 bytes to
+Binaryen under the same fresh memory assumption.** All four builds matched
+at 196 checkpoints on two disjoint input schedules. The active trace
+changed 68 state bytes after start and saved 40 over 1. Its final board
+differed from idle at 48 of 200 positions.
 
 Reviewed the preliminary comparison and published handoffs. Independently
 checked both primary works before editing.
 
-- [SuperTuxKart 1.5 profiler, lines 535–599 and 631–720](https://raw.githubusercontent.com/supertuxkart/stk-code/1.5/src/utils/profiler.cpp)
-  uses thread zero's first marker in integer microseconds.
-  `computeStableFPS()` counts positive samples but adds every duration
-  to the total. Require one leading zero and reject negative or later
-  zero frame times. Cross-check the separate report's count, truncated
-  milliseconds and slow count at 60 FPS. The native threshold is strictly
-  above integer `1000000 / 60`. Both files use the same ring buffer.
-- [NumPy 2.5 quantile, Notes](https://numpy.org/doc/stable/reference/generated/numpy.quantile.html)
-  defines discontinuous `inverted_cdf` with `m=0` and a jump on fractional
-  indices. Use one-based rank `ceil(99n/100)` with integer arithmetic.
-  Default linear interpolation could return an unobserved duration.
-  Native stable FPS uses time spent and time waited beyond thresholds.
-  Reject reconstructing p99 from these scores. Neither method establishes
-  repeatability or presentation timing.
+- [WASM-4 functions](https://wasm4.org/docs/reference/functions/) define
+  blit flag bit 0 as the 1BPP/2BPP selector, default text as terminated
+  bytes, and disk calls by actual transfer length with replacement on
+  write. The [memory map](https://wasm4.org/docs/reference/memory/) puts
+  draw colors at 0x14 and gamepads at 0x16. Capture pointed bytes and
+  registers when called. A final memory comparison missed transient
+  changes in synthetic controls. The interface cannot establish pixels
+  or audible output.
+- [Binaryen 119 options, lines 159–168 and 293–300](https://raw.githubusercontent.com/WebAssembly/binaryen/version_119/src/tools/optimization-options.h)
+  set both levels to 2 for `-Oz`. The separate `--zero-filled-memory`
+  flag permits an assumption about imported memory. Keep both baselines.
+  Unlike an interface trace, a build option says nothing about actual host
+  bytes. With byte 6800 prefilled to 1, instantiation alone gave 0, 1, 0, 1
+  for original, pilot, ordinary and assumption-enabled Binaryen respectively.
+
+The pilot has 2,708 bytes. The gate checked the exact deletion of final
+active segment 2 and the two framing changes. Ordinary Binaryen saved 7
+code bytes for 2,980. Its zero-filled build kept that code and additionally
+removed the last segment and one trailing zero from each earlier segment
+for 2,699. This is a byte comparison without pass attribution.
 
 ```sh
-python3 -B cybersprite/bench/supertuxkart.py < cybersprite/bench/supertuxkart-synthetic.json
-printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/supertuxkart.py
-python3 -B cybersprite/smoke.py SuperTuxKartChecks ReplayChecks StockfishChecks
+python3 -B cybersprite/bench/watris.py --fresh-zero
+python3 -B cybersprite/smoke.py WatrisChecks
 python3 -B cybersprite/smoke.py
 ```
 
-Both examples exited 0 on Python 3.14.4. All 21 benchmark tests and
-94 lane tests passed. All 102 single-line deletions and 102 duplications
-failed. Changing two 16 ms frames to 17 and 15 ms preserved both totals
-but failed the slow count. Changing 33 and 100 ms to 32 and 101 ms
-preserved all three checks and changed p99 to 32 ms. Aggregate agreement
-cannot authenticate the sample. Limits of 1,048,576 input bytes,
-59,999 data rows including zero and 2,147,483,647 µs total passed at
-equality and failed one unit over.
+The fixture manifest passed. Node child launch from Node failed with EPERM.
+The [Python launcher](bench/watris.py) successfully bounded Node to 10 s
+and 64 MiB old space, with one fixed Wasm page per instance. Two launches
+matched the checked JSON byte for byte on Python 3.14.4 and Node 26.13.1.
+All 3 Watris tests and all 97 lane tests passed. Simulating absent default
+fixtures skipped only the upstream test. One-bit changes to each module
+failed pin checks in memory. [Host tests](bench/watris.test.mjs) rejected
+nonzero RAM, unknown imports, calls beyond budget, invalid reads, changed
+draw arguments, pointed bytes, tone order, disk contents and return counts.
 
-Synthetic two-marker format only. No game run, simulation check, measured
-score, Lean proof, L0–L4 transform or cost comparison. Keep SuperTuxKart
-entirely out of tuning. Freeze parameters before unseen inputs and targets.
-Require supervisor verification of captures, coverage and settings.
-Repository verification remains external.
+Each 96-frame run included one four-byte disk read. Idle produced 768
+blits and no tones or writes. Active produced 4,696 blits, 20 tones and
+one write. Both produced 384 rectangles and 672 text calls. Full-page
+and ordered call equality covers only this deterministic shim. Inputs
+were selected for coverage. No rendering, playback, speed result, Lean
+proof or general Wasm guarantee. Repository verification stays external.
 
-**Handoff.** The published Marketing LLVM fixture separates comparability
-from correctness. Product can exercise its importer with the two commands
-above and a deleted last CPU row. Preserve unknown correctness in all
-three cases, display diagnostics only for the fixture and exclude every
-case from measured rankings. No sibling implementation assumed.
+**Handoff.** The supplied Product handoff covers Max8. No published
+optimizer CLI output was supplied for this replay. Product should provide
+a Watris invocation, fresh-zero refusal and output digest for supervisor
+pinning before a timing comparison. Research should prove when trimming
+trailing zero bytes preserves in-bounds initialization, earlier writes,
+segment indices and traps. Here that could recover two of the nine bytes.
+Keep the separate LLVM kernel comparison independent of the game result.
+
+## Earlier SuperTuxKart frame comparison
+
+2026-12-16 · [SuperTuxKart 1.5](https://raw.githubusercontent.com/supertuxkart/stk-code/1.5/src/utils/profiler.cpp)
+informed the positive count, total milliseconds and strict slow threshold.
+[NumPy inverted CDF](https://numpy.org/doc/stable/reference/generated/numpy.quantile.html)
+informed observed-rank p99. The [synthetic adapter](bench/supertuxkart.py)
+reported 100 frames, 1,701 ms, two slow frames and p99 of 33 ms. All
+102 deletions and duplications failed. Changing two durations preserved
+the aggregates and moved p99 to 32 ms. Prior tests passed 94/94.
+Native execution was unavailable. Keep this game out of tuning.
 
 ## Earlier 0 AD replay comparison
 

@@ -3,6 +3,7 @@
 from base64 import b64decode
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -13,7 +14,7 @@ import zlib
 
 import bridge
 import export
-from bench import replay, stockfish, supertuxkart
+from bench import replay, stockfish, supertuxkart, watris
 from rv64 import boot
 from rv64 import compare as rv
 from rv64 import footprint
@@ -1586,6 +1587,71 @@ class RollingRetentionChecks(unittest.TestCase):
         result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"prior preferences", result.stderr)
+
+
+class WatrisChecks(unittest.TestCase):
+    def controls(self, *args):
+        subprocess.run(["node", "--max-old-space-size=64", watris.HERE / "watris.test.mjs",
+                        *args], timeout=10, check=True,
+                       env={"PATH": os.environ["PATH"],
+                            "SLOPROVE_WASM_FIXTURES": str(watris.fixtures())})
+
+    def test_host_and_admission(self):
+        self.controls()
+
+    def launch(self, directory, *args):
+        return subprocess.run([sys.executable, "-B", watris.__file__, *args],
+                              env=dict(os.environ, SLOPROVE_WASM_FIXTURES=str(directory)),
+                              capture_output=True, timeout=15)
+
+    def test_fail_closed(self):
+        for args in ([], ["--fresh-zero", "--fresh-zero"], ["--fresh-zero=false"]):
+            result = self.launch(watris.HERE, *args)
+            self.assertEqual((result.returncode, result.stdout), (2, b""))
+        result = self.launch(watris.HERE, "--fresh-zero")
+        self.assertEqual((result.returncode, result.stdout), (1, b""))
+        with patch.object(watris.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired("node", 10)) as child:
+            with patch("sys.stderr"):
+                self.assertEqual(watris.main(["--fresh-zero"]), 1)
+            self.assertEqual(child.call_args.kwargs["timeout"], 10)
+
+    def test_four_pinned_runs(self):
+        directory = watris.fixtures()
+        if not directory.exists() and not os.environ.get("SLOPROVE_WASM_FIXTURES"):
+            self.skipTest("optional Watris fixtures absent")
+        self.controls("--pins")
+        expected = (watris.HERE / "watris.json").read_bytes()
+        for _ in range(2):
+            result = self.launch(directory, "--fresh-zero")
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            self.assertEqual(result.stdout, expected)
+
+        # Independent fixed-layout checks, valid only for these exact pins.
+        def read(name):
+            with (directory / (name + ".wasm")).open("rb") as f:
+                return f.read(2988)
+
+        original, pilot, normal, binaryen = map(read, watris.NAMES)
+        # Data section length and count, followed by two unchanged entries.
+        self.assertEqual(original[2391:2395].hex(), "0b860403")
+        self.assertEqual(pilot[2391:2395].hex(), "0bef0102")
+        self.assertTrue(original[:2391] == pilot[:2391])
+        self.assertTrue(original[2395:2633] == pilot[2395:2633])
+        # Active memory 0, i32.const 6800, end, length 272.
+        self.assertEqual(original[2633:2640].hex(), "004190350b9002")
+        self.assertTrue(original[2640:2912] == bytes(272))
+        self.assertTrue(original[2912:] == pilot[2633:])
+        # Binaryen saves seven code bytes and trims two trailing zeros.
+        self.assertTrue(original[:173] == normal[:173])
+        self.assertEqual(original[173:176].hex(), "0aa711")
+        self.assertEqual(normal[173:176].hex(), "0aa011")
+        self.assertTrue(original[2391:] == normal[2384:])
+        self.assertTrue(normal[:2384] == binaryen[:2384])
+        self.assertEqual((original[2570], original[2632]), (0, 0))
+        self.assertTrue(original[2402:2570] == binaryen[2395:2563])
+        self.assertTrue(original[2577:2632] == binaryen[2569:2624])
+        self.assertTrue(original[2912:] == binaryen[2624:])
 
 
 class StockfishChecks(unittest.TestCase):

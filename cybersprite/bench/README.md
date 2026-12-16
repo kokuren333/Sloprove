@@ -1,5 +1,88 @@
 # OSS Game Bench
 
+## Replay four pinned Watris builds
+
+From the repository root, set `SLOPROVE_WASM_FIXTURES` to the supplied
+read-only directory. With no override the launcher tries the supervisor's
+default fixture directory. Tested on Linux, Python 3.14.4 and Node 26.13.1.
+
+```sh
+python3 -B cybersprite/bench/watris.py --fresh-zero
+python3 -B cybersprite/smoke.py WatrisChecks
+```
+
+The [launcher](watris.py) emits one [sloprove-wasm-v1 record](watris.json)
+on success. Missing or extra options exit 2. Unavailable files, wrong pins,
+traps, deadlines and comparison failures exit 1 with empty stdout. There
+is no stdin data format, generic module argument or output file. The gate
+checks two launches against the entire record. Only the upstream test can
+skip when the default directory is absent and no override was given.
+
+| File | Bytes | Saved vs original | Build |
+| --- | ---: | ---: | --- |
+| original.wasm | 2987 | 0 | Clang baseline |
+| pilot.wasm | 2708 | 279 | elide-zero-active-v1 |
+| normal.wasm | 2980 | 7 | Binaryen -Oz |
+| binaryen.wasm | 2699 | 288 | Binaryen -Oz with zero-filled memory |
+
+### What the replay checks
+
+- One foreground Node child has a 10 s deadline and 64 MiB V8 old-space
+  limit. The latter leaves native memory and other heap spaces outside
+  that cap. Node read permissions cover the [host](watris-host.mjs) and
+  four named files. Check all four lengths and SHA-256 pins before compiling
+  any bytes. Use the same buffers for compilation. Require exactly the six
+  listed functions and one memory from `env`, with `start` and `update`
+  as the only exports. The pins bind signatures and module internals.
+- The [two 96-frame schedules](watris.mjs) use separate fresh, fixed
+  65,536-byte memories and separate in-memory disks seeded with little-endian
+  1. Write only gamepad one at 0x16 before each update. Idle always writes
+  zero. Active uses 47 nonzero masks then holds button one for 49 frames.
+  This development sequence was selected and shortened to exercise a save.
+- Compare all memory bytes, ordered calls and disk contents directly at
+  instantiation, after start and after each update. Each interval permits
+  256 calls. Record `rect`, `blit` and `text` arguments, palette and draw
+  colors at call time. Snapshot all packed sprite bytes (1 or 2 bits per
+  pixel, dimensions 1–160) and terminated strings (256 bytes including
+  the terminator). Capture all four `tone` arguments. Record `diskr` and
+  `diskw` arguments, transferred bytes and return lengths. Writes replace
+  up to 1,024 bytes. Reject invalid spans. See the [function reference](https://wasm4.org/docs/reference/functions/)
+  and [memory map](https://wasm4.org/docs/reference/memory/).
+- SHA-256 summaries cover raw gamepad bytes, consecutive complete pages
+  and the ordered JSON call arrays with one LF per checkpoint. Only the
+  summaries leave the shim. Count changes since start in [6800,7072)
+  and compare the two final 200-byte boards at [6832,7032). These offsets
+  depend on this build. The other three modules must match the original
+  at every checkpoint. No graphics, audio synthesis, persistent storage,
+  internal globals inspection, timing or general equivalence proof.
+- A separate counterexample instantiates all four modules with byte 6800
+  set to 1. The original and ordinary Binaryen restore 0. The other two
+  leave 1. Never call the exports in this control. Never accept nonzero
+  memory for a successful replay.
+
+### Fixture provenance
+
+The [Watris sources](https://github.com/aduros/wasm4/tree/a79314df03c7c859239f81a3958152c09c3aeaf9/examples/watris/src)
+are pinned at `a79314df03c7c859239f81a3958152c09c3aeaf9`. Keep the
+[upstream license](https://github.com/aduros/wasm4/blob/a79314df03c7c859239f81a3958152c09c3aeaf9/LICENSE.txt)
+with the local inputs. Full module digests are in the checked JSON.
+The supervisor records Clang 20 and Binaryen 119 with these build commands.
+This replay uses prebuilt files and never invokes the build tools.
+
+```text
+clang --target=wasm32 -ffreestanding -nostdlib -DNDEBUG -Oz -flto main.c utils.c -Wl,-zstack-size=1024,--no-entry,--import-memory,--initial-memory=65536,--max-memory=65536,--global-base=6560,--strip-all,--gc-sections,--lto-O3 -o original.wasm
+wasm-opt -Oz --strip-producers original.wasm -o normal.wasm
+wasm-opt -Oz --zero-filled-memory --strip-producers original.wasm -o binaryen.wasm
+```
+
+For the exact original digest, the pilot removes file bytes [2633,2912)
+and changes the data section at byte 2391 from length 518 and count 3 to
+length 239 and count 2. All other bytes match. The omitted last entry
+targets memory 0 at 6800 with 272 zeros. The two earlier writes end at
+6729 and 6792 exclusive. The range fits one page. These facts are specific
+to the pins. An optimizer must independently preserve traps, earlier
+writes and segment references. This lane supplies no transformation.
+
 ## Check the SuperTuxKart 1.5 frame sample
 
 Run from the repository root with Python 3 and its standard library.
