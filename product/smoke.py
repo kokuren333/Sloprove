@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import max8
 import max8_native
+import max8_trace
 from optimize import CLI, MODULES, imports
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "os"))
@@ -1467,6 +1468,98 @@ def check_session(env):
     assert max(r["costs"]["block_steps"] for r in full["fixed"]) == limits["max_block_steps"] == 29216
 
 
+def check_max8_trace(row, expected):
+    trace = row["trace"]
+    assert trace["method"] == "x86-64-inline-offsets-v1"
+    if trace["status"] == "skipped":
+        assert row["variant"] in ("gcc", "clang")
+        assert trace["correct"] is None and trace["metrics"] == {} and trace["reason"]
+        if row["status"] != "skipped":
+            ops = row["instructions"]
+            assert (not 1 < len(ops) <= 48 or row["metrics"]["code_bytes"] > 256
+                    or ops[-1] != "ret" or not row["code_hex"].endswith("c3")
+                    or any(not max8_trace.BODY.fullmatch(op) for op in ops[:-1]))
+        return
+    assert trace["status"] == "measured" and trace["correct"] is True
+    assert trace["calls"] == len(expected)
+    offsets = trace["offsets"]
+    assert offsets == sorted(set(offsets)) and len(offsets) == len(row["instructions"])
+    assert offsets[0] == 0 and offsets[-1] == row["metrics"]["code_bytes"] - 1
+    assert trace["per_call"] == [len(offsets)] * len(expected)
+    m = trace["metrics"]
+    assert m["observed_instructions"] == sum(trace["per_call"]) == row["metrics"]["derived_instructions"]
+    assert row["metrics"]["code_bytes"] < m["instrumented_code_bytes"] <= 1024
+    assert m["trace_build_replay_wall_ns"] > 0
+    if row["variant"] in ("gcc", "clang"):
+        assert trace["join_values"] is None
+        return
+    assert m["instrumented_code_bytes"] == 339
+    # Independent contiguous subranges in the actual order of completed joins.
+    ranges = ([(0, end) for end in range(2, 9)] if row["variant"] == "reference" else
+              [(0, 2), (2, 4), (0, 4), (4, 6), (6, 8), (4, 8), (0, 8)])
+    xs = row["input"]["stream"]
+    assert trace["join_values"] == [
+        [sorted(xs[i+a:i+b])[-1] for a, b in ranges] for i in row["input"]["starts"]]
+
+
+def check_max8_trace_refusals():
+    limits = max8.CONTRACT["trace"]
+    assert limits == dict(method="x86-64-inline-offsets-v1", max_original_bytes=256,
+                          max_original_instructions=48, max_symbol_bytes=1024, record_bytes=8,
+                          outside_proof=["instrumentation", "instruction counts", "native join values"])
+    for op in ("jmp 0", "call rax", "ret", "mov eax,DWORD PTR [rip+0x4]", "mov r8d,eax",
+               "mov DWORD PTR [rdi],eax", "movdqu xmm0,XMMWORD PTR [rdi+0x14]"):
+        assert not max8_trace.supported([b"x", b"\xc3"], [op, "ret"], limits)
+    assert max8_trace.supported([b"\x8b\x07", b"\xc3"], ["mov eax,DWORD PTR [rdi]", "ret"], limits)
+    for n, size in [(49, 2), (48, 6)]:
+        assert not max8_trace.supported([b"x" * size] * (n-1) + [b"\xc3"],
+                                        ["mov eax,ecx"] * (n-1) + ["ret"], limits)
+    with patch.object(max8_native.shutil, "which", return_value=None):
+        missing = max8_native.native("gcc", None, [], [], True, limits)
+        check_max8_trace(dict(missing, variant="gcc"), [])
+
+    def refuse(action, message):
+        try:
+            action()
+        except ValueError as exc:
+            assert str(exc) == message
+        else:
+            raise AssertionError("bad trace accepted")
+
+    steps = [("ret", b"\xc3")]
+    refuse(lambda: max8_trace.check_copy(steps, [], []), "incomplete instrumented copy")
+    refuse(lambda: max8_trace.check_copy(steps, [b"x"], ["ret"]), "instrumented copy mismatch")
+    original = max8_trace.plan
+
+    def replay():
+        return max8_native.native("balanced", max8.TREES["balanced"],
+                                  [[-1, -4, 0, 1, 2, 3, 4, 5]], [5], True, limits)
+
+    # These changes leave the final answer intact. Exercise the actual logging
+    # path with an absent return marker, a repeated offset and a stale join.
+    for old, new, message in [
+            ("mov DWORD PTR [r8],0x3a", None, "trace path or return mismatch"),
+            ("mov DWORD PTR [r8],0x2", "mov DWORD PTR [r8],0x0", "trace path or return mismatch"),
+            ("mov DWORD PTR [r8+0x4],eax", "mov DWORD PTR [r8+0x4],ecx", "trace join mismatch")]:
+        def changed(*args):
+            plan = original(*args)
+            index = plan.index((old, None))
+            plan[index:index+1] = [(new, None)] if new else []
+            return plan
+
+        with patch.object(max8_trace, "plan", changed):
+            refuse(replay, message)
+
+    # A complete sequence of offsets still requires a correct signed return.
+    def wrong_return(_, log):
+        log[0], log[2] = 0, 2
+        return 0
+
+    refuse(lambda: max8_trace.replay(wrong_return, [b"ab", b"\xc3"], ["mov eax,ecx", "ret"],
+                                     None, [[-1] * 8], [-1], limits),
+           "trace path or return mismatch")
+
+
 def check_max8():
     stream = [6, 7, 8, 0, -1, 5, 2, 3, 4, 1, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1]
     fixture = dict(stream=stream, starts=[0, 1, 3, 11, 12])
@@ -1475,8 +1568,10 @@ def check_max8():
                                width=8, min_value=lo, max_value=hi, vm_stack_per_node=3,
                                vm_fuel_per_node=6, vm_bits_per_node=30)
 
-    def invoke(data=None, invalid=False):
+    def invoke(data=None, invalid=False, trace=False):
         args = [sys.executable, "-B", "product/max8.py", "--compare"]
+        if trace:
+            args.append("--trace")
         if data is not None:
             args.append("--stdin")
             if type(data) is not bytes:
@@ -1494,13 +1589,18 @@ def check_max8():
             assert r["schema"] == "sloprove-bench-v1" and r["workload"] == "max8-v1"
             assert r["target"] == "x86-64-linux-sysv"
             assert r["input"] == (fixture if data is None else json.loads(data))
+            assert ("trace" in r) == trace
             if r["variant"] in ("gcc", "clang") and not shutil.which(r["variant"]):
                 assert r["status"] == "skipped" and r["correct"] is None and r["metrics"] == {}
+                if trace:
+                    check_max8_trace(r, [])
                 continue
             assert r["status"] == "fixture" and r["correct"] is True
             xs = r["input"]["stream"]
             expected = [sorted(xs[i:i+8])[-1] for i in r["input"]["starts"]]
             assert r["results"] == expected
+            if trace:
+                check_max8_trace(r, expected)
             if data is None:
                 assert expected == [8, 8, 5, 9, 8]
             m = r["metrics"]
@@ -1514,6 +1614,12 @@ def check_max8():
                 assert sum(s.startswith("cmovl ") for s in r["instructions"]) == 7
 
     invoke()
+    invoke(trace=True)
+    invoke(dict(fixture, starts=[0, 13]), invalid=True, trace=True)
+    bad_flags = subprocess.run([sys.executable, "-B", "product/max8.py", "--trace"],
+                               capture_output=True, timeout=10)
+    assert bad_flags.returncode == 2 and bad_flags.stdout == b"" and b"requires --compare" in bad_flags.stderr
+    check_max8_trace_refusals()
     # All 256 assignments of signed endpoints, then negatives and a unique
     # interior winner in each position. Exercise both caps, order and repetition.
     xs = [hi if mask & (1 << i) else lo for mask in range(256) for i in range(8)]
@@ -1523,6 +1629,7 @@ def check_max8():
     starts = list(range(8192, -1, -8))
     starts[2] = 8192  # Repeat in the filler region, preserving every endpoint mask.
     invoke(dict(stream=xs, starts=starts))
+    invoke(dict(stream=xs, starts=starts), trace=True)
 
     for bad in ([-1], [0, 13], [], [False], [1.0], ["1"], [0] * 1026):
         invoke(dict(fixture, starts=bad), invalid=True)

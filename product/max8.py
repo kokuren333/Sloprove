@@ -64,7 +64,7 @@ def replay(windows, expected):
         return report
 
 
-def compile_request(obj, compare):
+def compile_request(obj, compare, trace=False):
     xs, starts = obj["stream"], obj["starts"]
     windows = [xs[i:i + 8] for i in starts]
     expected = [max(w) for w in windows]
@@ -81,7 +81,7 @@ def compile_request(obj, compare):
     rows = []
     for variant in list(TREES) + (["gcc", "clang"] if compare else []):
         tree = report.get(variant)
-        row = native(variant, tree, windows, expected, compare)
+        row = native(variant, tree, windows, expected, compare, CONTRACT["trace"] if trace else None)
         if tree is not None:
             row.update(tree=tree, vm_bits_per_node=report["vm_bits"])
         rows.append(dict(common, variant=variant, **row))
@@ -92,7 +92,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--stdin", action="store_true", help="read a stream and starts object to EOF")
     parser.add_argument("--compare", action="store_true", help="include GCC and Clang and wall times")
+    parser.add_argument("--trace", action="store_true", help="replay instrumented copies with --compare")
     args = parser.parse_args()
+    if args.trace and not args.compare:
+        parser.error("--trace requires --compare")
     try:
         data = (sys.stdin.buffer.read(LIMITS["input_bytes"] + 1) if args.stdin
                 else json.dumps(CONTRACT["fixture"]).encode())
@@ -100,7 +103,7 @@ def main():
     except (ValueError, RecursionError):
         sys.exit("invalid max8 request")
     try:
-        rows = compile_request(obj, args.compare)
+        rows = compile_request(obj, args.compare, args.trace)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"max8 build or replay failed ({type(error).__name__})")
     # Publish only after every requested replay has passed.

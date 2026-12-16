@@ -1,73 +1,111 @@
-# Compile and replay signed max8 trees through AxiomVM and x86 64
+# Trace executed Max8 instructions and check every native tree join
 
-2026-12-16 · Reviewed the supplied preliminary comparison, published lane
-notes, [research](../spec/RecompileResearch.md) and [RV64 scope](../spec/RecompileRV64.md).
-Independently checked both primary sources before editing.
+2026-12-16 · [Compiler replay](MAX8.md) · [Limits](max8.json)
 
-- [LLVM Language Reference, llvm.smax](https://llvm.org/docs/LangRef.html#llvm-smax-intrinsic)
-  defines `llvm.smax.i32(i32, i32)` by signed comparison. Its vector form
-  works per element. Use seven explicit binary joins to reduce eight
-  values and test an unsigned substitution on opposite signs.
-- [GCC x86 options §3.20.55](https://gcc.gnu.org/onlinedocs/gcc/x86-Options.html)
-  gives generic `-march=x86-64` SSE2 support and distinguishes instruction
-  selection from `-mtune`. Reject `-march=native`, which enables local
-  extensions. Freeze generic tuning for both C builds. LLVM specifies
-  each result and GCC constrains the available instructions. Neither
-  checks the emitted join sequence or predicts a speed advantage.
+**Shared L0 result.** `python3 -B product/max8.py --compare --trace`
+returned **[8,8,5,9,8]** on public max8-v1 starts 0, 1, 3, 11, 12
+for all four variants. Both Sloprove trees tied on size and instructions.
+Clang used 14 more bytes and executed 20 fewer original instructions
+across five instrumented calls. The 70 intermediate signed tree results
+also matched. The first balanced window gave 7, 8, 8, 5, 3, 5, 8.
 
-## Shared L0 result
+Reviewed the preliminary GDB and Callgrind comparison, supplied runtime
+and research notes and [local research](../spec/RecompileResearch.md).
+Independently checked these primary sources before editing.
 
-[One-command replay and handoff](MAX8.md) · [Fixture and limits](max8.json).
-`python3 -B product/max8.py --compare` returned **[8,8,5,9,8]** on starts
-0, 1, 3, 11, 12 for all four variants. The untimed launch returned both
-trees with identical bytes to their respective comparison rows.
-Linux x86-64 SysV, Python 3.14.4, Lean 4.36.0, GNU objdump 2.46.
-GCC 15.2.0 assembled both generated functions. Both fixed C builds
-used the same eight-element loop at `-O3 -march=x86-64 -mtune=generic`.
+- [Intel Pin 4.1, Simple Instruction Count and Instruction Address Trace](https://software.intel.com/sites/landingpage/pintool/docs/99687/Pin/doc/html/index.html)
+  places `INS_InsertCall` at `IPOINT_BEFORE`. The address example uses
+  `IARG_INST_PTR`. Its separate predicated API can omit a false CMOV.
+  Use unconditional probes and original byte offsets so each CMOV counts
+  once. Our local emitter logs constants at checked sites, without Pin.
+- [GNU GDB instruction stepping](https://sourceware.org/gdb/current/onlinedocs/gdb.html/GDB_002fMI-Program-Execution.html)
+  resumes for one instruction with `-exec-step-instruction`.
+  [StopEvent.details](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Events-In-Python.html)
+  exposes the stop reason. This could observe the original layout.
+  GDB 17.1 could not start a test inferior here because ptrace was
+  denied. No debugger measurement was made.
+- [Callgrind §6.2.2](https://valgrind.org/docs/manual/cl-manual.html)
+  toggles collection on function entry and exit with
+  `--toggle-collect=function`. Aggregate instruction reads alone would
+  miss a corrupt intermediate result hidden by a later maximum.
+  Valgrind was absent. Chose local probes over a new dependency.
 
-| Variant | Tree depth | Function bytes | Derived instructions over 5 calls | Compile and link wall ms |
-| --- | ---: | ---: | ---: | ---: |
-| Reference | 7 | 59 | 115 | 13.994 |
-| Balanced | 3 | 59 | 115 | 10.981 |
-| GCC 15.2.0 | — | 121 | 165 | 30.580 |
-| Clang 23.1.1 | — | 73 | 95 | 60.283 |
+### Public fixture measurements
 
-Balancing tied the reference on both size and instruction count.
-Clang used 14 more bytes and 20 fewer instructions across five calls.
-Counts derive from contiguous straight-line disassembly including return.
-One wall sample includes emission or C source selection through linking.
-Shared Lean build, checking and VM replay added **10.348 s** once.
-These samples exclude native inspection and execution. No end-to-end
-win, runtime latency, hardware count, RAM, p99 or break-even claim.
+Linux x86-64 SysV, Python 3.14.4, Lean 4.36.0, GNU objdump 2.46,
+GCC 15.2.0 for both trees and GCC C, Clang 23.1.1 for Clang C.
+Both C baselines use the same loop with `-O3 -march=x86-64 -mtune=generic`.
+Original and instrumented bytes are function sizes. Counts include RET
+and exclude probes and caller. One wall sample per phase, in milliseconds.
+
+| Variant | Original bytes | Instrumented bytes | Derived / observed over 5 calls | Original compile and link ms | Trace build and replay ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reference | 59 | 339 | 115 / 115 | 14.104 | 16.553 |
+| Balanced | 59 | 339 | 115 / 115 | 11.073 | 17.595 |
+| GCC | 121 | 483 | 165 / 165 | 34.255 | 17.394 |
+| Clang | 73 | 281 | 95 / 95 | 49.576 | 42.702 |
+
+Shared Lean build, proof check and replay took 9.928 s once. Original
+compilation excludes inspection and execution. Trace time includes its
+own assembly, linking, inspection, loading, replay and checks. The
+[tracer](max8_trace.py) checks the copied bytes and probe listing against
+the original disassembly, then compares every logged path and return.
+This shares instruction boundaries with the derived count. Probe overhead
+and changed layout preclude an uninstrumented latency or retirement claim.
+
+### Replay, refusals and handoff
+
+`python3 -B product/smoke.py` exited 0 with all ten groups passing.
+The original and traced 8200-sample, 1025-start batches covered all
+256 endpoint assignments, negative ties, unique winners, duplicates
+and reordered starts. The trace checks rejected an incomplete copy,
+a changed byte, a missing return marker, a repeated offset, a wrong
+return and a stale intermediate maximum despite the correct final
+result. Invalid ranges and standalone `--trace` produced no rows.
+Unsupported control flow, memory forms, oversized functions and a
+missing compiler were exercised without publishing trace measurements.
+
+Six public `--stdin --compare --trace` batches used sample i equal to
+`(37*i % 257)-128`, length 8200, start zero and 1024 increments.
+Fixed strides 1 and 8, then alternating blocks of 1, 8, 64 and 512
+increments starting with stride 1 gave sums 113222, 113125, 113121,
+112878, 113173 and 113187. Every result matched a sorted window.
+Each 1025-call batch logged **23575 / 23575 / 33825 / 19475** original
+instructions in table order. Each call consumes only its current window.
+These are public checks. No holdout, external program, game, end-to-end
+speed, RAM, p99 or break-even result.
+
+The published L1 rightmost-winner rule motivates a follow-up. L1 should
+replay duplicate maxima leaving a frame and compare every retained or
+retried publication against the fixed ordered results. Charge lookup,
+invalidation and retry against a fixed implementation on the same
+target. Keep RV64 costs separate from x86-64 counts. No sibling checkout
+was integrated. Research should prove signed CMP and CMOVL implement
+the binary node with explicit flag, register and memory assumptions
+before native adoption. No change to Lean coverage, verification
+policy or budgets. Full verification remains with the supervisor.
+
+## Earlier Max8 compiler and VM replay
+
+2026-12-16 · [LLVM llvm.smax](https://llvm.org/docs/LangRef.html#llvm-smax-intrinsic)
+specifies signed pairwise selection. [GCC x86 options](https://gcc.gnu.org/onlinedocs/gcc/x86-Options.html)
+separate ISA and tuning. Fixed generic x86-64 and seven binary joins.
+`python3 -B product/max8.py --compare` gave the same public outputs,
+original sizes and derived counts as above. Tree depth fell from seven
+to three. The earlier single compile and link samples were 13.994,
+10.981, 30.580 and 60.283 ms in table order plus one shared 10.348 s
+Lean build and replay. Untimed tree bytes matched. Ten smoke groups
+passed with three descriptor warnings. Tests refused 17 invalid inputs,
+tree and Boolean substitutions and an unsigned CMOV mutation.
 
 [Max8.both_exact](Max8Proof.lean) proves equivalence to the fixed left
 fold for all integer windows via seven fresh [encoded VM](Max8VM.lean)
 calls per tree, 30 bits per node, fuel six, stack three. The local
 `#print axioms` check listed propext, Classical.choice and Quot.sound.
-Python checks tree identity and values, disassembled operations, linked
-and loaded bytes and native results. No proof covers extraction, CLI,
-x86 lowering, tools, measurements or deployment. No existing constant
-threshold rewrite applies to two variable inputs. Supervisor gate pending.
-
-`python3 -B product/smoke.py` exited 0 with ten groups passing despite
-three stream descriptor warnings. Tests covered 256 endpoint masks,
-negative ties, unique winners in each slot, 8200 samples, 1025 starts,
-17 invalid inputs with empty stdout, changed tree and Boolean substitutions.
-An unsigned CMOV substitution matched its listing but failed native replay.
-Six additional public `--stdin --compare` traces used sample i equal to
-`(37*i % 257)-128`, length 8200, start zero and 1024 increments.
-Fixed strides 1 and 8, then alternating blocks of 1, 8, 64 and 512
-increments starting with stride 1 gave sums 113222, 113125, 113121,
-112878, 113173 and 113187. All four variants matched sorted windows.
-Each call uses only its current window. No adaptation or holdout here.
-
-L1 should replay these exact traces, price lookup, eviction and fallback
-against fixed recomputation and test duplicate winners leaving the frame.
-The published runtime retry tests motivate checking each publication.
-Request a research proof relating signed i32 compare and conditional move
-to the two-input node with live register and readable memory conditions
-before native adoption. No sibling integration, external program or game
-benchmark, held-out input, program or target evaluation in this slice.
+Python checks tree identity, results, operations and linked and loaded
+bytes. No proof covers extraction, CLI, x86 lowering, instrumentation,
+tools, costs or deployment. The constant threshold rewrite does not
+apply to two variable inputs.
 
 ## Earlier compact AxiomLang rolling alert replay
 

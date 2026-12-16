@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from time import perf_counter_ns
 
+import max8_trace
+
 
 FLAGS = ["-pipe", "-march=x86-64", "-mtune=generic", "-O3", "-fcf-protection=none",
          "-fPIC", "-shared", "-nostdlib"]
@@ -43,9 +45,13 @@ def assembly(tree):
 
     depth = visit(tree, 0)
     ops.append("ret")
+    return asm_source(ops), ops, depth
+
+
+def asm_source(ops):
     source = [".intel_syntax noprefix", ".text", ".globl max8", ".type max8,@function",
               "max8:", *ops, ".size max8,.-max8", '.section .note.GNU-stack,"",@progbits']
-    return "\n".join(source) + "\n", ops, depth
+    return "\n".join(source) + "\n"
 
 
 def tool(args, tmp, source=None):
@@ -61,27 +67,61 @@ def inspect_code(path, tmp):
     if len(symbols) != 1 or symbols[0][1:-2] != ["g", "F", ".text"]:
         raise ValueError("expected one max8 function")
     entry, size = int(symbols[0][0], 16), int(symbols[0][-2], 16)
-    code = bytearray()
+    chunks = []
     ops = []
+    cursor = entry
     for line in listing.splitlines():
         match = re.fullmatch(r"\s*([0-9a-f]+):\s*((?:[0-9a-f]{2} )+)\s+(.+)", line)
         if match:
-            if int(match[1], 16) != entry + len(code):
+            if int(match[1], 16) != cursor:
                 raise ValueError("disassembly gap")
-            code.extend(bytes.fromhex(match[2]))
+            chunks.append(bytes.fromhex(match[2]))
+            cursor += len(chunks[-1])
             ops.append(" ".join(match[3].split()))
-    if not code or len(code) != size or size > 1024:
+    if not chunks or cursor != entry + size or size > 1024:
         raise ValueError("unexpected function size")
-    return bytes(code), ops
+    return chunks, ops
 
 
-def native(variant, tree, windows, expected, timed):
+def load_checked(path, code, pointers):
+    fn = ctypes.CDLL(str(path.resolve())).max8
+    fn.argtypes = [ctypes.POINTER(ctypes.c_int32)] * pointers
+    fn.restype = ctypes.c_int32
+    if ctypes.string_at(fn, len(code)) != code:
+        raise ValueError("loaded text mismatch")
+    return fn
+
+
+def instrumented(compiler, tmp, chunks, ops, tree, windows, expected, limits):
+    if not max8_trace.supported(chunks, ops, limits):
+        return max8_trace.skipped(limits, "unsupported instruction shape or size")
+    start = perf_counter_ns()
+    plan = max8_trace.plan(chunks, ops, tree is not None)
+    source = asm_source(max8_trace.render(plan))
+    path = Path(tmp, "trace.so")
+    tool([compiler, *FLAGS, "-x", "assembler", "-", "-o", str(path)], tmp, source)
+    parts, listing = inspect_code(path, tmp)
+    max8_trace.check_copy(plan, parts, listing)
+    code = b"".join(parts)
+    if len(code) > limits["max_symbol_bytes"]:
+        raise ValueError("instrumented symbol too large")
+    fn = load_checked(path, code, 2)
+    trace = max8_trace.replay(fn, chunks, ops, tree, windows, expected, limits)
+    trace["metrics"].update(instrumented_code_bytes=len(code),
+                            trace_build_replay_wall_ns=perf_counter_ns() - start)
+    return trace
+
+
+def native(variant, tree, windows, expected, timed, trace_limits=None):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("requires Linux x86-64")
     compiler = variant if tree is None else ("gcc" if shutil.which("gcc") else "clang")
     if not shutil.which(compiler):
         if tree is None:
-            return dict(status="skipped", correct=None, metrics={}, reason="missing compiler")
+            row = dict(status="skipped", correct=None, metrics={}, reason="missing compiler")
+            if trace_limits:
+                row["trace"] = max8_trace.skipped(trace_limits, row["reason"])
+            return row
         raise ValueError("requires gcc or clang")
     with tempfile.TemporaryDirectory(dir="product", prefix="max8-") as tmp:
         path = Path(tmp, "kernel.so")
@@ -95,17 +135,16 @@ def native(variant, tree, windows, expected, timed):
             language = "assembler"
         tool([compiler, *FLAGS, "-x", language, "-", "-o", str(path)], tmp, source)
         elapsed = perf_counter_ns() - start
-        code, ops = inspect_code(path, tmp)
+        chunks, ops = inspect_code(path, tmp)
+        code = b"".join(chunks)
         if tree is not None and ops != intended:
             raise ValueError("unexpected lowering")
-        fn = ctypes.CDLL(str(path.resolve())).max8
-        fn.argtypes = [ctypes.POINTER(ctypes.c_int32)]
-        fn.restype = ctypes.c_int32
-        if ctypes.string_at(fn, len(code)) != code:
-            raise ValueError("loaded text mismatch")
+        fn = load_checked(path, code, 1)
         results = [fn((ctypes.c_int32 * 8)(*xs)) for xs in windows]
         if results != expected:
             raise ValueError("native replay mismatch")
+        if trace_limits:
+            trace = instrumented(compiler, tmp, chunks, ops, tree, windows, expected, trace_limits)
 
     metrics = dict(code_bytes=len(code), derived_instructions=None)
     if ops[-1] == "ret" and all(op.split()[0] in STRAIGHT for op in ops[:-1]):
@@ -114,6 +153,12 @@ def native(variant, tree, windows, expected, timed):
         metrics["compile_link_wall_ns"] = elapsed
     if tree is not None:
         metrics.update(comparisons=7, comparison_depth=depth)
-    return dict(status="fixture", correct=True, metrics=metrics, results=results,
-                compiler=compiler, version=version, objdump=binutils, flags=FLAGS,
-                language=language, source=source, instructions=ops, code_hex=code.hex())
+    row = dict(status="fixture", correct=True, metrics=metrics, results=results,
+               compiler=compiler, version=version, objdump=binutils, flags=FLAGS,
+               language=language, source=source, instructions=ops, code_hex=code.hex())
+    if trace_limits:
+        if (trace["status"] == "measured" and metrics["derived_instructions"] is not None
+                and trace["metrics"]["observed_instructions"] != metrics["derived_instructions"]):
+            raise ValueError("trace disagrees with disassembly")
+        row["trace"] = trace
+    return row

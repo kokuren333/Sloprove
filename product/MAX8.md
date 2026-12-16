@@ -17,6 +17,49 @@ correctness. At least one compiler is needed for assembly. Omit `--compare`
 for the two Sloprove rows without timings. Both are experimental native
 outputs. No automatic selection or installation takes place.
 
+## One-command instruction replay
+
+```sh
+python3 -B product/max8.py --compare --trace
+```
+
+This runs the same comparison, then replays each eligible function on
+the same inputs in a disposable instrumented copy. The fixture rows keep
+their original status and metrics. Each gains a separate `trace` object.
+The same `--stdin` bounds below apply. Tracing requires `--compare`.
+
+- Require `trace.status == "measured"`, `trace.correct == true` and
+  `trace.calls` equal to the number of requested starts. A missing
+  compiler or unsupported function gives `skipped`, null correctness,
+  a reason and empty trace metrics. Never fill missing observations from
+  the disassembly. Copy, path, value or count disagreements fail the
+  entire request before publication.
+- Method `x86-64-inline-offsets-v1` logs the original byte offset before
+  every instruction, including each conditional move regardless of
+  predicate and the final return. Require normal return with the expected
+  signed result. Every call must have the same complete offset sequence,
+  stored once as `trace.offsets`. Counts in `trace.per_call` follow input
+  order. Their sum is `trace.metrics.observed_instructions`. This counts
+  original instructions executed in the instrumented copy. Probes and the
+  caller are excluded. There is no unmodified hardware counter reading.
+- For Sloprove, `trace.join_values` contains seven signed results per
+  call in left-first postorder. For the first public window the balanced
+  values are `[7,8,8,5,3,5,8]`. C compiler rows have null join values
+  because their vector operations have no pinned tree.
+- [The tracer](max8_trace.py) accepts a restricted register and window
+  load grammar with a single final return, at most 48 instructions and
+  256 original bytes. It uses a second pointer saved in R8, flag-preserving
+  MOV and LEA probes and 8 bytes per record, at most 384 bytes per call.
+  Other control flow and PC-relative addressing are unsupported. The
+  linked copy must match every original instruction byte and the planned
+  probe listing. The loader rechecks the full symbol, capped at 1024 bytes.
+- `trace.metrics.instrumented_code_bytes` includes probes.
+  `trace.metrics.trace_build_replay_wall_ns` covers probe generation,
+  assembly, linking, inspection, loading, instrumented calls and checks.
+  Keep this validation cost separate from original compilation. The
+  copies have different layouts and work. No native latency comparison
+  follows. No debugger, tracing permission or extra package is required.
+
 ## Input and handoff
 
 With `--stdin`, supply exactly one UTF-8 JSON object to EOF with keys
@@ -73,6 +116,6 @@ the right one when the left is signed-less. GNU objdump must recover
 the intended operations and contiguous symbol bytes. Loaded bytes must
 match. Each native return is checked against the same independent oracle.
 
-Window extraction, JSON, assembly, machine code, toolchain, host loading
-and costs remain empirical. No arbitrary VM-to-x86 translation, RV64 max
+Window extraction, JSON, assembly, machine code, toolchain, host loading,
+instrumentation and costs remain empirical. No arbitrary VM-to-x86 translation, RV64 max
 rewrite, general Wasm result, deployment or held-out score is supplied.
