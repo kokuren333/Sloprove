@@ -1,7 +1,81 @@
-# Elide bounded zero data in Watris under an explicit fresh memory contract
+# Require Lean witnesses for Wasm comparison folds and zero data edits
 
-2026-12-16 · Reviewed the preliminary comparison, fixture notes and
-published sibling handoffs. Independently checked these primary sources.
+2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
+published sibling handoffs and read-only supervisor pilot. Independently
+checked these primary works before editing.
+
+- [WebAssembly Core 3.0 numerics, 2026-12-11](https://webassembly.github.io/spec/core/exec/numerics.html#op-ieqz)
+  specifies 0 or 1 for integer tests. Signed order uses signed
+  interpretation. The [binary table](https://webassembly.github.io/spec/core/binary/instructions.html#binary-instr)
+  assigns 49 and 4f hex to unsigned lt and ge, 48 and 4e to signed.
+  Model 32-bit operands with BitVec, use toNat and toInt separately,
+  and prove the effect of each following eqz on the stack.
+- [LLVM Instructions.cpp, CmpInst::getInversePredicate](https://www.llvm.org/docs/doxygen/Instructions_8cpp_source.html#l03807)
+  maps ULT to UGE and SLT to SGE in the ten integer cases at lines
+  3810–3819. LLVM operates on typed IR. It supplies no Wasm instruction
+  boundaries or enclosing sizes. Require an independent bounded decoder,
+  exact reconstruction of both byte strings and a fresh candidate decode.
+  Reject raw substitution even if both modules validate.
+
+**The checked fib2-Oz fold saves one byte and ties Binaryen.** It replaces
+`49 45` with `4f`, shrinking 164 to 163 bytes. Output SHA-256 is
+`531181cc3954a44d8ff19b31311f001ce59de7623d7a91e6cd28fc71a0c01533`.
+The 176-byte comparison starts from O2. The 13-byte difference mixes
+compiler choices and the fold. Watris results below reproduce the previous
+sizes with proof checks now required for every changed result.
+
+## What the checker establishes
+
+[WasmCheck.lean](WasmCheck.lean) separates the model, implementation and
+proofs. `accept_sound` gives a decoded witness, exact source and smaller
+candidate, and matching decoded target payload with identical surrounding
+bytes. Both body and section lengths are rebuilt. The proof covers two
+restricted models.
+
+- `chunks_sound` handles all ten i32 predicates, repeated eqz, arbitrary
+  stacks including underflow and arbitrary common straight-line effects
+  for unchanged instructions. Branches, calls and loops have no Wasm
+  control semantics in this model.
+- `zero_sound` proves successful initialization and equal byte values
+  at every address for any capacity of at least one page, on initially
+  zero memory. Every write fits the first page. No earlier write touches
+  the final nonempty all-zero range. Host freshness remains an assertion.
+
+The fixed Lean source is checked on each adoption. Original and candidate
+travel only as binary stdin. No proof cache or generated source. Missing
+Lean, timeout, nonzero exit, unexpected response or refusal preserves the
+input. The theorem concerns the Lean function. Its correspondence to Core,
+process I/O, Node, Python preconditions, metadata policy and full module
+behavior remain outside the proof. No VM, kernel or upstream gate changes.
+
+| Input and pass | Lean process ms | Rest including Node ms |
+|---|---:|---:|
+| Watris zero | 1524.8 | 129.8 |
+| Watris fold | 1533.4 | 136.6 |
+| Pilot fold | 1547.8 | 132.7 |
+| fib2-Oz fold | 1470.0 | 129.6 |
+
+One wall-clock sample per accepted pair with `perf_counter_ns` in
+[wasm_checks.py](wasm_checks.py). Lean time includes process startup,
+elaboration, proof checking and pair evaluation. The remainder includes
+two Node validations. No game or kernel speed inference.
+
+Lean 4.36.0 passed `lean -DwarningAsError=true self-improvement/WasmCheck.lean`.
+`#print axioms WasmCheck.accept_sound` reported only propext, Classical.choice
+and Quot.sound. Tests rejected a signed ge and a changed constant on
+pinned fib2-Oz. Self-contained controls also rejected a changed metadata
+byte, immediate `41 49 45`, padded code length, overlap, nonzero final data,
+out-of-bounds writes and absent freshness. Checker error, timeout, missing
+executable, ambiguous stdout and size limit all kept the original. Tests
+retain idempotence, 128-byte length transitions and exclusive output.
+
+**Research handoff.** The published framing work at `0e06ba18` covers
+Watris data frames. Please prove a code-section analogue relating decoded
+body lengths and local declarations to the next instruction boundary,
+then lift the i32 pair through structured control continuations, including
+a taken branch after the comparison. No sibling checkout is assumed here.
+
+## Watris baseline and retained contract
 
 - [WebAssembly Core, 9 October 2026, binary modules](https://www.w3.org/TR/2026/CRD-wasm-core-2-20261009/#binary-module)
   requires a matching data count when code contains a data index. Require
@@ -34,7 +108,7 @@ The result matched the pinned pilot byte for byte, SHA-256
 ## Run and contract
 
 From the repository root with the fixture environment variable set,
-Python 3.14.4 and Node 26.13.1 on PATH, these previews and checks passed.
+Python 3.14.4, Node 26.13.1 and Lean 4.36.0 on PATH, these previews and checks passed.
 
 ```sh
 python3 -B self-improvement/wasm_opt.py "$SLOPROVE_WASM_FIXTURES/original.wasm" --fresh-zero
@@ -63,7 +137,12 @@ Both passes take Wasm v1 up to 1 MiB and 256 sections. Preserve producers
 and target_features byte for byte and decline other custom sections,
 including names and relocations. Limits on decoded vectors are 256
 imports, segments, function bodies or local groups per body as applicable.
-No size gain, unsupported syntax or failed check keeps the input.
+Edits require an input at most 8192 bytes, a ten-second Lean process
+limit, minimal size fields of at most two bytes in scanned frames and
+at most 1024 chunks per decoded body. One comparison and its consecutive
+eqz instructions count as one chunk. Data mode 0 or 2 with memory 0
+uses canonical nonnegative i32 offsets of at most three bytes. No size
+gain, unsupported syntax or a failed check keeps the input.
 
 ## Independent comparison fold
 
@@ -80,7 +159,7 @@ No size gain, unsupported syntax or failed check keeps the input.
 
 `fold-i32-compare-eqz-v1` needs no memory assumption. It checks decoded
 comparison truth tables and exact surrounding tokens after rewriting.
-Accept at most 65,536 instructions per body, integer locals, simple
+The Python scan allows up to 65,536 instructions per body, integer locals, simple
 block types, direct calls and a subset of control, variable, memory and
 numeric operations. Unsupported opcodes anywhere decline the whole pass.
 The three Watris folds leave a four-byte loss to ordinary Binaryen.
@@ -127,18 +206,13 @@ import names and arguments per run. Of 120 ticks, 72 changed bytes in
 [6800, 7054), excluding the gamepad and its last-state byte. With byte
 6800 preset to 165 the original cleared it and the pilot retained 165.
 The three pinned fib modules matched the recurrence starting at 1,1 for
-inputs 0 through 20, 63 checks. Newly folded modules received validation
-and structural checks only. No execution of generated Wasm.
+inputs 0 through 20, 63 checks. Newly folded modules received validation,
+structural and Lean checks. No execution of generated Wasm.
 
 The headless shim returns zero for disk calls and records drawing and
-sound calls. No rendering, audio, timing, deployment or general equivalence
-claim. No Lean proof of either pass, parser or CLI. Full verification stays
-with the supervisor. The published Product example uses a separate
-restricted proof model. **Research handoff.** Please prove that appending
-one in-bounds all-zero write disjoint from all prior writes on fresh
-memory preserves the complete byte vector and success result, then prove
-the signed and unsigned i32 comparison complements on the operand stack.
-No sibling implementation assumed.
+sound calls. Rendering, audio, deployment and general equivalence remain
+untested. Only the Wasm hook ran from the broader smoke suite. Full
+verification stays with the supervisor.
 
 ## Earlier Max8 selector costs and maximum expiration
 

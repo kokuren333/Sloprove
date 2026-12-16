@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from time import perf_counter_ns
 from unittest.mock import mock_open, patch
 
 import wasm_opt as opt
@@ -155,6 +156,66 @@ def comparisons():
     print("Wasm comparison and instruction boundary checks passed")
 
 
+def refused_pair(src, dst, *, fresh_zero=False):
+    # Both binaries must pass validation. Require an explicit refusal from Lean.
+    opt.validate(src)
+    opt.validate(dst)
+    try:
+        opt.require_witness(src, dst, fresh_zero=fresh_zero)
+    except opt.Refusal as err:
+        check(str(err) == "Lean witness refused", "expected a checked refusal")
+    else:
+        raise RuntimeError("incorrect pair accepted")
+
+
+def witnesses():
+    args = b"\x41\x7f\x41\x01"
+    src = function(args + b"\x49\x45")
+    dst = function(args + b"\x4f")
+    # Inject a well-typed signed substitution after the Python fold checks.
+    with patch.object(opt, "fold_body", return_value=(b"\0" + args + b"\x4e\x0b", 1)):
+        out, info = opt.fold_comparisons(src)
+        check(out == src and info["checks"] == {"fallback": "Lean witness refused"},
+              "wrong signedness escaped adoption check")
+    refused_pair(src, dst[:-1] + b"\x01")  # custom section changed
+    refused_pair(function(b"\x41\x49\x45"), function(b"\x41\x4f"))
+    # Valid padded code length still saves a byte, but is not the exact rebuild.
+    twice = function(args + b"\x49\x45\x45")
+    once = function(args + b"\x49")
+    start = opt.sections(once)[10][0] + 1
+    padded = once[:start] + bytes([once[start] | 128, 0]) + once[start + 1:]
+    refused_pair(twice, padded)
+    last = active(b"\x02", b"\0")
+    prior = active(b"\x02", b"A")
+    refused_pair(module(prior, last), module(prior), fresh_zero=True)
+    refused_pair(module(prior), module(), fresh_zero=True)
+    refused_pair(module(active(b"\x80\x80\x04", b"\0")), module(), fresh_zero=True)
+    refused_pair(module(last), module())
+    # A valid candidate exceeding the checker budget must not be published.
+    oversized = function(b"\x01" * opt.CHECK_BYTES + args + b"\x49\x45")
+    out, info = opt.fold_comparisons(oversized)
+    check(out == oversized and info["checks"] == {"fallback": "Lean witness size limit"},
+          "uncertified size fallback")
+
+    real_run = subprocess.run
+    for failure in (FileNotFoundError(), subprocess.TimeoutExpired("lean", 10),
+                    subprocess.CompletedProcess([], 1, b"ACCEPT\n", b""),
+                    subprocess.CompletedProcess([], 0, b"ACCEPT\nREFUSE\n", b"")):
+        def fail_checker(cmd, **kwargs):
+            if cmd[0] != "lean":
+                return real_run(cmd, **kwargs)
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+
+        with patch.object(opt.subprocess, "run", fail_checker):
+            unchanged(module(last), fresh_zero=True)
+            result = opt.fold_comparisons(src)
+            check(result == opt.fold_comparisons(src) and result[0] == src
+                  and "fallback" in result[1]["checks"], "failed checker changed output")
+    print("Lean byte-pair refusals and checker failure controls passed")
+
+
 def launcher():
     source = module(active(b"\0", b"\0"))
     for flag, data, expected in (([], source, source), (["--fresh-zero"], source, module()),
@@ -247,6 +308,28 @@ console.log(JSON.stringify({snapshots, calls, changes, dirtyMismatch: true, fibC
 """
 
 
+def measured(transform, data, **options):
+    """Keep variable elapsed times out of deterministic interchange reports."""
+    checker = opt.require_witness
+    elapsed = []
+
+    def timed(*args, **kwargs):
+        start = perf_counter_ns()
+        checker(*args, **kwargs)
+        elapsed.append(perf_counter_ns() - start)
+
+    with patch.object(opt, "require_witness", timed):
+        start = perf_counter_ns()
+        output, info = transform(data, **options)
+        total = perf_counter_ns() - start
+    if info["changed"]:
+        check(len(elapsed) == 1 and info["checks"]["lean_witness"] is True and
+              "WasmCheck.accept_sound" in info["proof_scope"], "missing adoption witness")
+        print("Wasm elapsed ns", info["pass"], info["input_sha256"][:12],
+              {"lean": elapsed[0], "rest_including_validation": total - elapsed[0]})
+    return output, info
+
+
 def fixtures(root):
     coverage = json.loads(Path(__file__).with_name("coverage.json").read_text())["wasm"]
     files = {}
@@ -258,7 +341,7 @@ def fixtures(root):
 
     original = files["original"]
     unchanged(original)
-    output, info = opt.optimize(original, fresh_zero=True)
+    output, info = measured(opt.optimize, original, fresh_zero=True)
     check(output == files["pilot"] and info["output_bytes"] == len(output)
           and info["output_sha256"] == sha256(output).hexdigest()
           and info["plan"] == dict(input_sha256=info["input_sha256"], segment_index=2,
@@ -266,7 +349,7 @@ def fixtures(root):
     for name in ("pilot", "binaryen", "fib2-O2", "fib2-Oz", "fib2-binaryen"):
         unchanged(files[name], fresh_zero=True)
     for name, data in files.items():
-        folded, result = opt.fold_comparisons(data)
+        folded, result = measured(opt.fold_comparisons, data)
         expected = coverage["folded"].get(name, coverage["fixtures"][name])
         check([len(folded), sha256(folded).hexdigest()] == expected
               and result["assumptions"] == {"fresh_zero": False}
@@ -275,6 +358,8 @@ def fixtures(root):
             match = bytes.fromhex("41 02 49 45 04 40")
             replacement = bytes.fromhex("41 02 4f 04 40")
             check(data.count(match) == folded.count(replacement) == 1, "fib2 unsigned order")
+            refused_pair(data, folded.replace(replacement, bytes.fromhex("41 02 4e 04 40")))
+            refused_pair(data, folded.replace(replacement, bytes.fromhex("41 03 4f 04 40")))
     print("Wasm sizes", {name: len(data) for name, data in files.items()})
     print(json.dumps(info, sort_keys=True))
     inputs = {name: b64encode(data).decode("ascii") for name, data in files.items()}
@@ -289,6 +374,7 @@ def fixtures(root):
 def smoke():
     controls()
     comparisons()
+    witnesses()
     launcher()
     root = os.environ.get("SLOPROVE_WASM_FIXTURES")
     if root is None:

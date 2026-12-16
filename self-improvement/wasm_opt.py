@@ -14,6 +14,15 @@ MAX_ITEMS = 256
 PAGE = 65536
 PASS = "elide-zero-active-v1"
 FOLD_PASS = "fold-i32-compare-eqz-v1"
+CHECK_BYTES = 8192
+CHECK_TIMEOUT = 10
+CHECKER = Path(__file__).resolve().with_name("WasmCheck.lean")
+PROOF_SCOPE = {
+    PASS: ("Lean WasmCheck.accept_sound: exact reconstruction and successful equal "
+           "active writes on fresh zero memory of at least one page"),
+    FOLD_PASS: ("Lean WasmCheck.accept_sound: exact reconstruction and i32 stack "
+                "equivalence in a straight-line model with common surrounding effects"),
+}
 
 
 class Refusal(ValueError):
@@ -34,6 +43,21 @@ def validate(blob):
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Refusal("validator unavailable") from exc
     require(result.returncode == 0, "validation failed")
+
+
+def require_witness(blob, output, *, fresh_zero):
+    """Recheck the fixed Lean source and replay the complete pair as binary data."""
+    require(len(output) < len(blob) <= CHECK_BYTES, "Lean witness size limit")
+    mode = "fresh" if fresh_zero is True else "fold"
+    try:
+        result = subprocess.run(
+            ["lean", "-DwarningAsError=true", "--run", CHECKER, mode, str(len(blob))],
+            cwd=CHECKER.parent, input=blob + output, capture_output=True, timeout=CHECK_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Refusal("Lean checker unavailable") from exc
+    require(result.returncode == 0 and not result.stderr and
+            result.stdout in (b"ACCEPT\n", b"REFUSE\n"), "Lean checker failed")
+    require(result.stdout == b"ACCEPT\n", "Lean witness refused")
 
 
 def uleb(value):
@@ -204,13 +228,16 @@ def initial_image(capacity, rows):
 
 
 def report(blob, output, fresh_zero, checks, plan=None, pass_name=PASS):
+    scope = "unchanged, no witness adopted"
+    if checks.get("lean_witness"):
+        scope = PROOF_SCOPE[pass_name] + ". Excludes host, CLI and full Wasm semantics."
     return {
         "schema": "sloprove-wasm-v1", "pass": pass_name,
         "input_sha256": sha256(blob).hexdigest(), "input_bytes": len(blob),
         "output_sha256": sha256(output).hexdigest(), "output_bytes": len(output),
         "changed": output != blob, "plan": plan,
         "assumptions": {"fresh_zero": fresh_zero is True},
-        "checks": checks, "proof_scope": "empirical only, no Lean proof",
+        "checks": checks, "proof_scope": scope,
     }
 
 
@@ -232,10 +259,11 @@ def optimize(blob, *, fresh_zero=False, plan=None):
                 and kept == rows[:-1], "unexpected edit")
         require(initial_image(capacity, rows) == initial_image(capacity, kept),
                 "initial memory differs")
+        require_witness(blob, output, fresh_zero=fresh_zero)
     except Refusal as err:
         return blob, report(blob, blob, fresh_zero, {"fallback": str(err)})
     checks = {"input_valid": True, "output_valid": True, "exact_edit": True,
-              "minimum_memory_equal": True, "smaller": True}
+              "minimum_memory_equal": True, "smaller": True, "lean_witness": True}
     return output, report(blob, output, fresh_zero, checks, asdict(expected))
 
 
@@ -326,16 +354,17 @@ def fold_comparisons(blob):
         require(len(output) < len(blob), "no size gain")
         validate(blob)
         validate(output)
+        require_witness(blob, output, fresh_zero=False)
     except Refusal as err:
         return blob, report(blob, blob, False, {"fallback": str(err)}, pass_name=FOLD_PASS)
     checks = {"input_valid": True, "output_valid": True,
-              "comparison_signatures_equal": True, "smaller": True}
+              "comparison_signatures_equal": True, "smaller": True, "lean_witness": True}
     return output, report(blob, output, False, checks, {"eqz_removed": removed}, FOLD_PASS)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("input", type=Path, help="Wasm v1, at most 1 MiB")
+    parser.add_argument("input", type=Path, help="Wasm v1, at most 1 MiB, edits up to 8192 bytes")
     parser.add_argument("-o", "--output", type=Path, help="create a new file, even on fallback")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fresh-zero", action="store_true",

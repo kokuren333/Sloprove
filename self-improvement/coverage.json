@@ -1,20 +1,51 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Elide bounded zero data in Watris under an explicit fresh memory contract",
+  "milestone": "Require Lean witnesses for Wasm comparison folds and zero data edits",
   "date": "2026-12-16",
   "wasm": {
     "command": "python3 -B self-improvement/wasm_checks.py",
     "schema": "sloprove-wasm-v1",
     "pass": "elide-zero-active-v1",
     "comparison_pass": "fold-i32-compare-eqz-v1",
-    "lean_proof": false,
+    "lean_proof": true,
+    "proof_scope": {
+      "source": "WasmCheck.lean",
+      "lean": "4.36.0",
+      "check": "lean -DwarningAsError=true self-improvement/WasmCheck.lean",
+      "entry": "WasmCheck.accept",
+      "soundness": "WasmCheck.accept_sound",
+      "axioms": ["propext", "Classical.choice", "Quot.sound"],
+      "binding": "bounded decode, exact source and candidate framing, candidate readback and strict gain",
+      "fold-i32-compare-eqz-v1": {
+        "theorems": ["WasmCheck.inverse_test", "WasmCheck.invert_chain", "WasmCheck.chunks_sound"],
+        "model": "ten i32 relations, repeated eqz and arbitrary common straight-line stack effects"
+      },
+      "elide-zero-active-v1": {
+        "theorems": ["WasmCheck.untouched", "WasmCheck.zero_sound"],
+        "model": "equal successful active writes on fresh zero memory with capacity at least 65536 bytes"
+      },
+      "excluded": ["decoder conformance to Core", "full Wasm semantics", "host contract enforcement", "CLI", "performance"]
+    },
+    "observed_elapsed_ns": {
+      "samples_per_pair": 1,
+      "columns": ["lean_process_including_elaboration", "rest_including_node_validation"],
+      "elide-zero-active-v1": {"original": [1524757196, 129779730]},
+      "fold-i32-compare-eqz-v1": {
+        "original": [1533421383, 136550652],
+        "pilot": [1547795112, 132682438],
+        "fib2-Oz": [1469976034, 129629917]
+      }
+    },
     "limits": {
       "input_bytes": 1048576, "sections": 256, "imports": 256, "segments": 256,
       "memory32_minimum_pages": [1, 16], "validation_seconds_each": 5,
       "fresh_zero_default": false, "replay_seconds": 10, "ticks": 120,
       "fib_inputs": [0, 20], "code_bodies": 256, "local_groups": 256,
-      "instructions_per_body": 65536
+      "instructions_per_body": 65536,
+      "lean_input_bytes": 8192, "lean_pair_bytes": 16384, "lean_seconds": 10,
+      "lean_chunks_per_body": 1024, "lean_minimal_size_leb_bytes": 2,
+      "lean_offset_leb_bytes": 3, "lean_write_end_exclusive_max": 65536
     },
     "trace": {"snapshots": 122, "calls": 5360, "changes": 72, "dirtyMismatch": true, "fibChecks": 63},
     "folded": {
