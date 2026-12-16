@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from time import perf_counter_ns
 
+import max8_bench
 from max8_native import native
 from optimize import COMMON, LEAN, imports
 
@@ -64,7 +65,8 @@ def replay(windows, expected):
         return report
 
 
-def compile_request(obj, compare, trace=False):
+def compile_request(obj, compare, trace=False, bench=False):
+    experiment_start = perf_counter_ns()
     xs, starts = obj["stream"], obj["starts"]
     windows = [xs[i:i + 8] for i in starts]
     expected = [max(w) for w in windows]
@@ -79,12 +81,19 @@ def compile_request(obj, compare, trace=False):
     if compare:
         common["shared_lean_build_replay_wall_ns"] = shared
     rows = []
+    kernels = {} if bench else None
     for variant in list(TREES) + (["gcc", "clang"] if compare else []):
         tree = report.get(variant)
-        row = native(variant, tree, windows, expected, compare, CONTRACT["trace"] if trace else None)
+        start = perf_counter_ns()
+        row = native(variant, tree, windows, expected, compare,
+                     CONTRACT["trace"] if trace else None, kernels)
+        if bench and variant in kernels:
+            row["metrics"]["native_setup_wall_ns"] = perf_counter_ns() - start
         if tree is not None:
             row.update(tree=tree, vm_bits_per_node=report["vm_bits"])
         rows.append(dict(common, variant=variant, **row))
+    if bench:
+        max8_bench.measure(rows, kernels, CONTRACT["bench"], request, experiment_start)
     return rows
 
 
@@ -93,9 +102,12 @@ def main():
     parser.add_argument("--stdin", action="store_true", help="read a stream and starts object to EOF")
     parser.add_argument("--compare", action="store_true", help="include GCC and Clang and wall times")
     parser.add_argument("--trace", action="store_true", help="replay instrumented copies with --compare")
+    parser.add_argument("--bench", action="store_true", help="time the fixed native panel with --compare")
     args = parser.parse_args()
     if args.trace and not args.compare:
         parser.error("--trace requires --compare")
+    if args.bench and (not args.compare or args.stdin or args.trace):
+        parser.error("--bench requires --compare and excludes --stdin and --trace")
     try:
         data = (sys.stdin.buffer.read(LIMITS["input_bytes"] + 1) if args.stdin
                 else json.dumps(CONTRACT["fixture"]).encode())
@@ -103,7 +115,7 @@ def main():
     except (ValueError, RecursionError):
         sys.exit("invalid max8 request")
     try:
-        rows = compile_request(obj, args.compare, args.trace)
+        rows = compile_request(obj, args.compare, args.trace, args.bench)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"max8 build or replay failed ({type(error).__name__})")
     # Publish only after every requested replay has passed.

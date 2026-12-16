@@ -112,7 +112,7 @@ def instrumented(compiler, tmp, chunks, ops, tree, windows, expected, limits):
     return trace
 
 
-def native(variant, tree, windows, expected, timed, trace_limits=None):
+def native(variant, tree, windows, expected, timed, trace_limits=None, kernels=None):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise ValueError("requires Linux x86-64")
     compiler = variant if tree is None else ("gcc" if shutil.which("gcc") else "clang")
@@ -161,4 +161,7 @@ def native(variant, tree, windows, expected, timed, trace_limits=None):
                 and trace["metrics"]["observed_instructions"] != metrics["derived_instructions"]):
             raise ValueError("trace disagrees with disassembly")
         row["trace"] = trace
+    if kernels is not None:
+        # Keep this exact checked mapping alive after removing its temporary file.
+        kernels[variant] = fn
     return row

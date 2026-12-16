@@ -1,4 +1,87 @@
-# Trace executed Max8 instructions and check every native tree join
+# Measure native Max8 batches and break even against fixed compilers
+
+2026-12-16 · [One-command replay](MAX8.md#one-command-native-timing-replay)
+· [Panel limits](max8.json) · [Batch and cost model](max8_bench.py)
+
+**Shared L0 result.** All four variants returned **[8,8,5,9,8]** on
+max8-v1 at starts [0,1,3,11,12]. All ordered results matched across
+six public profiles. Clang had the lowest median execution time in both
+recorded runs. Neither tree had positive savings against Clang, so both
+break-even estimates were null. With setup included, GCC led by 7.399 ms
+in run A and Clang led by 1.218 ms in run B. No stable total-cost winner
+or automatic replacement follows.
+
+Reviewed the preliminary comparison and published handoffs. Independently
+checked both primary sources before editing.
+
+- [Google Benchmark user guide, timing and repetitions](https://github.com/google/benchmark/blob/main/docs/user_guide.md#timing-and-repetition-control)
+  discards measurements during `MinWarmUpTime` and offers
+  `--benchmark_enable_random_interleaving` to reduce bias from changing
+  system state. Rotate both profiles and variants deterministically to
+  reproduce order. Discard one complete warmup round. This cannot remove
+  scheduling noise.
+- [pyperf 2.11.0 Runner CLI, loop iterations](https://pyperf.readthedocs.io/en/stable/runner.html#loop-iterations)
+  calibrates to 100 ms per raw value by default and normally uses 20
+  CPython processes with one ignored warmup each. Its
+  [worker procedure](https://pyperf.readthedocs.io/en/stable/run_benchmark.html#pyperf-architecture)
+  separates calibration from sampling. Use fixed equal work in one process
+  to bound output storage and keep the checked mappings. Our shorter
+  samples lack that calibration and independent process coverage.
+
+Chose a common native batch caller with a separate ordered output check
+over timing Python calls per window or ranking by instrumented counts.
+The same mapped functions used in fixture replay take one current window
+each. The timer includes indirect dispatch and output stores. Every pass,
+including warmup, must match sorted windows after filling the buffer with
+the complement of each expected result. The panel replaces the previous
+trace stream's first 24 values with extremes and negative ties. Ordered
+profile sums were 27917398381, 112835, 6442563478, 111898, 27917398332
+and 27917398346 for strides 1, 8 and alternating blocks 1, 8, 64, 512.
+
+### Two local runs of `python3 -B product/max8.py --compare --bench`
+
+Linux x86-64 SysV, Xeon E5-2683 v4, Python 3.14.4, Lean 4.36.0,
+GNU objdump 2.46, GCC 15.2.0 for both trees, caller and GCC C,
+Clang 23.1.1 for Clang C. Same generic x86-64 flags as the trace
+below. All cells give **A / B in wall milliseconds**. Execution is the
+median of nine round sums, each covering 4,096 × 6,150 calls. Compile
+and link is part of setup. Total models standalone setup plus execution.
+
+| Variant | Compile and link | Setup | Execution | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Reference | 12.577 / 12.007 | 10634.486 / 10209.422 | 94.150 / 83.795 | 10728.636 / 10293.217 |
+| Balanced | 11.699 / 10.988 | 10631.479 / 10205.938 | 85.711 / 83.511 | 10717.190 / 10289.449 |
+| GCC | 34.074 / 33.952 | 149.474 / 150.025 | 108.998 / 105.049 | 258.472 / 255.073 |
+| Clang | 58.261 / 50.600 | 188.838 / 178.595 | 77.034 / 75.260 | 265.871 / 253.855 |
+
+Shared Lean build, proof checking and fixture replay cost 10503.965 /
+10078.788 ms once, charged in full to either standalone tree. Shared
+caller and panel setup cost 105.124 / 104.482 ms. Entire experiments
+through validation, including losing variants, took 16469.720 /
+15639.553 ms. Raw samples and per-profile outputs are in the emitted
+JSON. No holdout, application score, RAM measurement or p99 inference.
+
+`python3 -B product/smoke.py` exited 0 with ten passing groups.
+Three stream descriptor warnings appeared before the passes. New checks
+recomputed every profile, round and comparison, exercised positive, zero
+and negative savings, rejected swapped or missing earlier results and
+an undersized buffer, and confirmed three invalid option combinations
+produced no rows. Existing invalid ranges and proof replay tests passed.
+Separate one-pass host controls masked each C compiler in turn. Each
+absent row was skipped with null correctness and empty benchmark metrics,
+and only the installed compiler entered the compiler comparison.
+Lean covers the two trees through AxiomVM. The caller, native functions,
+input handling, timing and extrapolation remain empirical. Supervisor
+verification and the full upstream gate remain pending.
+
+Published L1 evidence reports full recomputation winning on a separate
+mutable RV64 panel. L1 should replay these exact ordered host starts
+and values against one fixed Clang loop, charging cache checks,
+invalidation and fallback. Keep mutable/RV64 results separate. No
+sibling code imported. The earlier signed native node proof request
+still applies before adoption.
+
+## Earlier native instruction trace and tree joins
 
 2026-12-16 · [Compiler replay](MAX8.md) · [Limits](max8.json)
 

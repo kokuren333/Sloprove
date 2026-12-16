@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import max8
+import max8_bench
 import max8_native
 import max8_trace
 from optimize import CLI, MODULES, imports
@@ -1560,6 +1561,103 @@ def check_max8_trace_refusals():
            "trace path or return mismatch")
 
 
+def check_max8_bench(rows):
+    names = [r["variant"] for r in rows if r["status"] != "skipped"]
+    profiles = ["stride1", "stride8", "block1", "block8", "block64", "block512"]
+    stream = [37 * i % 257 - 128 for i in range(8200)]
+    stream[:24] = [-2147483648] * 8 + [-7, -6, -5, -4, -3, -2, -1, -1] + [2147483647, -2147483648] * 4
+    costs = {}
+    for row in rows:
+        b = row["bench"]
+        assert b["method"] == "max8-native-panel-v1"
+        if row["status"] == "skipped":
+            assert b["status"] == "skipped" and b["correct"] is None and b["metrics"] == {}
+            continue
+        assert b["status"] == "measured" and b["correct"] is True
+        assert b["variants"] == names and b["profile_order"] == profiles
+        assert b["caller_compiler"] == rows[0]["compiler"] and b["caller_version"] == rows[0]["version"]
+        assert b["caller_flags"] == rows[0]["flags"] and b["clock"] == "perf_counter_ns"
+        assert b["calls_per_round"] == 6 * b["calls_per_sample"] == 6150 * 4096
+        assert b["stream"] == stream and set(b["profiles"]) == set(profiles)
+        cfg = b["parameters"]
+        assert cfg == max8.CONTRACT["bench"] and cfg["warmup_rounds"] == 1
+        assert cfg["max_output_bytes"] == b["calls_per_sample"] * 4
+        assert cfg["passes_per_sample"] == 4096 and cfg["sample_rounds"] == 9
+        m = b["metrics"]
+        costs[row["variant"]] = m
+        for p, block in zip(profiles, [None, None, 1, 8, 64, 512]):
+            profile = b["profiles"][p]
+            starts = profile["starts"]
+            steps = ([int(p[-1])] * 1024 if block is None
+                     else ([1] * block + [8] * block) * (512 // block))
+            assert starts[0] == 0 and [y-x for x, y in zip(starts, starts[1:])] == steps
+            assert profile["results"] == [max(stream[i:i+8]) for i in starts]
+            times = m["samples_wall_ns"][p]
+            assert len(times) == 9 and all(type(t) is int and t > 0 for t in times)
+        rounds = [sum(m["samples_wall_ns"][p][i] for p in profiles) for i in range(9)]
+        assert m["round_wall_ns"] == rounds and m["median_execution_wall_ns"] == sorted(rounds)[4]
+        assert 0 < m["shared_caller_build_load_wall_ns"] < m["shared_setup_wall_ns"]
+        assert 0 < row["metrics"]["compile_link_wall_ns"] < row["metrics"]["native_setup_wall_ns"]
+        lean = row["shared_lean_build_replay_wall_ns"] if "tree" in row else 0
+        assert m["setup_wall_ns"] == (m["shared_setup_wall_ns"] + m["preflight_wall_ns"]
+                                     + row["metrics"]["native_setup_wall_ns"] + lean)
+        assert m["total_wall_ns"] == m["setup_wall_ns"] + sorted(rounds)[4]
+        assert m["experiment_wall_ns"] > m["setup_wall_ns"] + sum(rounds)
+    assert len({m["experiment_wall_ns"] for m in costs.values()}) == 1
+    for pool, options in [("compiler", names[2:]), ("fixed", ["reference", *names[2:]])]:
+        fastest = min(options, key=lambda v: costs[v]["median_execution_wall_ns"])
+        cheapest = min(options, key=lambda v: costs[v]["total_wall_ns"])
+        for m in costs.values():
+            c = m["comparisons"][pool]
+            assert c["fastest"] == fastest and c["cheapest_total"] == cheapest
+            assert c["total_delta_wall_ns"] == m["total_wall_ns"] - costs[cheapest]["total_wall_ns"]
+            saving = costs[fastest]["median_execution_wall_ns"] - m["median_execution_wall_ns"]
+            assert c["execution_saving_wall_ns"] == saving
+            for prefix, setup in [("", "setup_wall_ns"), ("experiment_", "experiment_wall_ns")]:
+                n = c[prefix + "break_even_panels"]
+                if saving <= 0:
+                    assert n is None
+                else:
+                    need = max(0, m[setup] - costs[fastest]["setup_wall_ns"]) * 4096
+                    assert (n-1) * saving < need <= n * saving
+
+
+def check_max8_bench_controls():
+    for flags in [[], ["--compare", "--stdin"], ["--compare", "--trace"]]:
+        proc = subprocess.run([sys.executable, "-B", "product/max8.py", "--bench", *flags],
+                              input=b"", capture_output=True, timeout=10)
+        assert proc.returncode == 2 and not proc.stdout and b"--bench requires" in proc.stderr
+
+    # Compiler A has cheaper setup, B runs faster, reference beats both.
+    for execution, panels in [(4, 7), (7, None), (8, None)]:
+        costs = {v: dict(setup_wall_ns=start, median_execution_wall_ns=t)
+                 for v, start, t in [("gcc", 1, 10), ("clang", 6, 7),
+                                     ("reference", 20, 5), ("balanced", 11, execution)]}
+        max8_bench.compare(costs, 4, 100)
+        comparison = costs["balanced"]["comparisons"]
+        c = comparison["compiler"]
+        assert c["cheapest_total"] == "gcc" and c["fastest"] == "clang"
+        assert c["break_even_panels"] == panels
+        assert c["experiment_break_even_panels"] == (126 if execution == 4 else None)
+        assert comparison["fixed"]["fastest"] == "reference"
+        assert comparison["fixed"]["break_even_panels"] == (0 if execution == 4 else None)
+
+    # A correct final pass cannot hide an earlier omission or swapped pair.
+    def corrupt(_, stream, starts, count, passes, out):
+        out[2], out[3] = -1, 0
+        if swap:
+            out[0], out[1] = 0, -1
+
+    expected = b"\xff" * 4 + b"\0" * 4
+    for swap, size in [(True, 16), (False, 16), (False, 15)]:
+        try:
+            max8_bench.sample(corrupt, None, None, [0, 1], expected, bytearray((expected * 2)[:size]), 2)
+        except ValueError as exc:
+            assert str(exc) == ("native batch mismatch" if size == 16 else "invalid native batch size")
+        else:
+            raise AssertionError("incorrect native batch accepted")
+
+
 def check_max8():
     stream = [6, 7, 8, 0, -1, 5, 2, 3, 4, 1, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1]
     fixture = dict(stream=stream, starts=[0, 1, 3, 11, 12])
@@ -1568,8 +1666,10 @@ def check_max8():
                                width=8, min_value=lo, max_value=hi, vm_stack_per_node=3,
                                vm_fuel_per_node=6, vm_bits_per_node=30)
 
-    def invoke(data=None, invalid=False, trace=False):
+    def invoke(data=None, invalid=False, trace=False, bench=False):
         args = [sys.executable, "-B", "product/max8.py", "--compare"]
+        if bench:
+            args.append("--bench")
         if trace:
             args.append("--trace")
         if data is not None:
@@ -1590,6 +1690,7 @@ def check_max8():
             assert r["target"] == "x86-64-linux-sysv"
             assert r["input"] == (fixture if data is None else json.loads(data))
             assert ("trace" in r) == trace
+            assert ("bench" in r) == bench
             if r["variant"] in ("gcc", "clang") and not shutil.which(r["variant"]):
                 assert r["status"] == "skipped" and r["correct"] is None and r["metrics"] == {}
                 if trace:
@@ -1612,9 +1713,13 @@ def check_max8():
                 assert m["comparison_depth"] == (7 if r["variant"] == "reference" else 3)
                 assert r["vm_bits_per_node"] == 30
                 assert sum(s.startswith("cmovl ") for s in r["instructions"]) == 7
+        if bench:
+            check_max8_bench(rows)
 
     invoke()
     invoke(trace=True)
+    check_max8_bench_controls()
+    invoke(bench=True)
     invoke(dict(fixture, starts=[0, 13]), invalid=True, trace=True)
     bad_flags = subprocess.run([sys.executable, "-B", "product/max8.py", "--trace"],
                                capture_output=True, timeout=10)

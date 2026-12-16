@@ -17,6 +17,85 @@ correctness. At least one compiler is needed for assembly. Omit `--compare`
 for the two Sloprove rows without timings. Both are experimental native
 outputs. No automatic selection or installation takes place.
 
+## One-command native timing replay
+
+```sh
+python3 -B product/max8.py --compare --bench
+```
+
+This emits the same four JSON lines with an added `bench` object.
+Use only the public fixture in this mode. Combining it with `--stdin`
+or `--trace`, or omitting `--compare`, exits 2 with no rows. A missing
+compiler gives a skipped benchmark with null correctness and empty
+metrics. A mismatch aborts the whole report. Check the exit code,
+outer fixture and `bench.status == "measured"`, `bench.correct == true`
+before reading any timings. Target, Python, Lean, compiler, flags,
+function bytes and verification boundary come from the enclosing row.
+
+### Inputs and timing
+
+- [Versioned parameters](max8.json) fix one panel at 6,150 windows.
+  Use `bench.stream` and each `bench.profiles[name].starts` in
+  `profile_order`. Each profile begins at zero with 1,024 increments.
+  Use constant strides 1 and 8, then alternate 1 and 8 every 1, 8,
+  64 or 512 increments, starting with 1. Values at index i are
+  `(37*i % 257)-128` through index 8199 except for the first 24.
+  Those are eight signed minima, then −7 through −1 with −1 repeated,
+  then four pairs of signed maximum and minimum. These inputs are public.
+- The [common C caller](max8_bench.py) uses the reference assembler's
+  compiler driver and flags. It calls each original checked function
+  by pointer with just the current window address and stores one i32
+  per return. The batch caller never consults a later start to select
+  a kernel. Compare all ordered returns against independently sorted
+  windows, including a single preflight pass and a discarded warmup
+  round. Each profile's `results` records one pass after every copy
+  matched. Outputs start as the bytewise complement of the oracle.
+- Each timed sample covers 4,096 passes of one profile, 4,198,400
+  calls. One reusable output buffer holds 16,793,600 bytes. Filling
+  and checking it also use temporary copies of up to that size.
+  `perf_counter_ns` brackets one Python-to-native call, including
+  dispatch, indexing, the reductions and output stores. Preparation,
+  poisoning and comparison fall outside this timer. No subtraction
+  of an empty loop or per-call latency inference.
+- For warmup round −1 and measured rounds 0 through 8, rotate
+  `profile_order` left by the round number. For a profile at original
+  zero-based index j rotate `variants` left by round plus j. All
+  rotations wrap. Read raw `bench.metrics.samples_wall_ns` per profile,
+  indexed by measured round. Sum six samples per variant into
+  `round_wall_ns`, then take the median of nine sums. One round has
+  25,190,400 calls per variant. Counts are fixed across hosts. Short
+  samples, process layout, cache state and host noise can affect rank.
+
+### Cost model
+
+All times below are wall nanoseconds. Keep shared charges once per
+experiment. The following totals estimate separate standalone runs.
+
+- Outer `metrics.native_setup_wall_ns` includes tool queries, compile
+  and link, inspection, loading, checked fixture calls and cleanup.
+  `compile_link_wall_ns` is a subset. Shared panel setup includes caller
+  build and load, inputs, oracle and buffer allocation. `setup_wall_ns`
+  adds this shared setup, native setup and that variant's preflight.
+  Each standalone tree also pays the entire shared Lean build and
+  five-window VM replay. A standalone C baseline has no Lean dependency.
+- `total_wall_ns` adds one median execution round to setup. This models
+  a checked build followed by warm execution. `experiment_wall_ns`
+  separately measures the whole comparison from fixture preparation
+  through the last output check, including all variants, warmup and
+  validation. Both exclude argument parsing and JSON publication.
+- `comparisons.compiler` considers available GCC and Clang rows.
+  `comparisons.fixed` also includes reference. Both choose one
+  `fastest` by median execution and one `cheapest_total` by standalone
+  total across the full mix. `total_delta_wall_ns` subtracts the latter.
+  Against the fastest, let S be baseline minus candidate median execution
+  and D be candidate minus baseline setup. For positive S,
+  `break_even_panels` is `ceil(max(0,D) * 4096 / S)`.
+  `experiment_break_even_panels` substitutes the entire experiment for
+  candidate setup. Both return null for nonpositive S. These projections
+  assume linear reuse at the observed batch rate. They do not establish
+  a saving at smaller batch sizes or against every alternative at every
+  horizon.
+
 ## One-command instruction replay
 
 ```sh
