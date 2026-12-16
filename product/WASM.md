@@ -68,8 +68,8 @@ required evidence and a zero memory model, and compares every candidate
 byte. The proposal fixes the three active headers, preserves 169 and 56
 payload bytes and removes 272 zeros at offset 6800. Before reserving either
 destination Python requires successful exit and an exact response containing
-the revision, contract and both byte strings. No prior receipt is accepted as
-input. Missing sources, a mismatch, timeout or absent evidence refuse the
+the revision, contract and both byte strings. A prior receipt cannot
+authorize a change. Missing sources, a mismatch, timeout or absent evidence refuse the
 change. This includes the 2,980-byte ordinary Oz build, outside this layout.
 
 The theorem gives fixed-layout reconstruction and a common successful
@@ -107,6 +107,30 @@ concatenated raw source digests in import order. The report is an unsigned
 record. Recheck the pair to establish acceptance independently.
 `limits` and `proof_scope` travel with the row. A separate replay must
 establish any empirical trace claim. No speed measurement is inferred.
+
+## Recheck an optimized pair
+
+Run the [two commands in the quickstart](README.md#v01-wasm-size-pass)
+with the host promise above. The second command takes the original first,
+then the candidate. Supply the existing report with `--report` and assert
+`--fresh-zero` again. A report alone cannot establish the host state.
+
+The command reads three regular files without following final symlinks.
+The same binary size and Node limits apply on each side. The reader caps
+the report at 8,192 bytes of UTF-8 JSON and rejects duplicate object keys
+at every level, floats and nonfinite numbers. The CLI validates both
+modules, compares the candidate with the structural rewrite and checks
+the supplied bytes with a fresh pinned Lean build under the same 60-second
+budget. Only a changed pair qualifies. Every v1 field, including the proof
+revision, hashes, limits and scope, must match the reconstructed report
+in type and value. Key order and whitespace may vary. Extra fields fail.
+
+Exit 0 prints a JSON object with `status` set to `verified` and the rebuilt
+row under `report`. Exit 1 means refusal and exit 2 indicates a tool, I/O or
+usage error as above. There are no output files. The Lean build still uses
+a disposable directory under `product/`. Acceptance applies to the bytes
+read during this invocation. It authenticates neither the producer nor the
+origin of a pair. Check known fixture pins separately when identity matters.
 
 ## One command check
 

@@ -12,7 +12,13 @@ at every instantiation. The CLI cannot check that promise.
 
 ```sh
 python3 -B product/sloprove.py optimize "$SLOPROVE_WASM_FIXTURES/original.wasm" --target wasm --objective size --fresh-zero -o product/out.wasm --report product/result.json
+python3 -B product/sloprove.py verify-report "$SLOPROVE_WASM_FIXTURES/original.wasm" product/out.wasm --report product/result.json --fresh-zero
 ```
+
+The second command [rechecks the optimized pair](WASM.md#recheck-an-optimized-pair)
+against the unsigned UTF-8 JSON report (8 KiB maximum). It requires its
+own host assertion, rebuilds the pinned Lean checker and prints a verdict
+to stdout. It leaves the three supplied files untouched.
 
 Watris shrank from **2,987 to 2,708 bytes**. The pass checks a final
 active zero segment in one unshared memory32, within a 1 MiB binary,

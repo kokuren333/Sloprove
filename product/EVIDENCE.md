@@ -1,4 +1,56 @@
-# Require Lean acceptance before writing optimized Watris modules
+# Recheck optimized Watris pairs and unsigned reports with pinned Lean
+
+2026-12-16 · [CLI](sloprove.py) · [Quickstart](README.md#v01-wasm-size-pass)
+· [Format and limits](WASM.md#recheck-an-optimized-pair) · [Tests](wasm_smoke.py)
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked these two primary sources.
+
+- [in-toto Statement v1](https://github.com/in-toto/attestation/blob/main/spec/v1/statement.md)
+  requires a digest per subject and a separate `predicateType`. Digest
+  matching alone ignores content type. Keep distinct input and output
+  roles and compare the schema, pass and exact proof revision as well as
+  both hashes. This local format makes no in-toto authentication claim.
+- [Python 3.13 JSON decoder](https://docs.python.org/3.13/library/json.html#repeated-names-within-an-object)
+  keeps the last duplicate by default. `object_pairs_hook` exposes every
+  object's pairs before that loss. Reject duplicate decoded names even in
+  nested evidence. This resolves parsing ambiguity but says nothing about
+  which artifacts a row describes.
+
+`verify-report` reconstructs the entire v1 row from the supplied pair
+under a new caller assertion of `--fresh-zero`. It refuses unchanged
+copies and requires fresh Node checks, exact proposal equality and a new
+pinned Lean run. Trusting `checks.lean.accepted` or just the two hashes
+would let a rewritten row vouch for changed bytes. The 8,192-byte UTF-8
+cap allows reformatting the observed 1,927-byte report. Extra fields and
+boolean/integer substitutions fail. Lean still needs temporary build
+space under product and has a shared 60-second budget.
+
+All 13 supplied checksum entries matched. `python3 -B product/smoke.py`
+exited 0 with the pinned fixtures and closure. In an environment without
+either, `python3 -B product/wasm_smoke.py` exited 0, requiring refusal
+without a checker and skipping the optional upstream checks. The
+[quickstart](README.md)
+accepted **2,987 → 2,708 bytes**, saving 279. Both output hashes were
+updated after flipping retained byte 2402. Node validated the edit and
+the structural comparison rejected it. A stale revision, repeated
+`fresh_zero`, missing host assertion, missing Lean executable and missing
+sources also failed. Reordered synthetic evidence passed. File contents,
+inodes, modification times and scratch directory entries were unchanged
+after rechecks. The pinned replay matched 4,096 updates, detected dirty
+memory and passed 63 LLVM checks. Binaryen 119 at 2,699 bytes still wins
+by nine bytes. No speed inference.
+
+The reviewed closure remains pinned to the snapshot labeled
+`a86b4196aee71486a633df3231eefb68f76b4834`. The theorem covers fixed
+reconstruction and modeled initialization. It excludes caller freshness,
+artifact provenance, report parsing, CLI behavior and general Wasm.
+**Research handoff** — for the reported `ab6bb3bb` data-vector decoder,
+publish revision-bound source digests and show how `plans?` connects
+both framed vectors to the initialization theorem. The current gate
+does not depend on that handoff.
+
+## Earlier Lean acceptance before writing optimized Watris modules
 
 2026-12-16 · [CLI](sloprove.py) · [Source pins](watris_gate.py) ·
 [Lean wrapper](WatrisGate.lean) · [Contract and reproduction](WASM.md) ·

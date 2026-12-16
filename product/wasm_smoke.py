@@ -99,6 +99,77 @@ def unsupported(source, output, fresh=False):
     return proposed, facts
 
 
+def recheck(source, candidate, report, reason=None, *, fresh=True, env=None):
+    args = [sys.executable, "-B", "product/sloprove.py", "verify-report",
+            source, candidate, "--report", report]
+    if fresh:
+        args.append("--fresh-zero")
+
+    def snapshot():
+        files = [(p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+                 for p in (source, candidate, report)]
+        return files, set(report.parent.iterdir()), set(Path("product").glob("watris-*"))
+
+    before = snapshot()
+    proc = subprocess.run(args, capture_output=True, timeout=75, env=env)
+    assert snapshot() == before
+    assert proc.returncode == (1 if reason else 0), (proc.stdout, proc.stderr)
+    result = json.loads(proc.stdout)
+    if reason:
+        assert result == dict(status="refused", reason=reason), result
+    else:
+        assert result == dict(status="verified", report=json.loads(report.read_bytes()))
+
+
+def report_controls(root):
+    src, out, report = [root / name for name in ("copy-in.wasm", "copy.wasm", "copy.json")]
+    src.write_bytes(HEADER + LOCAL)
+    row = invoke(src, out, report, fresh=True, reason="no_data")
+    recheck(src, out, report, "optimized_pair_required")
+    assert sloprove.matches_report(json.loads(report.read_bytes()), row)
+    for key, value in [("input_bytes", True), ("pass", "other"), ("extra", 1),
+                       ("proof_scope", ""), ("checks", None)]:
+        assert not sloprove.matches_report({**row, key: value}, row)
+    for key, value in [("minimum_pages", True), ("node_validate_input", 1), ("segments", False)]:
+        changed = dict(row, checks={**row["checks"], key: value})
+        assert changed == row and not sloprove.matches_report(changed, row)
+    del row["checks"]["lean"]
+    assert not sloprove.matches_report(row, json.loads(report.read_bytes()))
+    for raw in [b"[]", b"{}{}", b"\xff", b'{"x":NaN}', b'{"x":1.0}', b'{"x":0,"x":1}',
+                b'{"a":{"fresh_zero":false,"fresh\\u005fzero":true}}', b"[" * 3000 + b"]" * 3000]:
+        report.write_bytes(raw)
+        recheck(src, out, report, "invalid_report")
+    report.write_bytes(b"{}".ljust(sloprove.REPORT_BYTES + 1))
+    recheck(src, out, report, "too_large")
+    print("PASS Wasm report — strict types, bounded JSON and unchanged pair refusal")
+
+
+def watris_report_controls(original, output, report, row):
+    recheck(original, output, report)
+    recheck(original, output, report, "lean_requires_fresh_zero", fresh=False)
+    altered = report.with_name("altered.json")
+    raw = report.read_bytes()
+    altered.write_bytes(raw.replace(b'"fresh_zero": true',
+                                    b'"fresh_zero": false, "fresh_zero": true', 1))
+    recheck(original, output, altered, "invalid_report")
+    altered.write_bytes(raw.replace(gate.REVISION.encode(), b"0" * 40))
+    recheck(original, output, altered, "report_mismatch")
+
+    # A retained payload byte can change without invalidating the Wasm.
+    other = output.with_name("other.wasm")
+    data = bytearray(output.read_bytes())
+    data[2402] ^= 1
+    other.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest().encode()
+    assert raw.count(row["output_sha256"].encode()) == 2
+    altered.write_bytes(raw.replace(row["output_sha256"].encode(), digest))
+    recheck(original, other, altered, "candidate_mismatch")
+    other.write_bytes(data[:-1])
+    recheck(original, other, report, "invalid_output")
+    recheck(other, output, report, "invalid_input")
+    print("PASS Watris verify-report — independent acceptance, stale revision and rehashed edit")
+
+
 def synthetic(root):
     src, out, report = [root / name for name in ("test input.wasm", "out.wasm", "report.json")]
     prefix = HEADER + LOCAL
@@ -229,6 +300,9 @@ def proof_controls(root):
 
     if not gate.proof_root().exists() and "SLOPROVE_WASM_PROOFS" not in os.environ:
         refused("lean_unavailable")
+        out.write_bytes(candidate)
+        report.write_bytes(b'{"checks":{"lean":{"accepted":true}}}')
+        recheck(src, out, report, "lean_unavailable")
         print("PASS missing proof closure refused without output")
         return
     tools = root / "node-only"
@@ -245,6 +319,13 @@ def proof_controls(root):
         fault("lean_rejected")
     invoke(src, out, report, fresh=True)
     assert out.read_bytes() == candidate
+    # Order and whitespace may change. A valid row cannot substitute for a checker.
+    row = json.loads(report.read_bytes())
+    report.write_text(json.dumps(dict(reversed(row.items())), indent=2), encoding="utf-8")
+    recheck(src, out, report)
+    recheck(src, out, report, "lean_unavailable", env=dict(os.environ, PATH=str(tools.resolve())))
+    recheck(src, out, report, "lean_unavailable",
+            env=dict(os.environ, SLOPROVE_WASM_PROOFS=str(missing)))
     print("PASS Lean Watris.propose — synthetic pair, changed byte and missing evidence")
 
 
@@ -272,6 +353,7 @@ def fixtures(root):
                                             record_bytes=279)
     assert output.read_bytes() == (folder / "pilot.wasm").read_bytes()
     assert row["output_sha256"] == pins["sha256"]["pilot"]
+    watris_report_controls(original, output, report, row)
     assert (folder / "normal.wasm").stat().st_size == 2980
     assert (folder / "binaryen.wasm").stat().st_size == 2699
     after_normal, _ = unsupported(folder / "normal.wasm", root / "normal-size.wasm", fresh=True)
@@ -294,6 +376,7 @@ def check_wasm():
         sys.exit("smoke checks require Python assertions")
     with tempfile.TemporaryDirectory(dir="product", prefix="size-") as tmp:
         synthetic(Path(tmp))
+        report_controls(Path(tmp))
         proof_controls(Path(tmp))
         fixtures(Path(tmp))
 
