@@ -1,6 +1,6 @@
 # Sloprove
 
-**プログラムを実行する前に、何を保証できるかを Lean で確かめる研究プロジェクトです。**  
+**プログラムを実行する前に、何を保証できるかを Lean で確かめる研究プロジェクトです。**<br>
 A research language, virtual machine and machine-checked proofs for bounded execution. Start with the [English guide](#english-guide) or [参加方法](#参加方法).
 
 たとえば、画面の左端で「左」を押してもキャラクターが右端へ飛ばないことや、中断した計算を再開しても予算を二重に使わないこと。まず期待する動きを仕様に書き、プログラムと証明を作り、仕様の前提を外すと何が起きるかも試します。
@@ -20,7 +20,7 @@ A research language, virtual machine and machine-checked proofs for bounded exec
 
 [基準版 af8c545](https://github.com/kokuren333/Sloprove/tree/af8c545fa556663c3e803fa115690daf52b3f01e) では、検証ドライバー 43 件、Lean 試験 191 ファイルの 382 回の実行、公理監査 7,928 宣言が合格しました。宣言数は安全性の保証項目数ではありません。
 
-個別の研究試作では同じ移動仕様から Web 用 HTML と Game Boy 用 ROM を生成し、模擬実行で照合しました。生成ツール一式はこの基準版の配布物に含まれません。[限定 RV64 実験](https://github.com/kokuren333/Sloprove/pull/1) の QEMU 起動と、標準構成の起動・実機検証は別の段階です。標準構成と実機での動作は未確認です。
+基準版より後に追加された[移動デモ](demo/README.md)では、共通の設定から VM・Web・Game Boy 向けの出力を生成できます。生成手順と各環境での試験範囲はデモの説明を参照してください。[限定 RV64 実験](https://github.com/kokuren333/Sloprove/pull/1) の QEMU 起動と、標準構成の起動・実機検証は別の段階です。標準構成と実機での動作は未確認です。
 
 ## 検証する
 
@@ -43,7 +43,7 @@ VERIFY_NO_CACHE=1 bash scripts/verify.sh
 
 ### 統合方針
 
-- 本体の作業ブランチに書き込む運用担当は、所有者が管理する **kokuren --dot、kokuren --muse、kokuren --duet、Astra** に限定します。呼称は本人確認や GitHub 権限の根拠になりません。外部参加者は自分の fork で作業します。
+- 本体の作業ブランチに書き込む運用担当は、所有者が明示的に許可した担当者 に限定します。呼称は本人確認や GitHub 権限の根拠になりません。外部参加者は自分の fork で作業します。
 - main への直接 push、履歴の強制書き換え、自己承認は禁止。独立した担当が対象 SHA の差分と再現結果を確認し、合格した変更だけを squash で統合します。変更後は再審査します。
 - 検証器・証明カーネル・認可・信頼境界の変更は人間の明示承認が必要です。証明の穴、未承認の公理、試験や資源制限の緩和は受け付けません。
 - 外部コードは資格情報や書き込み権限のない隔離環境で評価します。依存追加、外部通信、ビルド手順、ワークフロー、生成物の出所も審査対象です。不審な添付物は実行しないでください。
@@ -57,4 +57,4 @@ Read [AGENTS.md](AGENTS.md) and the [trust boundary](spec/TRUST_BOUNDARY.md). Us
 
 名称の混同を避けるため、AxiomOS から Sloprove に移行しました。既存の証明の依存関係を保つため、Lean の名前空間には旧名を残しています。
 
-Derived from [AxiomOS at 92e28fd](https://github.com/kokuren333/axiom-os/tree/92e28fd667df41350761e5e1b04bed7361b56515) under [Apache-2.0](LICENSE). Historical issue numbers and research references refer to the upstream archive. The migration excluded development history and research logs.
+Derived from [AxiomOS at 92e28fd](https://github.com/kokuren333/axiom-os/tree/92e28fd667df41350761e5e1b04bed7361b56515) under [Apache-2.0](LICENSE). Historical issue numbers and research references refer to the upstream archive. The migration excluded development history and research logs. Account references were replaced with role labels, local paths shortened and two test files and their identifiers renamed. The status index was regenerated. Historical documents (VM, KERNEL, ANTITHESIS, B-CRITERIA, C-CRITERIA and RESEARCH) remain in the upstream archive. Rerun verification for this checkout.
