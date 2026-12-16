@@ -11,6 +11,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from wasm_size import LIMITS, Refused, optimize
+import watris_gate
 
 VALIDATOR = """
 const bytes = require('node:fs').readFileSync(0);
@@ -77,21 +78,32 @@ def run(args):
     validate(source, "input")
     output, info, fallback = optimize(source, args.fresh_zero)
     validate(output, "output")
+    changed = output != source
+    if changed != (fallback is None) or (changed and len(output) >= len(source)):
+        raise Refused("inconsistent_proposal")
+    proof = None
+    scope = "No Lean proof needed for a byte-identical copy."
+    if changed:
+        reply = watris_gate.check_pair(source, output, args.fresh_zero)
+        proof = watris_gate.evidence(reply, source, output, args.fresh_zero)
+        scope = ("Watris fixed-layout reconstruction and equal modeled initialization "
+                 "under the declared contract. Excludes host freshness, CLI, module "
+                 "analysis and full Wasm execution.")
     report = {
         "schema": "sloprove-wasm-v1", "pass": "elide-zero-active-v1",
         "target": args.target, "objective": args.objective,
-        "status": "unchanged" if fallback else "optimized", "reason": fallback,
+        "status": "optimized" if changed else "unchanged", "reason": fallback,
         "input_sha256": hashlib.sha256(source).hexdigest(),
         "output_sha256": hashlib.sha256(output).hexdigest(),
         "input_bytes": len(source), "output_bytes": len(output),
         "saved_bytes": len(source) - len(output),
         "assumptions": {"fresh_zero": args.fresh_zero,
-                        "requires_fresh_zero": info["imported_memory"] and not fallback,
+                        "requires_fresh_zero": changed,
                         "observe": "core behavior excluding resource costs and binary identity"},
-        "checks": {"node_validate_input": True, "node_validate_output": True,
-                   "data_count_absent": True, **info},
+        "checks": {**info, "node_validate_input": True, "node_validate_output": True,
+                   "data_count_absent": True, "lean": proof},
         "limits": LIMITS,
-        "proof_scope": "No Lean proof for this pass or CLI. Validation only. Host state untested."
+        "proof_scope": scope
     }
     encoded = (json.dumps(report, sort_keys=True) + "\n").encode()
     files = [(args.output, output)]

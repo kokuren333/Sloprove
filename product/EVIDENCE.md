@@ -1,74 +1,82 @@
-# Elide a final active zero segment and replay pinned Watris
+# Require Lean acceptance before writing optimized Watris modules
 
-2026-12-16 · [Contract and rebuild](WASM.md) · [CLI](sloprove.py)
-· [Pass](wasm_size.py) · [Pins](wasm_fixtures.json) · [Tests](wasm_smoke.py)
+2026-12-16 · [CLI](sloprove.py) · [Source pins](watris_gate.py) ·
+[Lean wrapper](WatrisGate.lean) · [Contract and reproduction](WASM.md) ·
+[Controls](wasm_smoke.py)
 
-Reviewed the preliminary Watris comparison and published handoffs before
-editing. Independently checked the following primary sources.
+Reviewed the preliminary comparison, the local research notes and the
+published handoffs. Independently checked both primary sources before editing.
 
-- [WebAssembly 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
-  (2026-12-11, Data Count Section and Modules) requires section 12 for a
-  code data index and ties its count to the data vector. The
-  [memory.init rule](https://webassembly.github.io/spec/core/exec/instructions.html)
-  traps when destination plus length exceeds memory. Reject section 12
-  and check every interval against the declared minimum even for valid
-  binaries. Node validation alone cannot rule out initialization traps.
-- [Binaryen MemoryPacking.cpp](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
-  (main, checked 2026-12-16, lines 123–159 and 180–269) tracks referrers,
-  gates imported memory on `zeroFilledMemory` and considers earlier writes
-  visible after a later trap. Its range splitting can save more bytes.
-  Choose one disjoint final record and preserve earlier indices. Reject
-  unconditional zero deletion because it could suppress a required overwrite.
-  Local 119 results below come from the pinned builds, independently of main.
+- [Lean, Running a Program](https://lean-lang.org/functional_programming_in_lean/Hello___-World___/Running-a-Program/)
+  describes how `lean --run` invokes `main`. An `IO Unit` action can print
+  either verdict and finish normally. Require exit zero and the exact
+  positive response with revision, contract and both complete byte strings.
+- [WebAssembly Core 3.0, Binary Modules](https://webassembly.github.io/spec/core/binary/modules.html)
+  (2026-12-11, Data Count Section and Modules) requires section 12 for
+  any data index in code. Validation plus rejecting that section excludes
+  those consumers. This grammar supplies a fact the fixed-layout Lean
+  proposal takes as evidence. It cannot establish fresh imported memory
+  or equality of initialization. Keep the explicit host promise.
 
-### Size and observables
+The CLI rebuilds ten SHA-256-pinned modules with Lean 4.36.0 and checks
+`Watris.propose` before reserving either destination. It rejects precomputed
+verdicts as a substitute for comparing the pair. Validation, replay, a known
+digest or a vote alone cannot authorize a change. A byte-identical copy
+has no Lean receipt. The [interchange](WASM.md#output-and-interchange)
+binds both hashes, the contract, checker, toolchain and source closure.
 
-The [Watris](https://github.com/aduros/wasm4/tree/a79314df03c7c859239f81a3958152c09c3aeaf9/examples/watris)
-CLI run with `--fresh-zero` removed record 2 of 3 at [6800, 7072).
-Its 272 payload bytes and seven framing bytes saved **279 bytes**.
-Input SHA-256 `86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2`.
-Output SHA-256 `b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74`
-matched the supplied pilot, also compared byte for byte.
+The reviewed snapshot is attributed to research
+`a86b4196aee71486a633df3231eefb68f76b4834`. Eight modules matched this
+tree. The two WasmZero sources were reviewed locally. The Git object was
+unavailable here, so the revision attribution remains independently
+unconfirmed. Closure SHA-256 in import order
+`37ce47a33763abcf5addd4f9652a399f0039a32b6453245e3f7d6548e37b04e8`.
+No sibling sources or compiled objects are distributed in this lane.
 
-| Watris variant | Bytes | Check |
-| --- | ---: | --- |
-| Clang 20 original | 2987 | Reference replay |
-| Binaryen 119 ordinary Oz | 2980 | Same trace |
-| Sloprove on original | 2708 | Same trace via pinned pilot |
-| Sloprove after ordinary Oz | 2701 | Validation only |
-| Binaryen 119 Oz with zero-filled memory | 2699 | Same trace |
+### Results and limits
 
-Sloprove saved 272 bytes against ordinary Oz with a stronger host promise.
-With the same promise, Binaryen won by nine bytes or two after composition.
-The [LLVM fib2](https://github.com/llvm/llvm-test-suite/blob/991f4160d4d6019d00064127d0a50ef905cc057e/SingleSource/Benchmarks/Shootout/fib2.c)
-O2, Oz and Binaryen-on-O2 kernels had no data section. Each returned an
-identical copy at 184, 164 and 176 bytes respectively. All 63 pinned calls
-matched an iterative oracle. No advantage on that kernel.
+All 13 local checksum entries matched. The real CLI with `--fresh-zero`
+produced **2,987 → 2,708 bytes**, saving 279 (9.34%). The result matched
+the [pilot pin](wasm_fixtures.json) byte for byte. Binaryen 119 with
+the same host promise still won by nine bytes. The ordinary Oz input
+(2,980 bytes) produced a valid 2,701-byte Python proposal outside the proof
+layout. The CLI refused it. No speed conclusion.
 
 `python3 -B product/wasm_smoke.py` and `python3 -B product/smoke.py`
-both exited 0. All 12 supplied checksum entries matched. The documented
-build reproduced all seven Wasm hashes. The fixture-absent run retained
-the synthetic checks. Cases covered signed offsets, count and length
-boundaries, overlap, out-of-bounds writes, missing promise, passive data,
-data count, malformed modules, path collisions and speed refusal.
+both exited 0 with the snapshot and fixtures. The documented invocation
+returned the same JSON on stdout and disk.
+A synthetic module with different retained bytes also passed. Changing
+one retained byte only in the candidate passed Node validation and failed
+Lean. Missing checker or executable, wrong Lean revision, unavailable or
+altered sources, missing host promise, missing or mismatched evidence
+and a simulated timeout left both destinations
+absent. The fixture-absent run also passed, including refusal with no proof
+closure. The pinned replay matched full pages and ordered calls for 4,096
+updates. The dirty-byte control diverged. All 63 LLVM checks passed.
 
-The [pinned replay](wasm_replay.mjs) matched complete 64 KiB pages and
-ordered import traces after instantiation, start and 4,096 updates over
-four seeds. The reference made 180,382 host calls. Bytes above the
-framebuffer changed on 4,067 updates. With byte 6800 initially one, the
-original cleared it and the pilot retained it. This headless check covers
-only the pinned runs. Host freshness is asserted. No Lean proof for this
-pass, the CLI, general Wasm or deployment. No timing or demand claim.
+`propose_sound` covers fixed-layout reconstruction and a common successful
+modeled initialization result. The Lean phase has a 60-second budget.
+The theorem excludes
+CLI behavior, parsing, host state, general Wasm, deployed behavior or
+performance. **Research handoff** — publish revision-authenticated source
+digests for the reported framing work at `0e06ba18` and a theorem joining
+frame verification, memory and data-consumer facts with initialization.
+Please extend the witness to the 2,980 → 2,701 ordinary Oz pair before
+that proposal becomes writable.
 
-### Handoff
+## Earlier Watris size pass
 
-The supplied sibling notes contained no matching Wasm interchange row.
-Use `sloprove-wasm-v1` from `--report`, both hashes and the fresh-zero
-flag to join independent replay evidence. **Research** should prove that
-after an ordered prefix of in-bounds writes disjoint from a final zero
-interval, omitting that last write preserves memory and trap outcome
-under zero initialization and absence of data references. Include dirty
-and overlapping counterexamples before extending the transform.
+2026-12-16 · [Pass](wasm_size.py) · [Pinned replay](wasm_replay.mjs) ·
+[Rebuild](WASM.md#rebuild-the-comparison)
+
+[Binaryen MemoryPacking](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
+and [Core memory.init](https://webassembly.github.io/spec/core/exec/instructions.html)
+motivated minimum-memory bounds and rejecting earlier intersections with
+the omitted interval. The first pass removed the final record at [6800,
+7072), saving 272 payload and seven framing bytes. Its validation-only
+write policy is superseded above. All seven Wasm digests were reproduced.
+The original replay saw 180,382 calls and state changes on 4,067 updates.
+The LLVM O2, Oz and Binaryen-on-O2 copies stayed at 184, 164 and 176 bytes.
 
 ## Earlier optional signed SSE2 Max8 reduction
 

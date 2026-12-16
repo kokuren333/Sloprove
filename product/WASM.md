@@ -2,8 +2,8 @@
 
 The [launcher](sloprove.py) applies [elide-zero-active-v1](wasm_size.py)
 to a version 1 binary. See the [Watris invocation](README.md#v01-wasm-size-pass).
-The default contract for a defined memory needs no flag. **For an imported
-memory, supply `--fresh-zero` only when every byte is zero immediately before
+Only the fixed Watris layout can produce a changed file.
+**Supply `--fresh-zero` only when every imported memory byte is zero immediately before
 active initialization on every use.** A host that reuses dirty pages can
 observe different results before any export runs. If the host is unknown,
 leave the flag off. The launcher refuses a dependent rewrite.
@@ -26,7 +26,7 @@ leave the flag off. The launcher refuses a dependent rewrite.
   unsigned. Check each offset plus length without wrap against the declared
   minimum in bytes. This rejects writes that could trap even if a particular
   host supplies a larger memory. Earlier writes stay in their original order.
-- Remove just the last record when its nonempty payload is all zero and
+- The Python pass proposes removing just the last record when its nonempty payload is all zero and
   its half-open byte interval misses every earlier write. The initial
   zeros therefore survive until that write. Earlier overlaps with each
   other are left intact. Re-encode the vector count and section size,
@@ -36,9 +36,47 @@ leave the flag off. The launcher refuses a dependent rewrite.
 - The intended observation covers core initialization and subsequent
   behavior with the same host under these assumptions. It excludes binary
   inspection, debugging metadata, resource exhaustion, metering and timing.
-  **No Lean proof covers this transform, its parser or the CLI.** Engine
-  validation checks well-formedness and typing. It cannot establish host
-  state or equivalence. The earlier Lean sum proof has a different grammar.
+  Engine validation checks well-formedness and typing. It cannot establish
+  host state or equivalence. The earlier Lean sum proof has a different grammar.
+
+## Lean acceptance
+
+Install no packages at runtime. Use the local Lean 4.36.0 executable built
+at `611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9`. The [source pins](watris_gate.py)
+identify ten Lean modules in import order. Supply the local snapshot under
+`gate/proofsrc` in the fixture directory or point `SLOPROVE_WASM_PROOFS`
+directly at its module root. For a separate export of research revision
+`a86b4196aee71486a633df3231eefb68f76b4834`, the root must contain
+`AxiomLang/` and `AxiomVM/` from `src/` and `AxiomProofs/` from `proofs/`.
+Only the listed .lean files are needed. This product checkout lacks that Git
+object. The revision names the supplied snapshot. SHA-256 pins identify the
+reviewed bytes and do not independently authenticate their Git ancestry.
+
+The launcher checks each source and the [wrapper](WatrisGate.lean) against
+its pin before compiling any module. It stages the checked bytes in a fresh
+directory under product, ignores prebuilt objects and the caller's Lean import
+path, and rebuilds with warnings as errors. Source reads probe one byte past
+64 KiB. The Lean phase has a shared 60-second subprocess budget. Use trusted
+local tools and a trusted checkout. The wrapper checks the reported axioms of
+`AxiomProofs.Recompile.Wasm.Zero.propose_sound` against the repository list.
+
+For changes the CLI checks one imported memory with minimum one page and
+data sections at [2391, 2912) and [2391, 2633) in the validated pair. The
+wrapper reads exactly 2,987 + 2,708 bytes from stdin with one extra byte
+of lookahead. It calls `Recompile.Wasm.Zero.Watris.propose` with the
+required evidence and a zero memory model, and compares every candidate
+byte. The proposal fixes the three active headers, preserves 169 and 56
+payload bytes and removes 272 zeros at offset 6800. Before reserving either
+destination Python requires successful exit and an exact response containing
+the revision, contract and both byte strings. No prior receipt is accepted as
+input. Missing sources, a mismatch, timeout or absent evidence refuse the
+change. This includes the 2,980-byte ordinary Oz build, outside this layout.
+
+The theorem gives fixed-layout reconstruction and a common successful
+initialization outcome in the ordered-write model. Python and Node establish
+the surrounding section boundaries, memory declaration and exclusion of
+data consumers. The caller asserts freshness. The theorem does not verify
+those steps, the wrapper, the CLI or execution of the whole game.
 
 ## Output and interchange
 
@@ -50,9 +88,9 @@ and I/O failures can leave incomplete new files. Check the exit code.
 
 | Exit | Status | Result |
 | --- | --- | --- |
-| 0 | `optimized` | Smaller validated binary and JSON on stdout. |
+| 0 | `optimized` | Smaller validated binary after independent Lean acceptance and JSON on stdout. |
 | 0 | `unchanged` | Byte-identical copy for absent data or no nonempty final zero payload in the supported profile. |
-| 1 | `refused` | Invalid input, unsupported profile, unsafe candidate, missing host promise or unsupported speed objective. No files created. |
+| 1 | `refused` | Invalid input, unsupported profile, unsafe candidate, missing promise, failed Lean check or unsupported speed objective. No destinations created. |
 | 2 | `error` | File or validator error. Argument errors use argparse on stderr. |
 
 On success `--report` creates the same JSON as stdout. Join
@@ -62,19 +100,27 @@ On success `--report` creates the same JSON as stdout. Join
 before comparing `saved_bytes`. The flag records the caller's assertion.
 `checks` describes both validations, memory and segment facts, including
 the zero-based `removed.index`, offset and record versus payload bytes.
+`checks.lean` is null for an identical copy. An optimized row includes
+the two hashes again, the host and module evidence, theorem, snapshot,
+toolchain, checker hash and limits. The closure hash is SHA-256 of the ten
+concatenated raw source digests in import order. The report is an unsigned
+record. Recheck the pair to establish acceptance independently.
 `limits` and `proof_scope` travel with the row. A separate replay must
 establish any empirical trace claim. No speed measurement is inferred.
 
 ## One command check
 
-From the repository root with Python 3 and Node on PATH, run
+From the repository root with Python 3, Node and the Lean setup above, run
 
 ```sh
 python3 -B product/wasm_smoke.py
 ```
 
 [Tests](wasm_smoke.py) use disposable files under product. Synthetic
-modules are only parsed and validated. For the upstream checks set
+modules are checked without instantiation. Without a proof snapshot,
+the synthetic test requires refusal. With it, a second valid layout with
+different retained bytes must pass and a one-byte mismatch must fail.
+For the upstream checks set
 `SLOPROVE_WASM_FIXTURES` to the directory of seven Wasm files named in
 [the pin list](wasm_fixtures.json). The default is the local wasm-pilot
 fixture directory under slop-astra in the home directory. If neither is

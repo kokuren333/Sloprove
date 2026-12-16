@@ -1,12 +1,19 @@
 """Black-box CLI checks plus optional, separately pinned upstream replay."""
 
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
+
+import sloprove
+import watris_gate as gate
 
 from wasm_size import Refused, optimize
 
@@ -32,14 +39,14 @@ def segments(*rows):
     return b"\x0b" + vec(bytes([len(rows)]) + b"".join(rows))
 
 
-def invoke(source, output, report=None, fresh=False, reason=None, code=0, objective="size"):
+def invoke(source, output, report=None, fresh=False, reason=None, code=0, objective="size", env=None):
     command = [sys.executable, "-B", "product/sloprove.py", "optimize", source,
                "--target", "wasm", "--objective", objective, "-o", output]
     if fresh:
         command.append("--fresh-zero")
     if report:
         command.extend(["--report", report])
-    proc = subprocess.run(command, capture_output=True, timeout=15)
+    proc = subprocess.run(command, capture_output=True, timeout=75, env=env)
     assert proc.returncode == code, (proc.returncode, proc.stdout, proc.stderr)
     result = json.loads(proc.stdout)
     assert result["reason"] == reason, result
@@ -52,9 +59,24 @@ def invoke(source, output, report=None, fresh=False, reason=None, code=0, object
     assert result["status"] == ("unchanged" if reason else "optimized")
     assert result["assumptions"]["fresh_zero"] is fresh
     assert result["checks"]["node_validate_input"] and result["checks"]["node_validate_output"]
-    assert result["proof_scope"].startswith("No Lean proof")
+    proof = result["checks"]["lean"]
+    if reason:
+        assert proof is None and result["proof_scope"].startswith("No Lean proof")
+    else:
+        assert "modeled initialization" in result["proof_scope"]
+        assert proof["accepted"] is True and proof["fresh_zero"] is fresh is True
+        assert result["assumptions"]["requires_fresh_zero"]
+        assert proof["no_passive_reads"] and proof["no_index_uses"]
+        assert proof["entry"] == "Recompile.Wasm.Zero.Watris.propose"
+        assert proof["theorem"] == "AxiomProofs.Recompile.Wasm.Zero.propose_sound"
+        assert proof["snapshot_revision"] == "a86b4196aee71486a633df3231eefb68f76b4834"
+        assert proof["closure_sha256"] == "37ce47a33763abcf5addd4f9652a399f0039a32b6453245e3f7d6548e37b04e8"
+        assert proof["checker_sha256"] == gate.CHECKER and proof["lean_commit"] == gate.LEAN_COMMIT
+        assert proof["limits"] == gate.LIMITS
     for side, path in [("input", source), ("output", output)]:
         data = path.read_bytes()
+        if proof:
+            assert proof[side + "_sha256"] == result[side + "_sha256"]
         assert result[side + "_bytes"] == len(data)
         assert result[side + "_sha256"] == hashlib.sha256(data).hexdigest()
     assert result["saved_bytes"] == result["input_bytes"] - result["output_bytes"]
@@ -65,15 +87,26 @@ def invoke(source, output, report=None, fresh=False, reason=None, code=0, object
     return result
 
 
+def unsupported(source, output, fresh=False):
+    # Preserve proposer and validation coverage even where Lean has no byte witness.
+    proposed, facts, fallback = optimize(source.read_bytes(), fresh)
+    assert fallback is None and len(proposed) < source.stat().st_size
+    sloprove.validate(proposed, "output")
+    report = output.with_suffix(".json")
+    reason = "outside_watris_layout" if fresh else "lean_requires_fresh_zero"
+    invoke(source, output, report, fresh, reason, 1)
+    assert not output.exists() and not report.exists()
+    return proposed, facts
+
+
 def synthetic(root):
     src, out, report = [root / name for name in ("test input.wasm", "out.wasm", "report.json")]
     prefix = HEADER + LOCAL
     top = bytes.fromhex("ff ff 03")  # 65535
     zero = active(top, b"\0")
     src.write_bytes(prefix + segments(zero))
-    result = invoke(src, root / "sole.wasm")
-    assert (root / "sole.wasm").read_bytes() == prefix
-    assert not result["assumptions"]["requires_fresh_zero"]
+    proposed, facts = unsupported(src, root / "sole.wasm")
+    assert proposed == prefix and not facts["imported_memory"]
 
     # Explicit memory index, signed +64, adjacency, multi-byte section size
     # shrinking to one byte, and retention of a trailing custom section.
@@ -82,17 +115,18 @@ def synthetic(root):
     candidate = HEADER + IMPORTED + segments(prior, final) + FEATURES
     src.write_bytes(candidate)
     dst = root / "import.wasm"
-    result = invoke(src, dst, root / "import.json", fresh=True)
-    assert result["assumptions"]["requires_fresh_zero"]
-    assert dst.read_bytes() == HEADER + IMPORTED + segments(prior) + FEATURES
-    assert result["checks"]["removed"] == dict(index=1, offset=64, payload_bytes=128,
-                                               record_bytes=len(final))
+    proposed, facts = unsupported(src, dst, fresh=True)
+    assert facts["imported_memory"]
+    assert proposed == HEADER + IMPORTED + segments(prior) + FEATURES
+    assert facts["removed"] == dict(index=1, offset=64, payload_bytes=128,
+                                    record_bytes=len(final))
+    dst.write_bytes(proposed)
     invoke(dst, root / "unchanged.wasm", reason="no_final_zero_payload")
 
     many = active(b"\0", b"x") * 127
     src.write_bytes(prefix + b"\x0b" + vec(b"\x80\x01" + many + zero))
-    invoke(src, root / "many.wasm")
-    assert (root / "many.wasm").read_bytes() == prefix + b"\x0b" + vec(b"\x7f" + many)
+    proposed, _ = unsupported(src, root / "many.wasm")
+    assert proposed == prefix + b"\x0b" + vec(b"\x7f" + many)
 
     for data, reason in [
         (candidate, "import_requires_fresh_zero"),
@@ -131,6 +165,9 @@ def synthetic(root):
 
     src.write_bytes(candidate)
     invoke(src, out, report, True, "speed_evidence_unavailable", 1, "speed")
+    assert not out.exists() and not report.exists()
+    candidate = dst.read_bytes()  # Use an eligible unchanged copy for destination checks.
+    src.write_bytes(candidate)
     link = root / "dangling"
     link.symlink_to(out.name)
     for dest, log in [(src, report), (out, src), (out, out), (link, report), (out, link)]:
@@ -138,6 +175,77 @@ def synthetic(root):
         assert src.read_bytes() == candidate and link.is_symlink()
         assert not out.exists() and not report.exists()
     print("PASS Wasm size — structural rewrite, unchanged copy, refusals and path protection")
+
+
+def proof_controls(root):
+    src, out, report = [root / name for name in ("frame.wasm", "checked.wasm", "checked.json")]
+    # A different valid module and retained payloads, with the same section boundaries.
+    def padding(n):
+        return b"\0" + vec(vec(b"target_features") + bytes(n))
+
+    prefix = HEADER + IMPORTED + padding(2354)
+    first = active(b"\xa0\x33", bytes(range(169)))
+    second = active(b"\xd0\x34", b"x" * 56)
+    last = active(b"\x90\x35", bytes(272))
+    source = prefix + segments(first, second, last) + padding(57)
+    candidate = prefix + segments(first, second) + padding(57)
+    assert len(source) == 2987 and len(candidate) == 2708
+    src.write_bytes(source)
+
+    def refused(reason, **env):
+        invoke(src, out, report, True, reason, 1, env=dict(os.environ, **env))
+        assert not out.exists() and not report.exists() and src.read_bytes() == source
+
+    missing = root / "missing"
+    refused("lean_unavailable", SLOPROVE_WASM_PROOFS=str(missing))
+    altered = root / "altered"
+    (altered / "AxiomLang").mkdir(parents=True)
+    (altered / "AxiomLang/Core.lean").write_bytes(b"-- changed\n")
+    refused("lean_source_mismatch", SLOPROVE_WASM_PROOFS=str(altered))
+
+    def fault(reason):
+        args = ["sloprove", "optimize", str(src), "--target", "wasm", "--objective", "size",
+                "--fresh-zero", "-o", str(out), "--report", str(report)]
+        with patch.object(sys, "argv", args), redirect_stdout(StringIO()) as log:
+            assert sloprove.main() == 1
+        assert json.loads(log.getvalue()) == dict(status="refused", reason=reason)
+        assert not out.exists() and not report.exists() and src.read_bytes() == source
+
+    with patch.object(gate, "HERE", root.resolve()):
+        fault("lean_unavailable")  # missing wrapper
+    for reply in (None, b""):
+        with patch.object(gate, "run_lean", return_value=reply):
+            fault("lean_evidence_missing")
+    header = b"ACCEPT " + gate.CONTRACT.encode() + b"\n"
+    for reply in (b"ACCEPT\n", header + source + candidate[:-1],
+                  header + source + candidate[:-1] + b"x", header.replace(b"fresh", b"dirty") + source + candidate):
+        with patch.object(gate, "run_lean", return_value=reply):
+            fault("lean_evidence_mismatch")
+    with patch.object(gate, "run_lean", side_effect=subprocess.TimeoutExpired("lean", 60)):
+        fault("lean_timeout")
+    _, info, _ = optimize(source, True)
+    with patch.object(sloprove, "optimize", return_value=(candidate, info, "no_data")):
+        fault("inconsistent_proposal")
+
+    if not gate.proof_root().exists() and "SLOPROVE_WASM_PROOFS" not in os.environ:
+        refused("lean_unavailable")
+        print("PASS missing proof closure refused without output")
+        return
+    tools = root / "node-only"
+    tools.mkdir()
+    (tools / "node").symlink_to(Path(shutil.which("node")).resolve())
+    refused("lean_unavailable", PATH=str(tools.resolve()))
+    with patch.object(gate, "LEAN_COMMIT", "0" * 40):
+        fault("lean_version_mismatch")
+    # Both modules still validate after a retained byte changes. Only the real
+    # independent Lean comparison should reject the resulting pair.
+    wrong = bytearray(candidate)
+    wrong[2402] ^= 1
+    with patch.object(sloprove, "optimize", return_value=(bytes(wrong), info, None)):
+        fault("lean_rejected")
+    invoke(src, out, report, fresh=True)
+    assert out.read_bytes() == candidate
+    print("PASS Lean Watris.propose — synthetic pair, changed byte and missing evidence")
 
 
 def fixtures(root):
@@ -154,9 +262,10 @@ def fixtures(root):
 
     original = folder / "original.wasm"
     output = root / "watris.wasm"
-    invoke(original, output, reason="import_requires_fresh_zero", code=1)
-    assert not output.exists()
-    row = invoke(original, output, root / "watris.json", fresh=True)
+    report = root / "watris.json"
+    invoke(original, output, report, reason="import_requires_fresh_zero", code=1)
+    assert not output.exists() and not report.exists()
+    row = invoke(original, output, report, fresh=True)
     assert (row["input_bytes"], row["output_bytes"]) == (2987, 2708)
     assert row["checks"]["segments"] == 3 and row["checks"]["minimum_pages"] == 1
     assert row["checks"]["removed"] == dict(index=2, offset=6800, payload_bytes=272,
@@ -165,8 +274,8 @@ def fixtures(root):
     assert row["output_sha256"] == pins["sha256"]["pilot"]
     assert (folder / "normal.wasm").stat().st_size == 2980
     assert (folder / "binaryen.wasm").stat().st_size == 2699
-    after_normal = invoke(folder / "normal.wasm", root / "normal-size.wasm", fresh=True)
-    assert after_normal["output_bytes"] == 2701
+    after_normal, _ = unsupported(folder / "normal.wasm", root / "normal-size.wasm", fresh=True)
+    assert len(after_normal) == 2701
     for name, size in [("fib2-O2", 184), ("fib2-Oz", 164), ("fib2-binaryen", 176)]:
         row = invoke(folder / (name + ".wasm"), root / (name + ".wasm"), reason="no_data")
         assert row["output_bytes"] == size
@@ -185,6 +294,7 @@ def check_wasm():
         sys.exit("smoke checks require Python assertions")
     with tempfile.TemporaryDirectory(dir="product", prefix="size-") as tmp:
         synthetic(Path(tmp))
+        proof_controls(Path(tmp))
         fixtures(Path(tmp))
 
 

@@ -2,9 +2,11 @@
 
 ## v0.1 Wasm size pass
 
-With Python 3.8+, Node on PATH and a writable directory on Linux, run
-from the repository root. Set `SLOPROVE_WASM_FIXTURES` to the local
-[pinned fixture directory](WASM.md#rebuild-the-comparison) and use new output names.
+From the repository root on Linux use Python 3.8+, Node, the pinned Lean
+4.36.0 on PATH and a writable `product/`. Set `SLOPROVE_WASM_FIXTURES` to the
+[pinned fixture directory](WASM.md#rebuild-the-comparison) containing
+the [Lean sources](WASM.md#lean-acceptance) under `gate/proofsrc`, or set
+`SLOPROVE_WASM_PROOFS` separately. Use new output names.
 Use `--fresh-zero` only if the host supplies entirely zeroed imported memory
 at every instantiation. The CLI cannot check that promise.
 
@@ -16,12 +18,15 @@ Watris shrank from **2,987 to 2,708 bytes**. The pass checks a final
 active zero segment in one unshared memory32, within a 1 MiB binary,
 32 sections, 128 imports and 1,024 data segments. Node validates each
 binary with a five-second timeout. No caller module is instantiated.
-This pass has no Lean proof. See the [contract, replay and comparison](WASM.md).
+Changed output requires the exact Watris layout and a fresh Lean build and
+comparison within 60 seconds. The theorem covers byte reconstruction and
+modeled initialization. The host promise, parser, CLI and game execution
+remain outside it. See the [contract, replay and comparison](WASM.md).
 
 Run `python3 -B product/wasm_smoke.py` for the focused gate or
 `python3 -B product/smoke.py` for all product checks including this one.
-Both require Node. Only the upstream replay and comparisons can skip when
-the local fixtures are absent.
+Both require Node. Without local fixtures the synthetic checks still run.
+Without the proof closure the CLI refuses changes.
 
 ## Earlier tools
 
