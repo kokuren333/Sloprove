@@ -1,85 +1,98 @@
-# Prove identical Wasm if dispatch after comparison folding
+# Prove Wasm fib2 predicate loads through branch selection
 
 2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-published sibling handoffs and read-only supervisor pilot. Independently
-checked these primary works before editing.
+published handoffs and supervisor pilot notes. Independently checked
+these two primary sources before editing.
 
-- [WebAssembly Core 3.0, execution of if, 2026-12-11](https://webassembly.github.io/spec/core/exec/instructions.html#exec-if)
-  pops an i32, then enters the first block for nonzero or the second
-  for zero. The rule presumes validation. Model both the branch choice
-  and the stack after the pop. Check delimiters on decoded instructions
-  because an immediate can contain an end byte.
-- [Binaryen OptimizeInstructions.cpp, main, visitIf lines 1207–1216](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/OptimizeInstructions.cpp)
-  calls `optimizeBoolean` and can remove `EqZInt32` by exchanging two
-  existing arms and calling `BranchHints::flip`. That operates on parsed
-  IR. It gives no byte framing guarantee or result for local version 119.
-  Reject arm swapping. The fib2 site lacks an explicit else. Inverting
-  the predicate leaves the arms and their order intact.
+- [WebAssembly Core 3.0, local.get, 2026-12-11](https://webassembly.github.io/spec/core/exec/instructions.html#exec-local-get)
+  takes the value at the indexed local in the current state and pushes
+  it. Validation ensures that the entry exists. Start with an initialized
+  i32 local zero, model the load and preserve the locals separately from
+  the operand stack. The rule alone cannot establish the function type.
+- [WABT binary reader, main, lines 868–873 and 914–919](https://raw.githubusercontent.com/WebAssembly/wabt/main/src/binary-reader.cc)
+  uses `ReadIndex` before `OnLocalGetExpr` and `ReadS32Leb128` before
+  `OnI32ConstExpr`. These decode distinct immediates without proving
+  their effect. Require complete instruction tokens `20 00` and `41 02`
+  at the decoded loop header. Reject searching for the byte sequence
+  inside opaque data or immediates.
 
-**The fold still saves one byte on LLVM fib2-Oz and ties Binaryen 119.**
-At decoded instruction 3 of body 0, `49 45 04 40` becomes `4f 04 40`.
-The body payload shrinks from 42 to 41 bytes and the code payload from
-44 to 43. The module goes from 164 to 163 with SHA-256
-`531181cc3954a44d8ff19b31311f001ce59de7623d7a91e6cd28fc71a0c01533`.
-Repeating `wasm-opt -Oz - -o -` on the pinned Oz input gave that digest.
-The 176-byte comparator starts from O2 and mixes compiler choices.
-All three Watris folds also feed empty-result if instructions. The
-[decoded positions](coverage.json) account for every removed eqz in
-the original, pilot and fib2-Oz. The size losses below remain.
+[WasmCheck.lean](WasmCheck.lean) now proves the predicate **from the
+operand loads to block entry**. `fib_decode` shows that successful decoding
+of a body payload starting with the [recorded prefix](coverage.json)
+consumes the local declaration group and five chunks, for any suffix.
+`fib_header_sound` is part of `accept_sound` for every folded body with
+that instruction prefix. The proof evaluates both expanded predicates
+on the same initialized i32 locals and any incoming i32 stack. They
+select the first arm exactly when unsigned local zero is at least two,
+preserving all locals and the stack below the condition.
 
-## Scope of the dispatch proof
+The loop marker locates the site. The theorem begins just inside it.
+Local types and initialization, decoding according to all of Core,
+arm execution, recursion, back edges and full module behavior remain
+outside the proof. The conditional result adds no admission rule for
+other valid predicates. A changed operand in the candidate still fails
+exact reconstruction. The executable checker and limits are unchanged.
 
-[WasmCheck.lean](WasmCheck.lean) requires balanced function bodies and a
-successful `sitesOK` proof in every decoded body. At an immediately
-following if, require block type 40 hex and equal decoded arms through
-the matching end. Preserve the distinction between omitted and empty
-else. A result-bearing if at that site or another fold inside either
-arm declines the entire edit. The same 1024-chunk and ten-second limits
-apply. The [CLI](wasm_opt.py) reports the narrower scope on acceptance.
+**Checks on 2026-12-16.** Lean 4.36.0 passed
+`lean -DwarningAsError=true self-improvement/WasmCheck.lean`. Kernel
+examples decoded a complete synthetic body and checked both expansions
+on 0, 1, 2 and 0xffffffff with a second local and a retained stack value.
+The restricted evaluator declined a missing local, index one and
+constant three. Axiom inspection of `fib_decode`, `fib_header_sound`
+and `accept_sound` found only propext, Quot.sound and Classical.choice
+in aggregate.
 
-`accept_sound` now includes `dispatch_sound` for every such site in
-each accepted body, with both expanded instruction sequences tied to
-the reconstructed frames and independent candidate readback. Given
-the same incoming i32 stack, the selected arm and remaining stack
-agree for arbitrary common branch continuations. `fib_dispatch` shows
-that on stack `2 :: x :: rest` the first arm is selected exactly for
-unsigned x ≥ 2. This starts after the operand loads and stops at block
-entry. It does not prove the loads, arm execution, recursive calls,
-loop transfers, Core decoder conformance or whole-module behavior.
+Both [CLI previews](#run-and-contract) and
+`python3 -B self-improvement/wasm_checks.py` passed. Both real body
+prefixes matched the expected decoded tokens. Two well-typed candidate
+mutations changed the local index or the constant after proposal checks.
+Lean refused each twice with identical unchanged fallback. An input
+without the referenced local failed Node validation twice. The optional
+fixture checks ran twice, reproducing 122 checkpoints, 5360 ordered
+calls, 72 changed ticks, the dirty-memory mismatch and 63 fib checks.
+Only the seven hash-pinned inputs ran. No generated Wasm was executed.
 
-Lean 4.36.0 passed `lean -DwarningAsError=true self-improvement/WasmCheck.lean`.
-Kernel examples checked both expansions on 0, 1, 2 and 0xffffffff
-with a retained stack value, and an inner else beside a constant
-immediate 0b. Axiom inspection of the three theorems above reported
-only propext, Classical.choice and Quot.sound in aggregate.
-The previews and `python3 -B self-improvement/wasm_checks.py` passed
-with the supplied fixtures. Lean refused signed ge, a changed constant
-and a changed recursive argument in valid fib2 candidates. Synthetic
-checks accepted an unchanged nested if with else, refused a changed
-else, and preserved input for two unsupported valid cases. Missing end,
-duplicate else and else inside a block failed both the direct Lean check
-and public validation. Pinned replay repeated 122 checkpoints, 5360
-calls, 72 changed ticks and 63 fib checks. No folded Wasm was executed.
+**No additional size gain.** On fib2-Oz the fold still saved one byte
+(164 → 163), matching the SHA-256 of Binaryen 119 on the same input.
+All four [Binaryen comparisons](#reproduction-and-checks) reproduced.
+Watris at 2708 bytes under fresh zero still lost by nine to 2699.
+The independent fold on the original lost by four (2984 versus 2980).
 
 | Input and pass | Lean process ms, runs 1 and 2 | Rest including Node ms |
 |---|---:|---:|
-| Watris zero | 2346.6, 2329.8 | 129.9, 129.8 |
-| Watris fold | 2461.5, 2445.1 | 136.2, 135.9 |
-| Pilot fold | 2573.5, 2470.5 | 136.4, 132.9 |
-| fib2-Oz fold | 2447.8, 2870.6 | 129.4, 129.3 |
+| Watris zero | 3350.2, 3219.9 | 129.9, 129.5 |
+| Watris fold | 3433.1, 3478.8 | 137.0, 136.4 |
+| Pilot fold | 3379.2, 3397.8 | 136.2, 136.5 |
+| fib2-Oz fold | 3327.8, 3285.2 | 129.4, 129.2 |
 
-Two separate wall-clock observations per pair using `perf_counter_ns`
-in [wasm_checks.py](wasm_checks.py). The Lean process includes startup,
-elaboration, proof checking and pair evaluation. The rest includes two
-Node validations. The prior fib2-Oz check took 1470.0 ms in one run.
-These samples establish neither an isolated proof cost nor runtime speed.
+[Timing samples](coverage.json) use `perf_counter_ns` in
+[wasm_checks.py](wasm_checks.py). The Lean process includes startup,
+elaboration, proofs and pair evaluation. Both fib2-Oz samples exceeded
+the previous 2447.8 and 2870.6 ms. The rest includes both Node
+validations. Two samples cannot isolate proof cost or predict game speed.
 
-**Research handoff.** Following the published data framing work at
-`0e06ba18`, please prove code body and local declaration boundaries,
-then model the taken `br 1` at the end of the fib2 true arm. Show that
-it re-enters the same loop with the correct label stack. The local
-dispatch theorem stops before that transfer. No sibling revision is
+**Research handoff.** Following the published Watris vector decoding
+work at `ab6bb3bb`, please prove that the type and function sections,
+import count and body framing bind fib2 body zero to an i32 parameter
+at index zero. The extra declared i32 local alone cannot establish that
+binding. Then connect `br 1` to loop re-entry. No sibling revision is
 assumed in this checkout.
+
+## Prior dispatch proof
+
+2026-12-16 · [Core if execution](https://webassembly.github.io/spec/core/exec/instructions.html#exec-if)
+requires popping the condition. [Binaryen visitIf](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/OptimizeInstructions.cpp)
+can exchange arms and flip hints. The fib2 site lacks an explicit else.
+Kept both arms in place and folded the predicate. At decoded instruction
+3 in body 0, `49 45 04 40` became `4f 04 40`, reducing the body payload
+42 → 41 and the code payload 44 → 43. All three Watris sites also
+feed empty-result if instructions.
+
+`dispatch_sound` covers arbitrary common branch observers. `fib_dispatch`
+starts with stack `2 :: x :: rest`. Balanced bodies and equal decoded
+arms are required, distinguishing absent and empty else. Prior checks
+accepted a nested if, refused changed arms, signed ge and a changed
+recursive argument, and rejected malformed control delimiters.
 
 ## Prior byte pair witnesses
 

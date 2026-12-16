@@ -206,6 +206,40 @@ def dispatch_controls():
     print("Wasm nested dispatch, arm and malformed control checks passed")
 
 
+def header_controls():
+    # (i32) -> i32, one additional i32 local. Both indices are valid.
+    prefix = opt.HEADER + bytes.fromhex("01 06 01 60 01 7f 01 7f 03 02 01 00")
+
+    def wrap(body):
+        return prefix + b"\x0a" + opt.vector(b"\1" + opt.vector(body)) + META
+
+    start = bytes.fromhex("01 01 7f 03 40 20 00 41 02")
+    end = bytes.fromhex("04 40 01 0b 0b 41 01 0b")
+    source = wrap(start + b"\x49\x45" + end)
+    target = start + b"\x4f" + end
+    output, info = opt.fold_comparisons(source)
+    check(output == wrap(target) and info["checks"]["lean_witness"]
+          and "local.get 0" in info["proof_scope"], "loop predicate lost")
+
+    # Inject well-typed changes after the proposal's signature check.
+    for index, value in ((6, 1), (8, 3)):
+        changed = target[:index] + bytes([value]) + target[index + 1:]
+        opt.validate(wrap(changed))
+        with patch.object(opt, "fold_body", return_value=(changed, 1)):
+            result = opt.fold_comparisons(source)
+            check(result[0] == source and result == opt.fold_comparisons(source)
+                  and result[1]["checks"] == {"fallback": "Lean witness refused"},
+                  "changed predicate operand adopted")
+
+    # Remove the parameter and local group. The original local.get is now invalid.
+    missing = function(start[3:] + b"\x49\x45" + end[:-1])
+    result = opt.fold_comparisons(missing)
+    check(result[0] == missing and result == opt.fold_comparisons(missing)
+          and result[1]["checks"] == {"fallback": "validation failed"},
+          "missing local accepted")
+    print("Wasm loop predicate loads and unchanged fallback controls passed")
+
+
 def witnesses():
     args = b"\x41\x7f\x41\x01"
     src = function(args + b"\x49\x45")
@@ -416,6 +450,16 @@ def fixtures(root):
                   and sum(site[3] for site in sites) == result["plan"]["eqz_removed"],
                   "decoded dispatch positions changed " + name)
         if name == "fib2-Oz":
+            header = coverage["fib_header"]
+            for module_bytes, side in ((data, "source"), (folded, "target")):
+                code = opt.Reader(opt.sections(module_bytes)[10][1])
+                check(code.count() == 1, "expected one fib2 body")
+                groups, ops = opt.decode_body(code.vector())
+                code.finish()
+                expected_ops = header[side]
+                check(groups.hex() == header["local_groups"] and
+                      [op.hex() for op in ops[:len(expected_ops)]] == expected_ops,
+                      "fib2 body prefix mismatch " + side)
             match = bytes.fromhex("41 02 49 45 04 40")
             replacement = bytes.fromhex("41 02 4f 04 40")
             check(data.count(match) == folded.count(replacement) == 1, "fib2 unsigned order")
@@ -440,6 +484,7 @@ def smoke():
     controls()
     comparisons()
     dispatch_controls()
+    header_controls()
     witnesses()
     launcher()
     root = os.environ.get("SLOPROVE_WASM_FIXTURES")

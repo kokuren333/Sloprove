@@ -22,7 +22,9 @@ PROOF_SCOPE = {
            "active writes on fresh zero memory of at least one page"),
     FOLD_PASS: ("Lean WasmCheck.accept_sound: exact reconstruction, straight-line i32 "
                 "stack equivalence and identical dispatch when a folded chain directly "
-                "feeds an empty-result if with unchanged arms, up to block entry"),
+                "feeds an empty-result if with unchanged arms, up to block entry. "
+                "For the exact fib2 loop header, this includes local.get 0 and "
+                "i32.const 2 given an initialized i32 local zero"),
 }
 
 

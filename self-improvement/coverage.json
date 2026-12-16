@@ -1,7 +1,7 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Prove identical Wasm if dispatch after comparison folding",
+  "milestone": "Prove Wasm fib2 predicate loads through branch selection",
   "date": "2026-12-16",
   "wasm": {
     "command": "python3 -B self-improvement/wasm_checks.py",
@@ -19,18 +19,27 @@
       "binding": "bounded decode, exact source and candidate framing, candidate readback and strict gain",
       "fold-i32-compare-eqz-v1": {
         "theorems": ["WasmCheck.inverse_test", "WasmCheck.invert_chain", "WasmCheck.chunks_sound",
-          "WasmCheck.site_at", "WasmCheck.dispatch_sound", "WasmCheck.fib_dispatch"],
+          "WasmCheck.site_at", "WasmCheck.dispatch_sound", "WasmCheck.fib_dispatch",
+          "WasmCheck.fib_decode", "WasmCheck.fib_header_sound"],
         "model": "ten i32 relations, repeated eqz and arbitrary common straight-line stack effects",
         "dispatch": "directly adjacent empty-result if, equal decoded arms, same choice and residual i32 stack for arbitrary common branch continuations",
-        "fib_condition": "unsigned x >= 2 given stack 2 :: x :: rest",
+        "fib_condition": "given an initialized i32 local 0 at loop entry, both decoded prefixes select the first arm iff unsigned local 0 >= 2 and preserve locals and incoming stack",
         "lean_examples_unsigned": [[0, false], [1, false], [2, true], [4294967295, true]]
       },
       "elide-zero-active-v1": {
         "theorems": ["WasmCheck.untouched", "WasmCheck.zero_sound"],
         "model": "equal successful active writes on fresh zero memory with capacity at least 65536 bytes"
       },
-      "excluded": ["decoder conformance to Core", "execution of arms, loops and calls",
+      "excluded": ["decoder conformance to Core", "function signature and local initialization",
+        "execution of arms, loops and calls",
         "full Wasm semantics", "host contract enforcement", "CLI", "performance"]
+    },
+    "fib_header": {
+      "fixture": "fib2-Oz", "body_index": 0,
+      "local_groups": "01017f",
+      "source": ["0340", "2000", "4102", "49", "45", "0440"],
+      "target": ["0340", "2000", "4102", "4f", "0440"],
+      "model_refusals": ["missing local zero", "local index one", "constant three"]
     },
     "dispatch_sites": {
       "columns": ["body_index", "instruction_index_excluding_locals", "predicate_hex", "eqz_count"],
@@ -44,11 +53,11 @@
     "observed_elapsed_ns": {
       "samples_per_pair": 2,
       "columns": ["lean_process_including_elaboration", "rest_including_node_validation"],
-      "elide-zero-active-v1": {"original": [[2346556166, 129878776], [2329837922, 129845621]]},
+      "elide-zero-active-v1": {"original": [[3350228769, 129851371], [3219894287, 129488064]]},
       "fold-i32-compare-eqz-v1": {
-        "original": [[2461543166, 136183169], [2445102041, 135861173]],
-        "pilot": [[2573535236, 136405613], [2470543112, 132893642]],
-        "fib2-Oz": [[2447802176, 129362149], [2870598610, 129317398]]
+        "original": [[3433106210, 136951217], [3478797915, 136439899]],
+        "pilot": [[3379152324, 136219150], [3397761568, 136458826]],
+        "fib2-Oz": [[3327812673, 129445483], [3285183672, 129236652]]
       }
     },
     "limits": {

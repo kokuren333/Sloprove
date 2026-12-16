@@ -66,6 +66,20 @@ def dispatch {α : Type} (yes no : List Op → Stack → α) (arms : Arms) :
   | [] => none
   | c :: s => some (if c = 0 then no (arms.no.getD []) s else yes arms.yes s)
 
+/-- Only the two operand instructions of the fib2 predicate. Locals are
+    initialized i32 values in index order, separate from the operand stack. -/
+def fibLoad (locals : List Word) : Effect
+  | [0x20, 0], s => locals[0]?.map (· :: s)
+  | [0x41, 2], s => some (2 :: s)
+  | _, _ => none
+
+structure Entry where
+  taken : Bool
+  arm : List Op
+  locals : List Word
+  stack : Stack
+  deriving DecidableEq
+
 structure Row where
   explicitZero : Bool
   offset : Nat
@@ -164,6 +178,16 @@ def enterIf {α : Type} (after : Bool) (p : Rel) (count : Nat) (rest : List Chun
   -- A chain contains only comparisons and eqz. No opaque effects can run here.
   let stack ← run (fun _ _ => none) (expand after (.chain p count)) s
   dispatch yes no arms stack
+
+-- Begin just inside the loop. Run decoded instructions up to the first if.
+-- Read the selected arm from that same expansion, without executing it.
+def predicateEntry (locals : List Word) : List Op → Stack → Option Entry
+  | [], _ => none
+  | .keep [0x04, 0x40] :: ops, s => do
+    let arms ← (readBlock true ops [] [] none).map Prod.fst
+    dispatch (fun arm t => ⟨true, arm, locals, t⟩)
+      (fun arm t => ⟨false, arm, locals, t⟩) arms s
+  | op :: ops, s => (step (fibLoad locals) op s).bind (predicateEntry locals ops)
 
 -- All framed payloads are smaller than 2^14. Re-encode both sides.
 def small (n : Nat) : Bytes :=
@@ -437,6 +461,70 @@ theorem fib_dispatch {α : Type} (after : Bool) (rest : List Chunk) (arms : Arms
     simp [enterIf, found, expand, invertMany, inverse, run, step, test, dispatch,
       h, Nat.not_le.mpr, Nat.le_of_not_lt]
 
+def fibStart (rest : List Chunk) : List Chunk :=
+  .single (.keep [3, 0x40]) :: .single (.keep [0x20, 0]) ::
+  .single (.keep [0x41, 2]) :: .chain .ltU 1 :: .single (.keep [4, 0x40]) :: rest
+
+-- Start at the body payload, including its one group of one i32 local.
+def fibPrefix : Bytes := [1, 1, 0x7f, 3, 0x40, 0x20, 0, 0x41, 2, 0x49, 0x45, 4, 0x40]
+
+/-- Successful body decoding consumes the local group and five chunks.
+    The comparison and its eqz form one chunk. The suffix is arbitrary. -/
+theorem fib_decode (tail : Bytes) (b : Body) (h : complete body (fibPrefix ++ tail) = some b) :
+    b.locals = [1, 1, 0x7f] ∧ ∃ rest, b.chunks = fibStart rest := by
+  have start : (chunks 1024).run ((fibPrefix.drop 3) ++ tail) =
+      ((chunks 1019).run tail).map (fun (rest, bytes) => (fibStart rest, bytes)) := by
+    let prepend (c : Chunk) (result : Option (List Chunk × Bytes)) :=
+      result.bind fun pair => some (c :: pair.1, pair.2)
+    change (fibStart []).foldr prepend ((chunks 1019).run tail) = _
+    cases (chunks 1019).run tail <;> rfl
+  have group : (counted localGroup).run (fibPrefix ++ tail) =
+      some ([[1, 0x7f]], fibPrefix.drop 3 ++ tail) := by rfl
+  simp only [complete, body, StateT.run_bind, group, Option.bind_eq_bind,
+    Option.bind_some, start] at h
+  cases parsed : (chunks 1019).run tail with
+  | none => simp [parsed] at h
+  | some pair =>
+    obtain ⟨rest, leftover⟩ := pair
+    simp only [parsed, Option.map_some, Option.bind_some] at h
+    split at h
+    · split at h
+      · cases leftover with
+        | nil =>
+          have eq : some _ = some b := h
+          cases Option.some.inj eq
+          exact ⟨rfl, rest, rfl⟩
+        | cons => contradiction
+      · contradiction
+    · contradiction
+
+/-- The same decoded header must supply both operands and the if. The loop
+    marker anchors the site but entering or re-entering a loop is not modeled. -/
+def FibHeaderPreserved (b : Body) : Prop :=
+  ∀ rest, b.chunks = fibStart rest → ∃ arms, ∀ after,
+    armPair after rest = some arms ∧
+    b.ops after = [.keep [3, 0x40], .keep [0x20, 0], .keep [0x41, 2]] ++
+      expand after (.chain .ltU 1) ++ .keep [4, 0x40] :: rest.flatMap (expand after) ∧
+    ∀ (x : Word) (xs : List Word) (s : Stack),
+      predicateEntry (x :: xs) (b.ops after).tail s =
+        some (if x.toNat ≥ 2 then ⟨true, arms.yes, x :: xs, s⟩
+              else ⟨false, arms.no.getD [], x :: xs, s⟩)
+
+theorem fib_header_sound (b : Body) : FibHeaderPreserved b := by
+  intro rest split
+  obtain ⟨_, ⟨arms, both⟩, _⟩ := dispatch_sound b
+    [.single (.keep [3, 0x40]), .single (.keep [0x20, 0]), .single (.keep [0x41, 2])]
+    .ltU 0 0x40 rest split
+  refine ⟨arms, fun after => ?_⟩
+  obtain ⟨found, ops⟩ := both after
+  refine ⟨found, ops, ?_⟩
+  intro x xs s
+  have branch := fib_dispatch after rest arms found x s
+    (fun arm t => Entry.mk true arm (x :: xs) t)
+    (fun arm t => Entry.mk false arm (x :: xs) t)
+  rw [ops]
+  cases after <;> exact branch
+
 theorem untouched (rows : List Row) (last : Row) (h : rows.all (clearOf last))
     (i : Nat) (inside : last.offset ≤ i ∧ i < last.stop) (mem : Memory) :
     rows.foldl write mem i = mem i := by
@@ -477,7 +565,7 @@ theorem zero_sound (rows : List Row) (last : Row) (fresh : Bool)
   · rfl
 
 def Preserved (fresh : Bool) : Edit → Prop
-  | .fold bs => fresh = false ∧ ∀ b ∈ bs, DispatchPreserved b ∧
+  | .fold bs => fresh = false ∧ ∀ b ∈ bs, DispatchPreserved b ∧ FibHeaderPreserved b ∧
       ∀ other s, run other (b.ops false) s = run other (b.ops true) s
   | .elide rows last => fresh = true ∧ ∀ cap, 65536 ≤ cap →
       init cap (rows ++ [last]) = init cap rows ∧ (init cap rows).isSome
@@ -498,7 +586,7 @@ theorem accept_sound {fresh : Bool} {src dst : Bytes} (h : accept fresh src dst)
       | fold bs =>
         rw [he] at ok
         exact ⟨by simpa [eligible] using ok, fun b _ =>
-          ⟨dispatch_sound b, fun other s => chunks_sound other b.chunks s⟩⟩
+          ⟨dispatch_sound b, fib_header_sound b, fun other s => chunks_sound other b.chunks s⟩⟩
       | elide rows last =>
         rw [he] at ok
         exact ⟨by simp only [eligible, Bool.and_eq_true] at ok; exact ok.1.1.1.1,
@@ -507,6 +595,23 @@ theorem accept_sound {fresh : Bool} {src dst : Bytes} (h : accept fresh src dst)
 end Proofs
 
 section Examples
+
+-- Decode an entire synthetic body with a nop in the taken arm.
+private def probe (startBytes : Bytes) (after : Bool) (locals : List Word) : Option Entry := do
+  let b ← complete body (startBytes ++ [1, 11, 11, 11])
+  predicateEntry locals (b.ops after).tail [9]
+
+example : [false, true].all (fun after =>
+    ([(0, false), (1, false), (2, true), (0xffffffff, true)] : List (Word × Bool)).all
+      (fun (x, taken) =>
+      probe fibPrefix after [x, 7] ==
+        some (if taken then ⟨true, [.keep [1]], [x, 7], [9]⟩
+              else ⟨false, [], [x, 7], [9]⟩))) := by decide +kernel
+
+example : [false, true].all (fun after =>
+    (probe fibPrefix after []).isNone &&
+    (probe (fibPrefix.set 6 1) after [0, 2]).isNone &&
+    (probe (fibPrefix.set 8 3) after [2, 0]).isNone) := by decide +kernel
 
 -- Observe the branch, decoded instructions and the stack below both operands.
 private def observe (after : Bool) (x : Word) :=
