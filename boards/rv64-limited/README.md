@@ -23,6 +23,10 @@ No generated C is written to the repository source tree.
     python3 -I boards/rv64-limited/boot.py new-build/board.elf new-run
 
 Inspect result.json, stderr, entry.trace and uart together. A timeout,
-nonzero exit, missing entry PC or any changed byte fails. The denial
+nonzero exit, missing or repeated entry PC trace or any changed byte fails. The denial
 markers are required successful outcomes. Six VM step calls include
 accounting and execution for three charged instructions.
+
+Run `python3 -I boards/rv64-limited/test_entry.py` to check the entry
+trace verdict using synthetic records. A repeated record makes the
+measurement inconclusive. It does not establish that the guest rebooted.

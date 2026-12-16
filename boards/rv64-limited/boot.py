@@ -26,8 +26,11 @@ def verdict(data, trace, rc, late):
         return "timeout"
     if rc != 0:
         return "exit"
-    if not re.search(rb"(?m)^Trace \d+: [^\n]*\[[0-9a-fA-F]+/0*80000000/", trace):
+    entries = re.findall(rb"(?m)^Trace \d+: [^\n]*\[[0-9a-fA-F]+/0*80000000/", trace)
+    if not entries:
         return "entry"
+    if len(entries) != 1:
+        return "duplicate_entry"
     if digest(data) != UART or data != Path(__file__).with_name("expected.uart").read_bytes():
         return "uart"
     return "pass"
