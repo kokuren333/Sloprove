@@ -1,61 +1,78 @@
-# Prove empty segment bounds and test trap preservation for zero elision
+# Prove when ordered prior writes preserve final zero elision
 
-2026-12-16 · [Lean model and cases](bench/ZeroBoundary.lean) ·
-[Expected observations and limits](bench/zero-boundary.json) · [Gate](smoke.py)
+2026-12-16 · [Proof and fixtures](bench/OrderedZero.lean) ·
+[Coverage and expected outcomes](bench/ordered-zero.json) ·
+[Commands and limits](bench/README.md) · [Smoke tests](smoke.py)
 
 Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
-published handoffs and read-only supervisor contract. Independently checked
-these two primary sources before editing.
+published handoffs and supervisor fixture and gate documentation. Independently
+checked two primary sources before editing.
 
-- [WebAssembly core data tests, main, lines 226–238](https://raw.githubusercontent.com/WebAssembly/spec/main/test/core/data.wast)
-  expect a trap for an empty active segment at offset one in zero initial
-  pages, even with a one-page maximum. Pair the exact end with one past
-  the end and check termination independently of memory contents.
-- [Binaryen MemoryPacking at db30c15, lines 381–436](https://chromium.googlesource.com/external/github.com/WebAssembly/binaryen/%2B/db30c15f6f0a83950c802411ab11ecfe24c8d8df/src/passes/MemoryPacking.cpp)
-  leaves empty segments to `RemoveUnusedModuleElements` in `canSplit`.
-  For nonempty data, `calculateRanges` considers startup traps and
-  `provablyInBounds`. The conformance cases specify failures, while this
-  pass defers a removal decision. Test both eligible empty intervals and
-  refusals. This revision does not establish local Binaryen 119 behavior.
+- [WebAssembly Core 3.0 module execution](https://webassembly.github.io/spec/core/exec/modules.html#aux-rundata)
+  (2026-12-11) concatenates `rundata` in data index order before start.
+  For active data it uses the offset, source zero and length with
+  `memory.init`, then `data.drop`. Model the writes in forward order
+  and stop on the first invalid span. Require index safety separately.
+- [Binaryen MemoryPacking at db30c15, lines 290–309 and 330–349](https://chromium.googlesource.com/external/github.com/WebAssembly/binaryen/%2B/db30c15f6f0a83950c802411ab11ecfe24c8d8df/src/passes/MemoryPacking.cpp)
+  checks imported memory bounds for overlapping active segments because a
+  trap can expose earlier writes. With constant offsets, `zeroOutTrampledData`
+  scans backwards and tracks covered intervals to clear overwritten data.
+  Use reverse lookup per byte here to test removing the *last* write.
+  Check bounds even on fully overwritten spans. This revision supplies
+  an implementation comparison and says nothing about installed version 119.
 
-**Four eligible, six refused.** With 16 bytes of zero memory and a prior
-fill of 5 on [0,4), an empty write at 16 succeeds. At 17 it traps and
-leaves all four fives visible. Omitting the latter preserves every byte
-but loses the trap. Reject a bytes-only comparison. An empty prior at 17
-traps on both paths and still fails the conservative bounds requirement.
-Empty intervals inside a write pass in either order. A one-byte overlap
-changes byte 7. Other controls cover two empty intervals at the end, one
-byte starting at 16, missing freshness evidence and an indexed segment.
+**Three equal initializations, five memory differences and two prior traps.**
+For a final zero fill on [4,8), considering only the second prior payload
+would falsely accept rows 1 and 2 even after checking both bounds and host
+freshness. A disjoint second write leaves four fives. A partial clear
+leaves just byte 7. Reversing a full clear and a nonzero write flips the
+answer. A mixed payload exposes a change only at byte 5. Refusing every
+overlap also declines equal rows 3 and 7. Keep conservative eligibility
+unchanged. A dirty host byte survives in row 10. A trap on the second
+write preserves the first four fives and commits no part of the bad write.
 
-In the independent two-fill model, `empty_fill` gives the exact result
-for any prior memory and natural offset and limit. `eligible_iff` proves
-that for a zero host, prior fill 5 and final fill 0, the interval and
-flag check is equivalent to both evidence requirements and identical
-successful initialization. Passive reads are excluded. `decisions`
-checks the ten fixed outcomes. Python independently applies ordered
-writes and compares all 16 bytes and both termination tags per row.
+`run_done_iff` relates forward success to bounds and the last writer at
+each address, falling back to the initial byte. `sameInit_iff` proves the
+executable decision equivalent to successful identical memory for any
+ordered list of prior writes and a final zero fill. `watris_ranges` proves
+this for arbitrary payloads on [6560,6729) and [6736,6792) followed by
+272 zeros at 6800 on a fresh zero page. The gate separately checks the
+pinned headers. `Fixtures.decisions` fixes the ten answers.
 
 ```sh
-timeout 10 lean -DwarningAsError=true --run cybersprite/bench/ZeroBoundary.lean 1001011000
-python3 -B cybersprite/smoke.py ZeroBoundaryChecks WatrisChecks
+timeout 10 lean -DwarningAsError=true --run cybersprite/bench/OrderedZero.lean
+python3 -B cybersprite/smoke.py OrderedZeroChecks ZeroBoundaryChecks WatrisChecks
 python3 -B cybersprite/smoke.py
 ```
 
-Lean 4.36.0 emitted ten eight-field rows. `#print axioms` reported only
-`propext`, `Quot.sound` and `Classical.choice` across the two general
-lemmas and none for `decisions`. Flipping the second answer to accept
-exited 2 with empty stdout. Python 3.14.4 passed 4 focused and all
-98 lane tests. The four fixture hashes matched and the Node 26.13.1
-replay matched [watris.json](bench/watris.json) byte for byte.
+Lean 4.36.0 emitted ten rows. Extra input on the command line exited 2
+with empty stdout. Across the four declarations `#print axioms` reported
+only `propext`, `Quot.sound` and `Classical.choice`. Python 3.14.4
+matched every status and byte of both 16-byte images. All five focused
+checks and all 99 lane tests passed. Node 26.13.1 replayed all four
+[pins](bench/watris.json) twice with unchanged results. The 2,708-byte
+pilot still trails zero-assuming Binaryen by nine bytes.
 
-**Handoff.** Research should run the exported rows through its own
-`Recompile.Wasm.Zero.check` and compare with `1001011000`, then bind the
-boundary cases to `check_iff` in its tree. The supervisor reference at
-`a86b419` informed the field layout and assumptions. Its code was neither
-imported nor run. The Product handoff at `ac1b6d6` reports a final-segment
-pass. Actual CLI acceptance, byte framing, host claims, general Wasm and
-game behavior are outside this proof. No new transform, timing result
-or repository-wide verification.
+**Handoff.** Research should instantiate its published `Data.plans?`
+result at `ab6bb3b` with these three ranges and prove the two decoded
+prior payloads leave [6800,7072) zero. Include rows 1, 2 and 5 as
+refusals. Keep host freshness and absence of index consumers explicit.
+This checkout uses the handoff as a reference only. The proof assumes
+known offsets, one memory and no segment reads. It excludes decoding,
+CLI acceptance, general Wasm and replay. No new transform, speed
+measurement, graphics test or repository-wide verification.
+
+## Earlier empty segment boundary checks
+
+2026-12-16 · [Core data tests](https://raw.githubusercontent.com/WebAssembly/spec/main/test/core/data.wast)
+require an empty active write beyond the initial memory end to trap.
+[Binaryen MemoryPacking](https://chromium.googlesource.com/external/github.com/WebAssembly/binaryen/%2B/db30c15f6f0a83950c802411ab11ecfe24c8d8df/src/passes/MemoryPacking.cpp)
+defers empty segments to another pass. The [two-fill proof](bench/ZeroBoundary.lean)
+and [ten rows](bench/zero-boundary.json) gave four eligible and six refused.
+At 16 bytes an empty write at 16 succeeds and one at 17 traps with identical
+bytes. The wrong second answer exited 2 silently. All 98 then-current tests
+passed. Research can compare the eight-field rows with `check_iff` using
+`1001011000`. The supervisor snapshot at `a86b419` informed the layout only.
 
 ## Earlier Watris replay
 

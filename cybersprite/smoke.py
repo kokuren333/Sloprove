@@ -1639,6 +1639,53 @@ class ZeroBoundaryChecks(unittest.TestCase):
                               source[0] == "done" and source == elided)
 
 
+class OrderedZeroChecks(unittest.TestCase):
+    def test_ordered_writes(self):
+        spec = json.loads((watris.HERE / "ordered-zero.json").read_bytes())
+        self.assertEqual(spec["limits"], {
+            "memory_bytes": 16, "timeout_seconds": 10, "max_payload_bytes": 5,
+            "zero_offset_length": [4, 4]})
+        self.assertEqual(spec["watris"], {
+            "memory_bytes": 65536, "fresh_zero": True,
+            "prior_offset_length": [[6560, 169], [6736, 56]], "zero_offset_length": [6800, 272]})
+        command = ["lean", "-DwarningAsError=true", "--run", watris.HERE / "OrderedZero.lean"]
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                timeout=10, check=True)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 10)
+
+        # Independent forward interpreter. Check the whole span before
+        # writing any byte, even if the span has length zero.
+        def initialize(seed, writes):
+            ram = bytearray(16)
+            ram[7] = seed
+            for start, payload in writes:
+                if start + len(payload) > len(ram):
+                    return ["trap", list(ram)]
+                for i, value in enumerate(payload, start):
+                    ram[i] = value
+            return ["done", list(ram)]
+
+        for row, line in zip(spec["cases"], lines, strict=True):
+            with self.subTest(row=row):
+                first, a, second, b, seed, same, status, changed = row
+                self.assertTrue(0 <= first <= 17 and 0 <= second <= 17)
+                self.assertLessEqual(max(len(a), len(b)), 5)
+                prior = [(first, a), (second, b)]
+                src = initialize(seed, prior + [(4, bytes(4))])
+                dst = initialize(seed, prior)
+                self.assertEqual((src[0], dst[0]), (status, status))
+                self.assertEqual([i for i in range(16) if src[1][i] != dst[1][i]], changed)
+                self.assertIs(same, src[0] == "done" and src == dst)
+                observed = json.loads(line)
+                self.assertIs(observed[5], same)
+                self.assertEqual(observed, [*row[:6], src, dst])
+
+        extra = subprocess.run([*command, "extra"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, timeout=10)
+        self.assertEqual((extra.returncode, extra.stdout), (2, b""))
+
+
 class WatrisChecks(unittest.TestCase):
     def controls(self, *args):
         subprocess.run(["node", "--max-old-space-size=64", watris.HERE / "watris.test.mjs",
@@ -1688,6 +1735,10 @@ class WatrisChecks(unittest.TestCase):
         self.assertEqual(pilot[2391:2395].hex(), "0bef0102")
         self.assertTrue(original[:2391] == pilot[:2391])
         self.assertTrue(original[2395:2633] == pilot[2395:2633])
+        # OrderedZero.watris_ranges assumes active memory 0, constant
+        # offsets 6560 and 6736 with 169 and 56 payload bytes respectively.
+        self.assertEqual(original[2395:2402].hex(), "0041a0330ba901")
+        self.assertEqual(original[2571:2577].hex(), "0041d0340b38")
         # Active memory 0, i32.const 6800, end, length 272.
         self.assertEqual(original[2633:2640].hex(), "004190350b9002")
         self.assertTrue(original[2640:2912] == bytes(272))

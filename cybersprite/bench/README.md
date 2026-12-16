@@ -1,5 +1,35 @@
 # OSS Game Bench
 
+## Check ordered writes before a final zero segment
+
+Run from the repository root with Lean 4.36.0 and Python 3.14.4.
+
+```sh
+python3 -B cybersprite/smoke.py OrderedZeroChecks ZeroBoundaryChecks WatrisChecks
+timeout 10 lean -DwarningAsError=true --run cybersprite/bench/OrderedZero.lean
+```
+
+The [Lean example](OrderedZero.lean) takes no inputs. Extra arguments
+exit 2 with empty stdout. Success prints ten JSON arrays, one per line.
+The first six fields match the [case table](ordered-zero.json). Each of
+the last two fields contains a status and the 16 memory bytes, first
+with the final write and then without it. The smoke test checks these
+against Python writes and the table's expected status and differing
+addresses. It limits each Lean invocation to ten seconds.
+
+Start with all zeros except for the specified initial value at byte 7.
+Apply two active writes in order, each at offset 0–17 with 0–5 bytes.
+A span extending beyond 16 traps before writing anything from that
+segment. Stop immediately and retain earlier writes. The candidate
+sets [4,8) to zero. Require successful completion on both paths and
+identical memory. This tests initialization semantics only. Even a
+positive row grants no authority to elide overlapping segments.
+
+The general proof allows arbitrary prior payloads. Its Watris corollary
+uses the ranges in the case table and a fresh zero page. The optional
+pinned replay checks the three fixed headers separately. The synthetic
+tests require no game files, Wasm execution or sibling checkout.
+
 ## Check empty active segment boundaries
 
 Run the independent fixtures from the repository root with Lean 4.36.0
