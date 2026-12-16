@@ -17,12 +17,16 @@ function descriptor(buffer, offset, size, limits) {
 const outcome=(part,more={})=>Object.freeze({outcome:part,publishedRows:0,groups:0,...more});
 function immutablePlan(n, src, dst, cfg, device, owned) {
   if(!Number.isSafeInteger(n)||n<0||n>0xffffffff) throw Error('n');
-  if(!ownConfig(cfg)) throw Error('config');
-  if(!owned.has(src?.buffer)||!owned.has(dst?.buffer)) throw Error('not_owned');
-  if(src.buffer===dst.buffer) throw Error('same_buffer');
+  if(!Array.isArray(cfg)||cfg.length!==3) throw Error('config');
+  const config=Object.freeze([cfg[0],cfg[1],cfg[2]]);
+  if(!ownConfig(config)) throw Error('config');
+  const {buffer:inBuffer,offset:inOffset=0,size:inSize}=src;
+  const {buffer:outBuffer,offset:outOffset=0,size:outSize}=dst;
+  if(!owned.has(inBuffer)||!owned.has(outBuffer)) throw Error('not_owned');
+  if(inBuffer===outBuffer) throw Error('same_buffer');
   const lim=device.limits;
-  const input=descriptor(src.buffer,src.offset===undefined?0:src.offset,src.size,lim);
-  const output=descriptor(dst.buffer,dst.offset===undefined?0:dst.offset,dst.size,lim);
+  const input=descriptor(inBuffer,inOffset,inSize,lim);
+  const output=descriptor(outBuffer,outOffset,outSize,lim);
   if(n>input.capacity||n>output.capacity) {
     const side=n>input.capacity?(n>output.capacity?'both':'input'):'output';
     return outcome('reject_batch',{reason:'undersized_'+side,capacity:[input.capacity,output.capacity]});
@@ -30,7 +34,7 @@ function immutablePlan(n, src, dst, cfg, device, owned) {
   const groups=Math.ceil(n/W);
   if(groups>lim.maxComputeWorkgroupsPerDimension ||
     W>Math.min(lim.maxComputeWorkgroupSizeX,lim.maxComputeInvocationsPerWorkgroup)) throw Error('groups');
-  return Object.freeze({n,groups,input,output,config:Object.freeze(cfg.slice()),payloadBytes:n*B});
+  return Object.freeze({n,groups,input,output,config,payloadBytes:n*B});
 }
 const gpuBinding=v=>({buffer:v.buffer,offset:v.offset,size:v.size});
 function payload(n,c) {
@@ -248,6 +252,11 @@ globalThis.fixture=async function(){
    await test.upload(src,0,srcInit);
    await test.upload(dst,0,fill(FULL));
    const baseSrc=endpoint(src),baseDst=endpoint(dst);
+   let reads=0;
+   const probe=[0,100,2];
+   Object.defineProperty(probe,2,{get:()=>++reads===1?2:0});
+   const empty=await test.run(0,baseSrc,baseDst,probe);
+   ensure(empty.outcome==='empty'&&reads===1,'config values must be read once');
    let r=await test.run(65,baseSrc,baseDst);
    ensure(r.outcome==='complete'&&r.groups===2&&r.publishedRows===65&&
       r.capacity.join()==='128,128','base outcome '+JSON.stringify(format(r)));
