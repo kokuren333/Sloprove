@@ -1,4 +1,136 @@
-# Check rolling alert recovery when reordered bits preserve the count
+# Measure bounded local inference on held out binary proposals
+
+2026-12-16 · Reviewed the preliminary comparison, published lane notes,
+[prior work](../spec/RecompileResearch.md) and the pinned binary harness.
+Checked these primary sources independently before editing.
+
+- [llama.cpp completion options](https://github.com/ggml-org/llama.cpp/blob/master/tools/completion/README.md)
+  separate generation threads (`-t`) from prompt and batch threads (`-tb`).
+  Its [completion loop](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/completion/completion.cpp)
+  logs `n_remain` after decrementing the sampling budget. Fix both thread
+  counts at one, check the local build's thread log and keep the sampler
+  minus prompt cross-check against every decrement. Master can change.
+- [CPython 3.14 concurrent.futures](https://docs.python.org/3.14/library/concurrent.futures.html#concurrent.futures.ThreadPoolExecutor)
+  bounds simultaneous calls with `max_workers`. A timed `wait` with
+  `FIRST_COMPLETED` returns done and pending sets. Use that interval for
+  memory sampling. The pool cannot bound native threads or stop a running
+  child on timeout. Keep the per-child deadline and cleanup. Reject
+  launching a process for every queued sample at once.
+- [Linux proc tables 1-2 and 1-3](https://docs.kernel.org/filesystems/proc.html)
+  give resident pages in `statm` and warn of asynchronous accounting.
+  Sum current resident pages across tracked children at each complete
+  poll, then take the maximum. Summing separate lifetime peaks would
+  combine different instants. Polls target 10 ms and can miss peaks.
+  Shared pages count per mapping. Parent and Lean memory are excluded.
+
+## Offline L3 comparison
+
+**Zero direct executable results from 1,512 calls.** Every draw gave
+`000011110` across the nine cases. Only the last bit, a refusal, was
+correct. Each arm had nine distinct case-bit pairs, eight recoveries,
+one refusal with zero dispatches and 84 replayed predicate steps.
+All 168 correct predictions in the matrix came from the refusal.
+No timeouts, malformed digits, process errors or worker disagreements.
+No time to first direct result or tokens per direct result could be
+defined. The separate two-thread reference reproduced 1/9 with 580
+input and 18 sampled tokens. The matrix used 97,440 and 3,024.
+Per arm at 8, 16 and 32 draws the totals were respectively
+4640+144, 9280+288 and 18560+576. Repeats consumed the full budget.
+
+Deterministic generation matched 9/9. Enumeration tried both choices
+on every case. Each control directly covered eight executable cases
+with zero tokens per result and refused once. The first accepted replay
+took 0.290 and 0.181 ms respectively from arm start. Keep the fixed
+rule. Even the fastest matrix arm took 34.434 s including setup,
+against 17.277 s for enumeration, the faster fixed control in this run.
+Every arm ended with the same replay cost, leaving no measured saving
+to repay inference.
+
+Linux x86_64, Intel Xeon E5-2683 v4, Python 3.14.4, Lean 4.36.0.
+The pinned SmolLM2-135M-Instruct Q4_K_M digest matched and completion
+reported 017c3a7. Labels give draws per case × workers. The observed
+peak number of tracked children matched each worker level.
+
+| Arm | Generation s | Sum eval s | Check ms | Wall s | With setup s | Peak child sum KiB |
+|---|---:|---:|---:|---:|---:|---:|
+| deterministic | 0.000086 | 0.000 | 0.777 | 0.000983 | 17.276884 | — |
+| enumeration | 0.000084 | 0.000 | 0.579 | 0.000766 | 17.276667 | — |
+| pinned-serial | 5.574705 | 2.848 | 1.330 | 5.678182 | 23.364633 | 270616 |
+| baseline-8x1 | 59.303760 | 36.268 | 1.932 | 59.455360 | 77.141811 | 270148 |
+| baseline-8x2 | 32.281610 | 39.703 | 1.678 | 32.434269 | 50.120720 | 540160 |
+| baseline-8x4 | 16.668591 | 40.579 | 1.093 | 16.748036 | 34.434488 | 1080048 |
+| baseline-16x1 | 131.665818 | 82.032 | 2.633 | 131.814209 | 149.500661 | 270144 |
+| baseline-16x2 | 71.672803 | 88.489 | 2.255 | 71.814131 | 89.500582 | 540108 |
+| baseline-16x4 | 37.420449 | 86.557 | 1.997 | 37.545712 | 55.232164 | 1079400 |
+| baseline-32x1 | 259.152742 | 161.026 | 3.899 | 259.306534 | 276.992985 | 270152 |
+| baseline-32x2 | 132.826029 | 164.554 | 3.571 | 132.981268 | 150.667719 | 540192 |
+| baseline-32x4 | 67.970573 | 165.404 | 2.697 | 68.121531 | 85.807982 | 1079664 |
+
+Generation sums each case's first launch to last return, including
+loading and pipe capture, or measures fixed bit construction. Sum eval
+adds completion's prompt and evaluation diagnostics across children.
+These intervals overlap. Check includes host scoring, deduplication,
+plan validation, fallback and replay. Wall spans the arm through
+worker shutdown. With setup adds the measured shared Lean build,
+decision, block and cleanup cost (17.276 s) once and CPU model
+preflight (0.411 s) once for model arms. This is an accounting total.
+All arms shared setup in the actual run. Report printing is excluded.
+
+One fixed-order run on reused synthetic inputs. No independent program
+or target holdout, general speed estimate or external workload score.
+Only the existing restricted semantics have proofs. Host concurrency,
+model behavior, checks and timing are empirical. Supervisor verification
+remains pending. Grammar and seed comparisons and max8 plans are deferred.
+Before expanding to `max8-v1`, research should provide a signed i32
+eight-value maximum equivalence proof for a bounded candidate and a
+reference, including ties and refusal outside complete windows. The
+published rolling count reports address a different operation. No
+sibling revision is assumed present.
+
+[Launcher](parallel.py) · [Control tests](test_parallel.py) · [Limits](coverage.json)
+
+Run from the repository root with the supervisor's local
+`LLAMA_COMPLETION` and `SLOP_TINY_MODEL` on Linux with four available CPUs.
+
+```sh
+python3 -B ai-harness/parallel.py --workers 1 2 4 --samples 8 16 32
+```
+
+Output is one `sloprove-bench-v1` JSON line per arm on
+`rv64-binary-held-out-v1`. No external input or generated code.
+Each queue covers one case, in the existing order. The trace uses
+scheduled positions, with `?` for malformed, `t` for timeout and `p`
+for other process errors. Launch a fresh offline process per attempt.
+Pin CPU affinity to four, context 512, seed 42, temperature zero,
+baseline prompt, no grammar and at most two sampled tokens. Keep
+15 seconds through pipe EOF and exit, 65 stdout and 655360 stderr
+bytes per process. No retries. Keep the original two-thread, one-draw
+reference separate from the one-thread comparison.
+
+Generate Lean decisions and signed block outputs once before any arm.
+Check each distinct (case, bit) against the exact smoke prediction
+target. A zero on a replace case misses the target even though the pair
+is available as a safe fallback. Count a direct success once after
+plan validation and replay. Recover once per missed executable case
+after the queue drains. A refusal earns prediction credit for zero
+and never dispatches. Report correctness for final checked outcomes.
+No model credit for fallback, repeats or refusal. Charge all input and
+sampled tokens to direct successes. Unknown counts propagate as null.
+
+The first launch exposed a queue guard that excluded two-choice
+enumeration. Corrected it before running the matrix. The full command
+above exited zero. Checked all 12 JSON lines against the scheduled
+inputs, token counts, worker limits and replay totals, then compared
+the matrix fields in coverage with the emitted measurements.
+`python3 -B ai-harness/test_parallel.py` passed eight tests including
+real timeout and overflow cleanup, simultaneous RSS accounting, invalid
+budgets, duplicate suppression and zero refusal dispatch. Both existing
+smoke commands below passed under four-CPU affinity. Held-out scores
+remained 9/9 deterministic, 1/9 baseline and 3/9 concise. Both paired
+rolling groups passed 13 controls. The original smoke launcher, model
+digest, default capture limits and Lean sources are unchanged.
+
+## Earlier rolling recovery with equal counts
 
 2026-12-16 · Reviewed the supplied preliminary comparison, lane reports,
 [local research](../spec/RecompileResearch.md), [RV64 contract](../spec/RecompileRV64.md)

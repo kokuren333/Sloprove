@@ -74,7 +74,7 @@ def token_counts(log, limit=2):
     return n, None
 
 
-def capture(argv, timeout):
+def capture(argv, timeout, *, threads=2, started=None):
     """Drain both pipes through EOF. Never return a prefix on failure."""
     deadline = monotonic() + timeout
 
@@ -87,9 +87,11 @@ def capture(argv, timeout):
     out, log = bytearray(), bytearray()
     with selectors.DefaultSelector() as pipes, subprocess.Popen(
             argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            bufsize=0, env={"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2", "LC_ALL": "C"}
+            bufsize=0, env={"CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": str(threads), "LC_ALL": "C"}
     ) as proc:
         try:
+            if started is not None:
+                started(proc.pid)
             for stream, dest, cap in ((proc.stdout, out, STDOUT_BYTES),
                                       (proc.stderr, log, STDERR_BYTES)):
                 os.set_blocking(stream.fileno(), False)
