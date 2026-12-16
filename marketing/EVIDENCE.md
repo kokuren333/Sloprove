@@ -1,4 +1,66 @@
-# Distinguish RV64 initialization providers in Sloprove PR 24 link evidence
+# Validate paired CoreMark logs and section sizes offline
+
+2026-12-16 · [Offline pilot and operator instructions](bench/README.md)
+· [Importer](bench/coremark.mjs) · [Synthetic pair](bench/fixture.json)
+
+**Shared result.** CoreMark 1.0 execution is `skipped`, correctness unknown.
+Neither `coremark` nor `coremark.exe` was on PATH and the lane contained
+no run logs. The parser sample and [public Max8 reference](bench/max8.mjs)
+both returned `sloprove-bench-v1`, `fixture`, `correct=true` and empty
+metrics. Max8 returned `[8,8,5,9,8]` at `[0,1,3,11,12]`. This agrees
+with the published Research `ca4af0c3` example. No sibling code was
+imported. Neither public input is a holdout.
+
+Reviewed the supplied preliminary literature comparison, prior lane
+evidence and published handoffs. Independently checked these primary
+sources before editing.
+
+- [EEMBC CoreMark 1.0 rules](https://github.com/eembc/coremark/blob/main/README.md#run-rules)
+  require both seed sets at 2,000 bytes, ten seconds and uniform
+  compilation flags. PGO uses 8,8,8 at 1,200 bytes. The
+  [implementation](https://github.com/eembc/coremark/blob/main/core_main.c)
+  divides the data among three algorithms, recognizes `0xe9f5` and
+  `0x18f2` and emits the summary only for performance. Require both
+  666-byte reports and their respective list, matrix and state CRCs.
+  Reject a solitary throughput line. It cannot establish validation.
+- [POSIX timing](https://github.com/eembc/coremark/blob/main/posix/core_portme.c)
+  uses `clock_gettime(CLOCK_REALTIME)` with the default 1,000 ticks/s.
+  Check elapsed seconds against ticks and rate against iterations.
+  [GNU Binutils size](https://sourceware.org/binutils/docs/binutils/size.html)
+  counts read-only data in Berkeley `text`. Use `-A -d` to isolate
+  decimal `.text` and reconcile the section sum. Time measures only the
+  timed region, while sections describe file layout. Keep validation
+  time, file length and section bytes separate. Neither measures peak RAM.
+
+Node 26.13.1 on Linux. The following commands exited 0.
+
+- `node marketing/bench/coremark.mjs --fixture` and
+  `node marketing/bench/max8.mjs` produced the shared results above.
+  `node marketing/bench/coremark.mjs` returned `skipped`.
+- `node --test marketing/bench/coremark.test.mjs` passed.
+  `node --test --test-isolation=none marketing/bench/*.test.mjs` passed
+  45 tests, 42 for CoreMark and three for Max8. Synthetic data exercised
+  the import path in memory. Ten seconds passed and 9.999 failed.
+  Rehashed duplicate runs, bad CRCs, conflicting flags, inconsistent
+  rates, duplicate sections and mismatched executable digests failed.
+  Signed extremes and duplicate maxima passed. Invalid starts and
+  wrong answers exposed no partial maxima. Extra CLI arguments exited 1.
+
+Only the default single-context POSIX output and a narrow flag set are
+supported. Log hashes bind bytes to the manifest. Executable identity,
+file length, target, source and effective flags remain operator claims.
+No native score, transformation, matrix, held-out comparison, Lean
+claim or full gate. Supervisor verification remains mandatory. Embench
+and LLVM adapters are pending. The supplied PR heads add no new run
+evidence to the revision-specific holds below. No PR code ran.
+
+**Handoff.** Integration should independently capture both runs and
+GNU size output from one reviewed baseline, verify the executable hash
+and full compile commands, then compare the imported fields against
+that record. Keep `comparable=false` results out of ranking. Freeze
+the target, input split and cost accounting before testing candidates.
+
+## Earlier RV64 initialization providers in Sloprove PR 24 link evidence
 
 2026-12-16 · [日本語の判定書](pr/publication.ja.md) · [Offline link regression](pr/link.py)
 

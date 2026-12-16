@@ -1,0 +1,76 @@
+{
+  "manifest": {
+    "kind": "fixture",
+    "version": "CoreMark 1.0",
+    "sourceRevision": "fixture",
+    "target": "x86_64-linux-gnu",
+    "compiler": "GCC13.2.0",
+    "flags": "-O2 -lrt",
+    "sizeVersion": "2.46",
+    "binarySha256": "fixture",
+    "binaryBytes": 16384,
+    "performance": {
+      "argv": [0, 0, 102, 0, 7, 1, 2000],
+      "exitCode": 0,
+      "binarySha256": "fixture",
+      "stdoutSha256": "0f8dcd62007e7002aeae8f344ee7b5c7b419a27c525ef6aa67d73afc6e87fcb4"
+    },
+    "validation": {
+      "argv": [13333, 13333, 102, 0, 7, 1, 2000],
+      "exitCode": 0,
+      "binarySha256": "fixture",
+      "stdoutSha256": "3b3d724a1c2ddc17f45a883bc84639e710113f2d9e586423a7b1068773e514ac"
+    },
+    "size": {
+      "exitCode": 0,
+      "binarySha256": "fixture",
+      "stdoutSha256": "20064aa8b52be215b5750789c09204c74d5b7a4404905d92a0f617708fa0a5b1"
+    }
+  },
+  "performance": [
+    "2K performance run parameters for coremark.",
+    "CoreMark Size    : 666",
+    "Total ticks      : 12500",
+    "Total time (secs): 12.500000",
+    "Iterations/Sec   : 800.000000",
+    "Iterations       : 10000",
+    "Compiler version : GCC13.2.0",
+    "Compiler flags   : -O2   -lrt",
+    "Memory location  : Please put data memory location here",
+    "\t\t\t(e.g. code in flash, data on heap etc)",
+    "seedcrc          : 0xe9f5",
+    "[0]crclist       : 0xe714",
+    "[0]crcmatrix     : 0x1fd7",
+    "[0]crcstate      : 0x8e3a",
+    "[0]crcfinal      : 0x1234",
+    "Correct operation validated. See README.md for run and reporting rules.",
+    "CoreMark 1.0 : 800.000000 / GCC13.2.0 -O2   -lrt / Heap"
+  ],
+  "validation": [
+    "2K validation run parameters for coremark.",
+    "CoreMark Size    : 666",
+    "Total ticks      : 10000",
+    "Total time (secs): 10.000000",
+    "Iterations/Sec   : 1000.000000",
+    "Iterations       : 10000",
+    "Compiler version : GCC13.2.0",
+    "Compiler flags   : -O2   -lrt",
+    "Memory location  : Please put data memory location here",
+    "\t\t\t(e.g. code in flash, data on heap etc)",
+    "seedcrc          : 0x18f2",
+    "[0]crclist       : 0xe3c1",
+    "[0]crcmatrix     : 0x0747",
+    "[0]crcstate      : 0x8d84",
+    "[0]crcfinal      : 0x5678",
+    "Correct operation validated. See README.md for run and reporting rules."
+  ],
+  "size": [
+    "coremark.exe  :",
+    "section       size    addr",
+    ".text         4096    4096",
+    ".rodata        512    8192",
+    ".data           32   12288",
+    ".bss          2048   12320",
+    "Total         6688"
+  ]
+}
