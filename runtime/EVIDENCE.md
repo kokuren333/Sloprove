@@ -1,4 +1,71 @@
-# Check Max8 recovery after a refused boundary request on host and RV64
+# Check Wasm data frames and replay zero elision on Watris
+
+2026-12-16 · [CLI and rebuild notes](WASM.md) · [IR](wasm_ir.py)
+· [Frame proofs](WasmFrame.lean) · [Controls](wasm_test.py)
+· [Pins and limits](coverage.json)
+
+Reviewed the preliminary comparison, local research and published
+handoffs before editing. Independently checked these primary sources.
+
+- [WebAssembly Core 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
+  assigns active memory 0 to data flag 0. Section 12, if present, must
+  match the vector count. Without it the function bodies may contain
+  no data indices. Require engine validation and refuse all counts,
+  including unused ones. Scanning raw opcodes would mistake the bytes
+  fc 09 inside an i32.const immediate for data.drop.
+- [Binaryen MemoryPacking.cpp](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
+  (main, lines 123–179 and 180–269) tracks referrers, gates imported
+  memory on `zeroFilledMemory` and reasons about overlap and traps
+  using the declared minimum. Earlier writes can survive a later trap.
+  Unlike that splitting pass, keep every previous record in order,
+  require each extent in bounds and reject even a prior zero overlapping
+  the cut. Current main guides the checks. The measured fixtures used
+  Binaryen 119.
+
+**Watris saved 279 bytes (9.34%).** The checked CLI changed 2,987 to
+2,708 bytes, 272 below normal and **9 above** Binaryen under the same
+zero assumption. SHA-256 matched the supplied pilot exactly,
+`b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74`.
+Input data section [2391,2912) retained writes (6560,169) and (6736,56).
+Only index 2 with payload [2640,2912) at [6800,7072) was removed.
+The 75-byte suffix survived unchanged.
+
+- `lean -DwarningAsError=true runtime/WasmFrame.lean` passed. For an
+  accepted frame, `checked_frame` binds the two complete byte streams
+  and proves bounds and disjointness. `checked_byte` proves pointwise
+  equality in the ordered overlay model given initial zeroes on the
+  cut. The reader supplies the section boundary and memory limit. These
+  proofs are independent of the published Research `a86b419` reference.
+  No proof of standard decoding, host freshness, CLI, engines or Wasm
+  execution. A supplied dirty snapshot blocks even an asserted cut.
+- `python3 -B runtime/smoke.py --wasm` passed, including 24 malformed
+  or unsupported layouts, truncations, overlap, dirty endpoints,
+  memory.init and data.drop with and without count, valid opaque
+  immediates, a length-width change, corrupted retained bytes and suffix,
+  deterministic reports and exclusive output. The controls also passed
+  without the optional directory. All 12 supplied checksums matched.
+  All seven pinned Wasm inputs round-tripped byte for byte.
+- The four builds matched across 260 checkpoints and 9,245 calls per
+  build. The two schedules ended with 68 differing bytes inside the cut.
+  With byte 6800 initially 255 the original cleared it and the checked
+  output retained 255 at instantiation. This is a counterexample to
+  unconditional removal. Trace equality is bounded to this headless
+  shim. No performance inference. The [WASM-4 functions](https://wasm4.org/docs/reference/functions/)
+  specify blit depth by bit 0 and disk transfer lengths. Capture these
+  pointed bytes and results at call time.
+- LLVM fib2 O2, Oz and Binaryen were 184, 164 and 176 bytes. No data
+  segment qualified. All 57 function results agreed with the recurrence.
+  `python3 -B runtime/smoke.py` passed including the existing RV64
+  checks. Repository-wide verification remains external.
+
+**Next for Research.** Connect the bounded flag-zero section encoder
+and the standard decoder with an inverse theorem for canonical LEB32,
+including a section length crossing 128. Then relate the decoded pair
+to ordered initialization with the memory minimum read from the module.
+The Product and Cybersprite observations are coordination references
+only. No sibling implementation was imported.
+
+## Earlier Max8 recovery after a refused request
 
 2026-12-16. **Shared result.** On both targets all three strategies
 returned [8,8,5,9,8] on public max8-v1. On the new public

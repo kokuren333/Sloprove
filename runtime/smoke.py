@@ -12,6 +12,7 @@ import sys
 
 import max8_test
 import stack_test
+import wasm_test
 
 os.chdir(Path(__file__).resolve().parents[1])
 
@@ -917,16 +918,19 @@ if __name__ == "__main__":
     # Give Lean the bounded body as one argument. Do not pass the
     # proposal environment variable on to the build tools or emulator.
     policy = os.environ.pop("SLOPROVE_POLICY", "COUNT_LT 7")
-    if sys.argv[1:] == ["--max8"]:
+    if sys.argv[1:] == ["--wasm"]:
+        wasm_test.run()
+    elif sys.argv[1:] == ["--max8"]:
         with redirect_stdout(sys.stderr):
             rows = test(policy, "--max8")
         max8_test.publish(rows)
     elif sys.argv[1:] in (["--console"], ["--replay"]):
         test(policy, sys.argv[1])
     elif not sys.argv[1:]:
+        wasm_test.run()
         stack_test.test_observer()
         test(policy, "small")
         test(policy, "suite")
         test_replay_channels()
     else:
-        raise SystemExit("expected --console, --replay, --max8 or no arguments")
+        raise SystemExit("expected --console, --replay, --max8, --wasm or no arguments")

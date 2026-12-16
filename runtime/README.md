@@ -1,5 +1,9 @@
 # Sloprove OS experimental RV64 guest
 
+For the separate [Wasm parser, checked data pass and pinned replay](WASM.md),
+run `python3 -B runtime/smoke.py --wasm`. The default runtime suite also
+runs these checks and requires Node.
+
 Run from the repository root with the pinned Lean toolchain, Python 3,
 clang-21 with RV64 support, ld.lld, llvm-objcopy, llvm-nm and QEMU virt
 (qemu-system-riscv64, tested on 10.2.1). No root, guest firmware, model

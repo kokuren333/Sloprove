@@ -3,6 +3,32 @@
   "target": "QEMU virt RV64IM Zicsr",
   "module": "runtime/Emit.lean",
   "checked_by": "python3 -B runtime/smoke.py",
+  "wasm_ir": {
+    "command": "python3 -B runtime/smoke.py --wasm",
+    "schema": "sloprove-wasm-v1",
+    "pass": "elide-zero-active-v1",
+    "lean_module": "runtime/WasmFrame.lean",
+    "lean_theorems": ["RuntimeFrame.checked_frame", "RuntimeFrame.checked_byte"],
+    "scope": "Paired frames, bounded disjoint cut and equal byte overlays given the supplied frame, memory minimum and fresh zero range. No engine, parser, host, CLI or Wasm execution proof.",
+    "requires": ["fresh_zero", "no_data_count", "validated_input_and_output", "lean_frame"],
+    "limits": {
+      "input_bytes": 65536, "sections": 32, "vector_items": 256, "segments": 64,
+      "name_bytes": 256, "leb_bytes": 5, "validation_seconds": 5, "frame_seconds": 15
+    },
+    "optional_replay": {
+      "seconds": 15, "pages": 1, "schedules": 2, "updates_per_schedule": 128,
+      "dirty_address": 6800, "dirty_byte": 255, "fib_first": 0, "fib_last": 18
+    },
+    "sha256": {
+      "original": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+      "pilot": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+      "normal": "f663079d958225b7aa4dac92302df177cb700d66b3a294aeb9c1940a28186ea0",
+      "binaryen": "0aa0223b66c5e3f59e14c1bdad6e1457f95690aa7acd549d7eaff3e5dcae9d03",
+      "fib2-O2": "e757de609b9a6af88d3a4d4b6b0a6cf32c4f099dd3862773669a300d77d30337",
+      "fib2-Oz": "bff9238b1d2fc15b0b8adc89f7979da6acf787744af8be872e456beb6afded5a",
+      "fib2-binaryen": "a2c88ec78ebdcb36f0fc327a46bd5b60994b0dcabc9906ce23ecbc55085a0897"
+    }
+  },
   "theorems": ["admission", "approved", "approved_monitor", "low_credit", "probe_registers"],
   "uses": ["AxiomProofs.Recompile.RV64.recompile_sound", "AxiomProofs.Recompile.RV64.exec_emit"],
   "max8_replay": {
