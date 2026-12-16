@@ -1,4 +1,155 @@
-# Check all Max8 cache plans against signed rescans and count recovery costs
+# Rank and independently check Watris zero segment plans offline
+
+2026-12-16 · [Ranking](wasm_rank.py) · [Checker](wasm_check.py) · [Replay](wasm_fixtures.py)
+· [Controls](test_wasm_rank.py) · [Coverage and costs](coverage.json)
+
+Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked both primary sources before editing.
+
+- [W3C Core draft of 2026-02-05 §§5.5.14–17](https://www.w3.org/TR/2026/CRD-wasm-core-2-20260205/)
+  requires section 12 if code uses data indices and requires its count to
+  match the data list. [Core memory.init](https://www.w3.org/TR/wasm-core-2/)
+  checks both ranges before copying, even at zero length. Require engine
+  validation, reject section 12, keep all earlier indices and check bounds
+  independently. Validation alone permits a trapping instantiation.
+- [Binaryen MemoryPacking.cpp](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
+  in main uses zeroFilledMemory for imports. Its canOptimize can erase
+  overwritten bytes after proving all active segments in bounds, since a
+  later trap could otherwise expose partial writes. Unlike this packing
+  algorithm our one-deletion checker refuses any overlap with the removed
+  range. The implementation on main does not establish what build 119 did.
+
+**Keep deterministic enumeration.** Only K (keep) and C (elide segment 2)
+passed on fresh Watris. Both search orders reached C last. The checked
+pilot saved 279 of 2,987 bytes (9.34%), beat normal Binaryen by 272 bytes
+and lost by nine to Binaryen with the zero assumption. The LLVM control
+had no data section. Keeping 184 bytes lost to both 164 and 176 bytes.
+These are file sizes. Game execution speed was not measured.
+
+## Replay the ranking
+
+From the repository root use Python 3.14.4, Node 26.13.1 and the supplied
+SLOPROVE_WASM_FIXTURES directory, LLAMA_COMPLETION build 017c3a7 and
+SLOP_TINY_MODEL. The existing [proposer](proposer.py) checks the pinned
+[SmolLM2 Q4_K_M](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/blob/c6f2d396a5faa22c9722908d47e8da81a5d8cebc/SmolLM2-135M-Instruct-Q4_K_M.gguf)
+digest. Use the flag only when the host guarantees zero memory before
+active initialization.
+
+```sh
+python3 -B ai-harness/wasm_rank.py --fresh-zero --model
+```
+
+Omit --model for zero inference calls. Without --fresh-zero, every
+Watris deletion returns a refusal and K remains valid. The CLI prints
+one JSON report. Each successful arm has a selected sloprove-wasm-v1
+record with pass, hashes, byte sizes, assumptions.fresh_zero, checks and
+proof_scope. No Wasm output file. The ranker selects between existing
+pinned artifacts. The host assertion cannot be inferred from the module.
+
+The four choices are K and A/B/C for zero-based segments 0/1/2.
+The prompt gives presence, offset, length, zero and final flags, plus
+fresh_zero. GBNF permits all 24 permutations in either condition.
+Require a complete four-letter permutation, the exact completion end
+marker and consistent token counters. Malformed replies get no checks
+or fallback. Reject free-form rewrites and model decisions about validity.
+Offline CPU, two threads, context 512, seed 42, temperature zero, one call
+per workload, eight predictions and 15 seconds per call, 65 stdout and
+655360 stderr bytes. No proposal enters Node. All four choices are checked
+in each full order, so only discovery order and cost can improve here.
+
+Seven modules up to 4096 bytes each must match [PINS](wasm_check.py).
+The checker accepts only the pinned game pair and fib2-O2 for code,
+plus inert data-only controls. At most eight sections, seven imports,
+one unshared imported game page of exactly 65536 bytes and three active
+implicit-memory-zero segments with canonical nonnegative i32.const
+offsets. The original ranges start at 6560, 6736 and 6800 with lengths
+169, 56 and 272. Only the last is all zero. Comparing canonical layouts
+checks the retained segments, unchanged prefix and trailing custom
+section byte for byte. Section 11 shrank from 518 to 239 payload bytes
+with count 3 to 2. The pinned pilot matched this exact edit.
+
+Node validated all seven modules. Only original and pilot were instantiated.
+The independent fresh run compared full memory, return values and disk
+at instantiation, start and 32 updates. Set gamepad byte 0x16 to one
+every eighth update starting at zero, otherwise zero. All 34 checkpoints
+and 613 ordered calls matched, including names, arguments, results, disk
+and full page snapshots before and after each call. Nine distinct bytes
+in [6800,7072) changed from the post-start baseline during updates.
+With byte 6800 initially one, original cleared it and pilot retained it.
+All other bytes matched just after instantiation. Node timeout 10 seconds,
+128 calls per checkpoint, empty initial disk capped at 1024 bytes,
+graphics and sound recorded only. No real host, hidden globals or
+all-input claim. Cybersprite's published 196-checkpoint run informed the
+choice of observables. Its results and implementation are separate.
+
+## One paired observation
+
+Times in milliseconds start at arm entry and include proposal, checks
+and selection. Validation includes building provisional records. First
+means the first independently accepted smaller result. Tokens include
+sampled termination. A dash means no profitable plan.
+
+| Input | Arm and order | Valid | Prompt + sampled | Validation | First | Total |
+|---|---|---:|---:|---:|---:|---:|
+| Watris | Keep K | 1/1 | 0 | 0.206 | — | 0.214 |
+| Watris | Enumerate KABC | 2/4 | 0 | 0.450 | 0.373 | 0.460 |
+| Watris | SmolLM2 ABKC | 2/4 | 117 + 5 | 1.132 | 972.180 | 972.391 |
+| fib2-O2 | Keep K | 1/1 | 0 | 0.055 | — | 0.061 |
+| fib2-O2 | Enumerate KABC | 1/4 | 0 | 0.148 | — | 0.162 |
+| fib2-O2 | SmolLM2 ABCK | 1/4 | 70 + 5 | 0.207 | — | 737.746 |
+
+Across both inputs, keep took 0.275 ms, enumeration 0.623 ms and
+SmolLM2 2071.727 ms including one 361.590 ms model preflight, about
+3326 times enumeration. Adding shared loading, engine validation and
+replay (168.364 ms) once per strategy gives estimated standalone totals
+of 168.639, 168.986 and 2240.090 ms. The combined run took 2241.109 ms
+before JSON printing. Single local observation, fixed order, no holdout,
+no statistical or runtime performance conclusion.
+
+## Input provenance and checks
+
+All 13 entries passed `sha256sum --check SHA256SUMS` in the fixture
+directory. All seven module SHA-256 values are in [PINS](wasm_check.py).
+The following build details come from the supplied provenance. No
+rebuild, external script or remote inference was used.
+
+- [Watris a79314df03c7c859239f81a3958152c09c3aeaf9](https://github.com/aduros/wasm4/tree/a79314df03c7c859239f81a3958152c09c3aeaf9/examples/watris)
+  used Clang 20 with
+  `clang --target=wasm32 -ffreestanding -nostdlib -DNDEBUG -Oz -flto main.c utils.c -Wl,-zstack-size=1024,--no-entry,--import-memory,--initial-memory=65536,--max-memory=65536,--global-base=6560,--strip-all,--gc-sections,--lto-O3 -o original.wasm`.
+  Binaryen 119 (34906bfbc) used
+  `wasm-opt -Oz --strip-producers original.wasm -o normal.wasm` and
+  `wasm-opt -Oz --zero-filled-memory --strip-producers original.wasm -o binaryen.wasm`.
+  Pilot reproduction requires the supplied 2708-byte artifact or an
+  identical final-segment deletion as specified above.
+- [LLVM Shootout fib2 991f4160d4d6019d00064127d0a50ef905cc057e](https://github.com/llvm/llvm-test-suite/blob/991f4160d4d6019d00064127d0a50ef905cc057e/SingleSource/Benchmarks/Shootout/fib2.c)
+  used `clang --target=wasm32 -ffreestanding -nostdlib --sysroot=$WASM_SYSROOT -Oz fib2.c -Wl,--no-entry,--export=fib,--strip-all -o fib2-Oz.wasm`
+  with the Emscripten sysroot and again substituting O2 for Oz twice,
+  then `wasm-opt -Oz fib2-O2.wasm -o fib2-binaryen.wasm`. Only the
+  linked fib export was compared by size and eligibility. No lit or
+  kernel execution. The current default Clang reported 23.1.1 and
+  wasm-ld 20.0.0. The exact fib2 frontend build was not recorded.
+
+Both the sample and `python3 -B ai-harness/wasm_rank.py --model` passed.
+Without fresh_zero both orders stayed unchanged, including the same
+SmolLM2 rankings. The no-flag launcher also kept both inputs.
+`python3 -B ai-harness/test_wasm_rank.py` passed 12 tests including all
+24 orders under both permissions, malformed replies, wrong hashes before
+engine entry, dirty memory, earlier writes, traps, index dependencies and
+wrong edits. With the fixture variable unset only the pinned test skipped.
+`python3 -B -m unittest discover -s ai-harness` passed 42 tests.
+`python3 -B ai-harness/smoke.py` passed the existing 8+9 RV64 decisions,
+seven predicates and 13 rolling controls. No new Lean theorem. Full
+verification and commits remain with the supervisor.
+
+**Next for Research.** Prove that deleting the final active write of
+in-bounds zero bytes preserves the initialization result and trap
+behavior on fresh unshared memory when earlier writes are disjoint
+from that range and no data index references the deleted segment.
+Include an earlier trapping write with observable partial state and a
+dirty-host counterexample. Keep the byte decoder and Node replay outside
+that lemma.
+
+## Earlier Max8 cache plans and recovery costs
 
 2026-12-16 · [Replay](max8_plans.py) · [Controls](test_max8_plans.py)
 · [Coverage](coverage.json) · [Pinned input](aggregate.json)

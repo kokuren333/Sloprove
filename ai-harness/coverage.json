@@ -1,7 +1,55 @@
 {
   "version": 1,
   "date": "2026-12-16",
-  "scope": "Host only, guarded Max8 plans, offline aggregate decisions, bounded local completion capture, fixed synthetic binary eligibility, policy-bound typed predicates and rolling count replay",
+  "scope": "Host only, pinned Wasm plan ranking, guarded Max8 plans, offline aggregate decisions, bounded local completion capture, fixed synthetic binary eligibility, policy-bound typed predicates and rolling count replay",
+  "wasm_rank": {
+    "command": "python3 -B ai-harness/wasm_rank.py --fresh-zero --model",
+    "refusal_command": "python3 -B ai-harness/wasm_rank.py --model",
+    "controls": "python3 -B ai-harness/test_wasm_rank.py",
+    "schema": "sloprove-wasm-v1",
+    "pass": "elide-zero-active-v1",
+    "added_theorems": [],
+    "proof_scope": "Empirical byte comparison and bounded Node replay of pinned fixtures. No general Wasm, CLI, host precondition or performance theorem.",
+    "pins": "ai-harness/wasm_check.py#PINS",
+    "requires": ["SLOPROVE_WASM_FIXTURES", "LLAMA_COMPLETION and SLOP_TINY_MODEL for --model"],
+    "versions": {"python": "3.14.4", "node": "26.13.1", "llama_completion": "017c3a7"},
+    "inherited_limits": ["model.capture", "model.timeout_seconds_per_call", "model.sha256", "model.context", "model.cpu_threads", "model.batch_threads"],
+    "limits": {
+      "fixture_count": 7, "module_bytes": 4096, "sections": 8, "imports": 7, "active_segments": 3,
+      "game_memory_bytes": 65536, "node_timeout_seconds": 10, "ticks": 32,
+      "calls_per_checkpoint": 128, "disk_bytes": 1024,
+      "model_calls_with_flag": 2, "sampled_tokens_per_call": 8, "choices": 4, "rankings": 24
+    },
+    "choices": {"K": null, "A": 0, "B": 1, "C": 2},
+    "format": "K has null segment index and means no-change. Entire permutation and completion end marker required. Invalid replies earn zero checks and no selection. The CLI prints report JSON only.",
+    "guard": "Require explicit fresh_zero=true, unshared imported one page, constant in-bounds offsets, nonempty final all-zero segment, no overlap with prior writes, no data count, exact pinned pilot deletion.",
+    "watris": {
+      "input_sha256": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+      "output_sha256": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+      "input_bytes": 2987, "output_bytes": 2708, "normal_bytes": 2980, "binaryen_zero_bytes": 2699,
+      "segment_index": 2, "offset": 6800, "payload_bytes": 272,
+      "fresh_trace": {"checkpoints": 34, "import_calls": 613, "changed_offsets_after_start_in_segment": 9},
+      "dirty_host": {"offset": 6800, "initial": 1, "original": 0, "pilot": 1},
+      "without_fresh_zero": {"accepted": ["K"], "output_bytes": 2987}
+    },
+    "fib2": {"O2_bytes": 184, "selected_bytes": 184, "Oz_bytes": 164, "binaryen_bytes": 176, "accepted": ["K"]},
+    "fresh_zero_observation": {
+      "runs": 1, "shared_preflight_ns": 168363560, "model_setup_ns": 361590215,
+      "columns": ["order", "valid", "prompt_tokens", "sampled_tokens", "validation_ns", "first_profitable_ns", "total_ns"],
+      "watris": {
+        "keep": ["K", 1, 0, 0, 206001, null, 213626],
+        "enumerate": ["KABC", 2, 0, 0, 450084, 373250, 460469],
+        "smol": ["ABKC", 2, 117, 5, 1131776, 972179776, 972390948]
+      },
+      "fib2": {
+        "keep": ["K", 1, 0, 0, 54964, null, 61430],
+        "enumerate": ["KABC", 1, 0, 0, 148012, null, 162444],
+        "smol": ["ABCK", 1, 70, 5, 207373, null, 737745605]
+      },
+      "search_ns_including_model_setup": {"keep": 275056, "enumerate": 622913, "smol": 2071726768},
+      "wall_ns": 2241108764
+    }
+  },
   "smoke": "python3 -B ai-harness/smoke.py",
   "paired": "python3 -B ai-harness/smoke.py --model",
   "max8_plans": {
