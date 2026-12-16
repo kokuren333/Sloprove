@@ -45,16 +45,53 @@ async function evalJs(expr) {
   if (r.result?.exceptionDetails) throw new Error('eval failed: ' + JSON.stringify(r.result.exceptionDetails));
   return r.result?.result?.value;
 }
+// Run in the controlled demo document. Read actual event targets, not the
+// requested selector or coordinates. One arm/take pair owns one attempt.
+const installClickProbe = `(() => {
+  const ids = ['btnReset', 'btnL', 'btnR', 'btnBoth'];
+  const buttons = new Map(ids.map(id => [document.getElementById(id), id]));
+  if (buttons.size !== ids.length || buttons.has(null)) {
+    throw new Error('move demo buttons not found');
+  }
+  let active = null;
+  document.addEventListener('click', event => {
+    if (!active || !event.isTrusted) return;
+    const target = event.target instanceof Element ? event.target.closest('button') : null;
+    active.targets.push(buttons.get(target) ?? null);
+  }, true);
+  Object.defineProperty(globalThis, '__sloproveClickProbe', {
+    value: {
+      arm(attempt) {
+        if (active) throw new Error('previous click attempt is still armed');
+        active = { attempt, targets: [] };
+      },
+      take(attempt) {
+        if (active?.attempt !== attempt) throw new Error('click attempt does not match');
+        const targets = active.targets;
+        active = null;
+        return targets;
+      },
+    },
+  });
+})()`;
+let clickAttempt = 0;
 async function clickBtn(btnId) {
   const rect = await evalJs(`(()=>{const r=document.getElementById('${btnId}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
   const t0 = Date.now();
   const p0 = await evalJs('performance.now()');
+  const attempt = ++clickAttempt;
+  await evalJs(`globalThis.__sloproveClickProbe.arm(${attempt})`);
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
   await sleep(30);
+  const clicked = await evalJs(`globalThis.__sloproveClickProbe.take(${attempt})`);
+  if (!Array.isArray(clicked)) throw new Error(`${btnId}: invalid click observation`);
+  if (clicked.length === 0) throw new Error(`${btnId}: no trusted click observed`);
+  if (clicked.length !== 1) throw new Error(`${btnId}: multiple trusted clicks observed (${clicked.length})`);
+  if (clicked[0] === null) throw new Error(`${btnId}: trusted click targeted an unknown button`);
   const pos = await evalJs(`document.getElementById('pos').textContent`);
   const p1 = await evalJs('performance.now()');
-  return { btn: btnId, wall_ms: t0, perf_ms_before: p0, perf_ms_after: p1, x: typeof pos === 'string' && /^(0|[1-9][0-9]*)$/.test(pos) ? Number(pos) : NaN };
+  return { btn: clicked[0], requested_btn: btnId, wall_ms: t0, perf_ms_before: p0, perf_ms_after: p1, x: typeof pos === 'string' && /^(0|[1-9][0-9]*)$/.test(pos) ? Number(pos) : NaN };
 }
 async function runCase(name, steps) {
   const row = await observeCase(cfg, name, steps, clickBtn);
@@ -67,6 +104,7 @@ try {
   const navigation = await send('Page.navigate', { url });
   if (navigation.result?.errorText) throw new Error('CDP Page.navigate: ' + navigation.result.errorText);
   await sleep(1500);
+  await evalJs(installClickProbe);
   const selfCheck = await evalJs(`document.getElementById('result').textContent`);
   const title = await evalJs('document.title');
   console.log(JSON.stringify({ event: 'loaded', title, self_check: selfCheck }));

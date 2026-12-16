@@ -68,7 +68,8 @@ test('actual CLI fails on a clamped-left dispatch error even though x would rema
         let response = { id, result: {} };
         if (method === 'Runtime.evaluate') {
           const expression = params.expression;
-          const value = expression.includes('getBoundingClientRect') ? {x: 1, y: 1}
+          const value = expression.includes('__sloproveClickProbe.take(') ? ['btnReset']
+            : expression.includes('getBoundingClientRect') ? {x: 1, y: 1}
             : expression === 'performance.now()' ? 1
             : expression === "document.getElementById('pos').textContent" ? '0' : 'fixture';
           response.result = { result: { value } };
@@ -93,3 +94,125 @@ test('actual CLI fails on a clamped-left dispatch error even though x would rema
   const rows = result.stdout.trim().split('\n').map(JSON.parse);
   assert.deepEqual(rows.map(row => row.event), ['loaded']);
 });
+
+function runLiveTransport(scenario) {
+  const cli = fileURLToPath(new URL('./cdp-web-input-check.mjs', import.meta.url));
+  // Execute the CLI's actual Runtime.evaluate expressions and deliver fake DOM
+  // clicks from the release coordinates. Nothing here opens a socket.
+  const preload = `
+    import { runInNewContext } from 'node:vm';
+    const scenario = ${JSON.stringify(scenario)};
+    const ids = ['btnReset', 'btnL', 'btnR', 'btnBoth'];
+    const listeners = [];
+    let x = 0, pressed;
+    class Element {
+      constructor(id) { this.id = id; }
+      closest(selector) { return selector === 'button' ? this : null; }
+      getBoundingClientRect() { return { x: ids.indexOf(this.id), y: 0, width: 0, height: 0 }; }
+    }
+    const buttons = new Map(ids.map(id => [id, new Element(id)]));
+    const context = {
+      Element,
+      performance: { now: () => 1 },
+      document: {
+        title: 'fixture',
+        addEventListener(type, listener, capture) {
+          if (type === 'click' && capture === true) listeners.push(listener);
+        },
+        getElementById(id) {
+          if (id === 'pos') return {textContent: String(x)};
+          if (id === 'result') return {textContent: 'fixture'};
+          return buttons.get(id);
+        },
+      },
+    };
+    function emit(id, isTrusted = true) {
+      for (const listener of listeners) listener({isTrusted, target: buttons.get(id)});
+      if (!isTrusted) return;
+      if (id === 'btnReset') x = 0;
+      if (id === 'btnL') x = Math.max(0, x - 2);
+      if (id === 'btnR') x = Math.min(100, x + 2);
+    }
+    globalThis.fetch = async () => ({json: async () =>
+      [{type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:1/mock'}]});
+    globalThis.setTimeout = resolve => queueMicrotask(resolve);
+    globalThis.WebSocket = class {
+      constructor() { queueMicrotask(() => this.onopen()); }
+      close() {}
+      send(text) {
+        const {id, method, params} = JSON.parse(text);
+        const reply = {id, result: {}};
+        if (method === 'Runtime.evaluate') {
+          const {expression} = params;
+          try {
+            reply.result = {result: {value: runInNewContext(expression, context)}};
+            if (scenario === 'stale' && expression.includes('__sloproveClickProbe.take(')) {
+              // A trusted Left arrives after Reset's observation has closed,
+              // outside any invocation, and does not move x from zero.
+              emit('btnL');
+            }
+          } catch (error) {
+            reply.result = {exceptionDetails: {text: String(error)}};
+          }
+        }
+        if (method === 'Input.dispatchMouseEvent') {
+          if (params.type === 'mousePressed') pressed = params.x;
+          if (params.type === 'mouseReleased' && params.x === pressed) {
+            const requested = ids[pressed];
+            pressed = undefined;
+            if (requested === 'btnL' && x === 0) {
+              if (scenario === 'wrong-left') emit('btnBoth');
+              else if (scenario === 'unknown') emit('unknown');
+              else if (scenario === 'multiple') { emit('btnL'); emit('btnL'); }
+              else if (scenario === 'untrusted') emit('btnL', false);
+              else if (!['missing', 'stale'].includes(scenario)) emit(requested);
+            } else if (scenario === 'wrong-right' && requested === 'btnR' && x === 100) {
+              emit('btnBoth');
+            } else if (scenario === 'wrong-reset' && requested === 'btnReset') {
+              emit('btnBoth');
+            } else {
+              emit(requested);
+            }
+          }
+        }
+        queueMicrotask(() => this.onmessage({data: JSON.stringify(reply)}));
+      }
+    };
+  `;
+  const result = spawnSync(process.execPath, [
+    '--import=data:text/javascript;base64,' + Buffer.from(preload).toString('base64'),
+    cli, 'file:///unused.html', '1', '100-2',
+  ], {encoding: 'utf8', timeout: 10000});
+  assert.ifError(result.error);
+  const rows = result.stdout.trim().split('\n').filter(Boolean).map(JSON.parse);
+  return {...result, rows};
+}
+
+test('actual CLI measures both clamped endpoints and accepts observed reset and clicks', () => {
+  const result = runLiveTransport('correct');
+  assert.equal(result.status, 0, result.stderr);
+  const cases = result.rows.filter(row => row.event === 'case');
+  assert.equal(cases.length, 6);
+  const left = cases.find(row => row.name === '0 L -> 0').ticks[0];
+  assert.deepEqual([left.requested_btn, left.btn, left.x], ['btnL', 'btnL', 0]);
+  const right = cases.find(row => row.name === '100 R L -> 100,98').ticks[50];
+  assert.deepEqual([right.requested_btn, right.btn, right.x], ['btnR', 'btnR', 100]);
+});
+
+for (const [scenario, error, passed] of [
+  ['wrong-left', /expected btnL at x=0; got btnBoth at x=0/, 0],
+  ['wrong-right', /expected btnR at x=100; got btnBoth at x=100/, 4],
+  ['wrong-reset', /reset: expected btnReset at x=0; got btnBoth at x=0/, 0],
+  ['missing', /Error: btnL: no trusted click observed/, 0],
+  ['stale', /Error: btnL: no trusted click observed/, 0],
+  ['untrusted', /Error: btnL: no trusted click observed/, 0],
+  ['unknown', /Error: btnL: .*unknown button/, 0],
+  ['multiple', /Error: btnL: .*2/, 0],
+]) {
+  test(`actual CLI rejects ${scenario} click evidence despite correct displayed position`, () => {
+    const result = runLiveTransport(scenario);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, error);
+    assert.deepEqual(result.rows.map(row => row.event), ['loaded', ...Array(passed).fill('case')]);
+  });
+}
