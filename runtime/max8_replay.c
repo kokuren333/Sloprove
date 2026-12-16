@@ -152,6 +152,37 @@ static int stride(int block, int i) {
     return (i / block) % 2 ? 8 : 1;
 }
 
+/* Zero selects the public period. Nonzero seeds generate fresh samples
+   on demand. Only retained samples carry edits forward, never the cache. */
+typedef struct {
+    int start;
+    uint32_t state;
+    int32_t x[WIDTH];
+} Stream;
+
+static const int32_t *next_window(Stream *stream, int block, int i) {
+    int step = i ? stride(block, i-1) : WIDTH;
+    if (i) stream->start += step;
+    uint32_t v = stream->state;
+    if (!v) return &period[stream->start % 256];
+
+    int32_t *x = stream->x;
+    for (int j = 0; j < WIDTH - step; ++j) x[j] = x[j + step];
+    for (int j = WIDTH - step; j < WIDTH; ++j) {
+        v ^= v << 13;
+        v ^= v >> 17;
+        v ^= v << 5;
+        x[j] = (int32_t)(v >> 1) - (1 << 30);
+    }
+    stream->state = v;
+    if (step == 1 && i % 5 == 0) {
+        int j = i % 7;
+        int32_t edit = i % 2 ? INT32_MAX : INT32_MIN;
+        x[j] = x[j] == edit ? -1 - edit : edit;
+    }
+    return x;
+}
+
 static uint32_t append(uint32_t digest, int32_t out, enum Path path) {
     return (digest * 31u + (uint32_t)out) * 31u + path;
 }
@@ -159,18 +190,20 @@ static uint32_t append(uint32_t digest, int32_t out, enum Path path) {
 /* A second, cold traversal includes dispatch and the ordered result sink,
    with no per-call counters, oracle, event totals or UART in the interval. */
 __attribute__((noinline))
-static U measure(enum Strategy mode, int block, uint32_t expected) {
+static U measure(enum Strategy mode, int block, uint32_t seed, uint32_t expected) {
     Max8 s;
     volatile uint32_t result;
     U begin = counter();
     reset_max8(&s);
-    int start = 0;
+    Stream stream;
+    stream.start = 0;
+    stream.state = seed;
     uint32_t digest = 0;
     for (int i = 0; i <= 1024; ++i) {
-        if (i) start += stride(block, i-1);
-        Samples src = {&period[start % 256], start, WIDTH};
+        const int32_t *x = next_window(&stream, block, i);
+        Samples src = {x, stream.start, WIDTH};
         int32_t out = 0;
-        enum Path path = max8_step(&s, mode, src, start, &out);
+        enum Path path = max8_step(&s, mode, src, stream.start, &out);
         digest = append(digest, out, path);
     }
     result = digest;
@@ -179,16 +212,21 @@ static U measure(enum Strategy mode, int block, uint32_t expected) {
     return total;
 }
 
-static void profile(enum Strategy mode, int block) {
+static void profile(enum Strategy mode, int block, uint32_t seed) {
     U begin = counter();
     Max8 s;
-    int start = 0, was_cache = 0, switches = 0;
+    Stream stream;
+    stream.start = 0;
+    stream.state = seed;
+    int was_cache = 0, switches = 0;
     unsigned counts[HIT+1] = {0};
-    uint32_t digest = 0;
+    uint32_t digest = 0, input = 0;
     reset_max8(&s);
     for (int i = 0; i <= 1024; ++i) {
-        if (i) start += stride(block, i-1);
-        const int32_t *x = &period[start % 256];
+        const int32_t *x = next_window(&stream, block, i);
+        int start = stream.start;
+        input = input * 31u + (uint32_t)start;
+        for (int j = 0; j < WIDTH; ++j) input = input * 31u + (uint32_t)x[j];
         Samples src = {x, start, WIDTH};
         int32_t out = 0;
         enum Path path = max8_step(&s, mode, src, start, &out);
@@ -200,14 +238,18 @@ static void profile(enum Strategy mode, int block) {
         digest = append(digest, out, path);
     }
     U checked = counter() - begin;
-    U total = measure(mode, block, digest);
-    say("trace"); field(mode); field(block + 1);
+    U total = measure(mode, block, seed, digest);
+    say("trace"); field(mode); field(block + 1); field(seed); field(input);
     for (int i = FULL_SCAN; i <= HIT; ++i) field(counts[i]);
     field(switches); field(digest); field(checked); field(total); put('\n');
 }
 
 static void replay_max8(void) {
     static const int blocks[] = {0,-1,1,8,64,512};
+    /* First six int(random() * 2^32) draws from Random(20261216). */
+    static const uint32_t seeds[] = {
+        327286606u, 879739288u, 2368197104u, 2699133177u, 3931700375u, 2132351835u
+    };
     overlap_tests();
     prefix_tests();
     for (int i = 0; i < 256 + WIDTH - 1; ++i) {
@@ -216,7 +258,8 @@ static void replay_max8(void) {
     }
     for (int mode = REFERENCE; mode <= CAUSAL; ++mode) {
         fixture(mode);
-        for (int b = 0; b < 6; ++b) profile(mode, blocks[b]);
+        for (int b = 0; b < 6; ++b) profile(mode, blocks[b], 0);
+        for (int b = 0; b < 6; ++b) profile(mode, blocks[b], seeds[b]);
     }
     say("max8 PASS\n");
 }

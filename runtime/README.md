@@ -26,14 +26,28 @@ probe, the replay and then the ordinary small kernel through PASS.
 The full smoke suite includes this check. To run only the host checks
 with Clang, use `python3 -B runtime/max8_test.py`.
 
-The combined command writes 42 newline-delimited `sloprove-bench-v1`
+The combined command writes 78 newline-delimited `sloprove-bench-v1`
 objects to stdout after success. Diagnostics go to stderr. Each target
-has three variants and seven profiles. Filter on `profile=shared` for
-the five public fixture results. Only the six synthetic profiles in
-QEMU have instruction measurements. `guest_instructions` compares against
-the cheaper whole fixed run for that profile. Add
+has three variants. Each variant has one public `profile=shared` fixture
+with five results and six profiles each for `split=public` development
+and `split=heldout-input-v1` evaluation. Group by target, split and
+profile. Only QEMU trace rows have instruction measurements.
+`minus_best_fixed_guest_instructions` subtracts the cheaper whole fixed
+execution from `guest_instructions`. Add
 `checked_replay_guest_instructions` to include a separate traversal with
 the oracle and event counters. See [results and limits](EVIDENCE.md).
+
+Each trace starts at zero and takes 1,024 steps. Mixed runs alternate
+strides +1 and +8 in blocks of 1, 8, 64 or 512 steps, starting with +1.
+The [frozen split](coverage.json) uses a separate xorshift32 seed per
+profile. Every fifth step that lands on a +1 transition edits a retained
+sample before the call. Edits persist until the sample leaves. Stride
+eight is a disjoint control. Input generation and edits are charged.
+`inputs.edits_preserving_max` compares the current window immediately
+before and after the edit. An expired winner takes precedence over
+`events.changed`, which requires a surviving winner and unequal overlap.
+Python pins the ordered starts and windows with SHA-256. The checked C
+passes report a separate 32-bit input digest on both targets.
 
 The [candidate](max8.h) accepts a contiguous stable slice at a zero-based
 origin within 8,200 signed i32 samples. Callers supply valid disjoint

@@ -1,118 +1,139 @@
-# Replay signed Max8 with exact cache checks and causal switching on RV64
+# Replay frozen mutable Max8 inputs on host and RV64
 
-2026-12-16. Reviewed the preliminary comparison, supplied sibling reports,
-[local research](../spec/RecompileResearch.md) and [RV64 scope](../spec/RecompileRV64.md).
-Independently checked both primary references before editing.
+2026-12-16. Reviewed the preliminary comparison and published lane notes.
+Independently checked both primary sources before editing.
 
-- [PostgreSQL 18 §36.12.1](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
-  requires an inverse transition to reconstruct retained state exactly.
-  A null from `minvfunc` requests a full frame recomputation. Invalidate
-  on an expired winner or any unequal retained sample, even when the
-  resulting maximum would be unchanged.
-- [Bottleneck 1.3.7.post0.dev7 move_argmax](https://bottleneck.readthedocs.io/en/latest/reference.html#bottleneck.move_argmax)
-  returns the rightmost tie, indexed from zero at the right edge, as
-  float64. Keep the rightmost winner as an absolute integer index so
-  a backward step cannot promote an equal value on its left. PostgreSQL
-  motivates the fallback and Bottleneck the tie rule. Neither addresses
-  edits between calls or the RV64 cost of validating eight signed values.
+**Shared result. Keep full recomputation on this panel.** The frozen
+causal selector used 1,758,223 RV64 QEMU guest instructions over 6,150
+held-out windows. It lost to full by 409,686 (+30.4%) and beat fixed
+cache by 224,442. Full won every profile. All three returned
+**[8,8,5,9,8]** at starts [0,1,3,11,12] on public max8-v1 on both targets.
+The published Research and Product fixture results agree. The published
+Self-improvement comparison uses modeled events and separate inputs.
+No sibling implementation is imported or scored here.
 
-## Shared result
+[Sample command and output](README.md#replay-signed-max8-on-the-host-and-rv64)
+· [C replay](max8_replay.c) · [Python oracle](max8_test.py)
 
-[Run and bounds](README.md#replay-signed-max8-on-the-host-and-rv64) ·
-[Machine-readable coverage](coverage.json) · [Replay](max8_replay.c)
+- [NumPy 2.5 sliding_window_view](https://numpy.org/doc/stable/reference/generated/numpy.lib.stride_tricks.sliding_window_view.html)
+  steps between windows with `v[::2]`. Stepping along the last axis
+  skips samples inside each window. Its writable example changes both
+  `v[0,1]` and `v[1,0]` with one write. Advance the start and snapshot
+  eight contiguous values before later edits can change the comparison.
+- [CPython 3.14.11 reproducibility](https://docs.python.org/3.14/library/random.html#notes-on-reproducibility)
+  promises the same `random()` sequence with a compatible seeder.
+  Other sampling algorithms can change. Convert six draws explicitly
+  to unsigned seeds. NumPy informs the oracle and Python the input
+  identity. Neither establishes independence or deployment performance.
 
-`python3 -B runtime/smoke.py --max8` passed. Reference, cached and causal
-returned **[8,8,5,9,8]** at starts [0,1,3,11,12] on host and RV64 QEMU.
-The 42 JSON lines include these six public fixtures and 18 synthetic
-trace records per target. Only guest traces have measured costs.
-The research report lists the same maxima. The product report covers
-an independent VM and x86-64 route. Neither implementation is imported.
+Freeze policy v1 and both fixed implementations in [max8.h](max8.h).
+Pin six [input hashes and limits](coverage.json) before evaluation.
+Reject retuning on these inputs, which would consume the holdout.
 
-**Keep full recomputation for these traces.** Guest instructions per
-1,025-window traversal follow. The last column subtracts the cheaper
-whole fixed run from causal. No crossover at the tested block lengths.
+## Frozen synthetic inputs
 
-| Strides | Full | Cached | Causal | Cached hits | Causal hits | Switches | Difference |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 106019 | 213484 | 223530 | 940 | 938 | 1 | +117511 |
-| 8 | 106131 | 201968 | 121506 | 0 | 0 | 0 | +15375 |
-| Alternating | 110627 | 212378 | 170902 | 470 | 0 | 1023 | +60275 |
-| Blocks 8 | 110683 | 212334 | 175686 | 470 | 354 | 128 | +65003 |
-| Blocks 64 | 110683 | 212334 | 176960 | 470 | 454 | 16 | +66277 |
-| Blocks 512 | 110683 | 212334 | 177155 | 470 | 468 | 2 | +66472 |
+Each profile starts at zero, then takes 1,024 steps. Mixed profiles
+alternate runs of +1 then +8. The heldout-input-v1 seeds come from
+successive `int(rng.random() * 2**32)` draws with `Random(20261216)`
+in table order. Each incoming value uses xorshift32 left 13, right 17,
+left 5, taking the upper 31 bits minus 2³⁰. After a +1 step at positive
+window number i divisible by five, write i32 max for odd i or min for
+even i at offset i mod 7. Flip to the opposite extreme if equal.
+Stride eight is the disjoint control.
 
-Even stride one lost with 940 hits. Each such hit checks seven retained
-values and installs one. At stride eight the selector never switched,
-yet detection and dispatch cost 15375 more than full. Alternation sent
-all 512 cache attempts through cold initialization.
+The C source slides eight samples independently of the candidate cache.
+Python edits an 8,200-sample array and compares copied windows.
+Of 612 edits, 238 preserved the current maximum across the write.
+Fixed cache detected 519 changed overlaps. On the other 93 edits the
+winner had already expired, which forces a full replacement first.
+Causal detected 408 changes, with 1,594 hits and 1,170 switches.
+Alternation made all 512 causal cache calls cold. With stride eight,
+even zero switches cost 15,375 instructions over full.
 
-| Six traces in one boot | Full | Cached | Causal |
+## Guest instructions per complete traversal
+
+The difference is causal minus the cheaper complete fixed traversal
+for that split and profile. No crossover at the tested block lengths.
+
+| Held-out strides | Full | Cached | Causal | Cached changed | Causal changed | Difference |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 199096 | 314452 | 324501 | 173 | 173 | +125405 |
+| 8 | 244307 | 339948 | 259682 | 0 | 0 | +15375 |
+| Alternating | 226261 | 332381 | 286360 | 87 | 0 | +60099 |
+| Blocks 8 | 226289 | 331821 | 294169 | 84 | 63 | +67880 |
+| Blocks 64 | 226289 | 332147 | 296741 | 90 | 87 | +70452 |
+| Blocks 512 | 226295 | 331916 | 296770 | 85 | 85 | +70475 |
+
+| Six profiles per split in one boot | Full | Cached | Causal |
 | --- | ---: | ---: | ---: |
-| Execution | 654826 | 1264832 | 1045739 |
-| Separate checked replay | 1398913 | 2734619 | 2152204 |
-| Both traversals | 2053739 | 3999451 | 3197943 |
-
-## Design and measurement boundary
-
-[Max8](max8.h) stores eight i32 values by absolute index modulo eight.
-Reject a scalar-only cache because a retained nonwinner can change
-to INT32_MAX. Check the range before access. If the winner survives
-and the intersection matches exactly, scan just the incoming interval.
-Every miss replaces all eight slots. Version 1 starts full and uses
-cached mode iff the last two accepted starts advanced by one. Bypass
-discards the old snapshot. No future starts, tuning or training.
-
-All profiles start at zero. Apply 1024 increments of 1 or 8, with
-mixed runs starting at 1 and alternating every 1, 8, 64 or 512 increments.
-For j = i mod 256, x[i] = ((j² + 17j + 3) mod 53) − 26.
-The 263-value backing array includes seven repeated boundary values.
-Absolute indices reach 8199. Only development inputs were used.
-Freeze this rule and generator before any separate holdout evaluation.
+| Held-out execution | 1348537 | 1982665 | 1758223 |
+| Separate held-out checked replay | 2376942 | 3736770 | 3149006 |
+| Held-out both traversals | 3725479 | 5719435 | 4907229 |
+| Public development execution | 759334 | 1369340 | 1150247 |
+| Separate development checked replay | 1788410 | 3124116 | 2541701 |
 
 Clang 21.1.8 `-Os`, LLD 23.1.1, QEMU 10.2.1 virt, one RV64IM Zicsr
-TCG hart, icount shift 0, 32 MiB, no BIOS or NIC. The test entry
-runs a signed probe before Max8 and the unchanged small kernel after.
-Two cold boots matched including counters and PASS. The image used
-9076 bytes, 1120 BSS, 12 padding and 4096 stack reserved, totaling
-14304 of 16384. Max8 stack depth was not sampled.
+TCG hart, icount shift 0, 32 MiB, no BIOS or NIC. The guest image
+used 9,692 bytes and reserved 14,912 of 16,384 including 4,096 stack.
+Max8 stack depth was not sampled.
 
-One rdinstret interval per execution includes reset, generating starts,
-slice selection, bounds, decisions, cache checks, updates, fallback,
-switches and an ordered result and path digest store. The checked
-traversal independently scans right to left for every result, inspects
-each valid snapshot and counts events. Its separate interval includes
-that execution. The measured traversal must match the checked digest.
-The [Python oracle](max8_test.py) reconstructs maxima and choices and
-checks the 32-bit digest and counts. A digest alone can collide.
-Excluded stream setup, edge tests, boot, serial output, compilation,
-host checks and Lean emission. An initial guest link needed memcpy
-for copying test state. Replaying both prefixes independently fixed
-that failure without a library. Build attempts were not timed.
+Each rdinstret execution interval includes cold reset, starts, slice
+selection, on-demand generation and edits, bounds, cache lookup and
+maintenance, decisions, switching, fallback and ordered result and
+path digest storage. Checked replay includes its own execution, input
+checksum, event counts, independent reverse scan and snapshot checks
+per window. The execution digest must match that replay. Excludes
+public period setup, edge cases, boot, UART, builds, Lean emission
+and host checks. No training or tuning. Wall time and pipeline costs
+outside these intervals were not measured.
 
-## Checks and handoff
+## Tests and handoff
 
-`python3 -B runtime/max8_test.py` passed. GCC 15.2.0 at `-O2` with
-`-fsanitize=undefined,bounds -fno-sanitize-recover=all` also passed.
-Parsed all 42 records and recomputed every fixed margin. The C tests
-covered 17 displacements with 64 single-position overlap edits and
-17 unchanged controls, backward ties, signed extremes, eight divergent
-prefix pairs and 11 invalid ranges per strategy preserving output
-and history. `python3 -B runtime/smoke.py` passed the combined replay,
-linked refusals, Lean monitor and schedule checks, prior serial and
-rollback tests and all 14 prior stack observations.
+- `python3 -B runtime/max8_test.py` passed 39 host records.
+  GCC 15.2.0 at `-O2 -fsanitize=undefined,bounds -fno-sanitize-recover=all`
+  passed too. Five individually modified records were refused after
+  changing the seed, input digest, expiration count, change count or
+  result digest.
+- `python3 -B runtime/smoke.py --max8` passed host checks before
+  guest execution and two identical cold boots including signed probes,
+  checksum 4320 and PASS. Parsed all 78 JSON records and recomputed all
+  36 measured margins. Python 3.14.4 checked pinned SHA-256 hashes of
+  ordered little-endian i32 starts and windows. Both targets matched
+  the oracle's 32-bit input and result/path digests and exact counts.
+  The 32-bit checks can collide.
+- `python3 -B runtime/smoke.py` passed including the previous monitor,
+  linked entry, schedule, stack, refusal, rollback and replay checks.
 
-Max8 is an isolated test candidate. No new Lean theorem or deployment
-eligibility. The existing mask proofs do not cover Max8, C, launcher,
-costs or QEMU. No physical hardware, held-out programs or targets,
-external benchmark scores or full repository gate in this lane.
-Independent supervisor verification remains required.
+This public synthetic split was held out of strategy design only.
+Future tuning needs fresh inputs. No program or target holdout, physical
+hardware result, external benchmark score or Lean proof of Max8, the
+launcher or costs. The existing mask proofs and admission rules are
+unchanged. The repository gate remains with the supervisor.
 
-**Next for research.** Extend the reported signed reduction result to
-two eight-sample slices with arbitrary valid starts. Prove that retaining
-a surviving rightmost maximum across an equal intersection and folding
-the incoming interval recovers both the fresh value and its rightmost
-absolute index, including backward ties. Cover full replacement on miss
-and unmodified state on refusal.
+**Next for Research.** Extend the published signed reduction work to
+two slices with arbitrary valid starts and edits. Prove that a surviving
+rightmost winner plus equal intersection and the incoming interval
+recovers both fresh maximum and rightmost absolute index, including
+backward ties. Cover whole snapshot replacement on mismatch even when
+the maximum stays equal and unchanged state on refusal.
+
+## Earlier signed Max8 development replay
+
+2026-12-16. [PostgreSQL 18 inverse aggregates](https://www.postgresql.org/docs/18/xaggr.html#XAGGR-MOVING-AGGREGATES)
+motivated exact fallback and [Bottleneck move_argmax](https://bottleneck.readthedocs.io/en/latest/reference.html#bottleneck.move_argmax)
+the rightmost tie. The eight-slot cache checks all retained samples
+when the winner survives. A scalar alone misses a promoted nonwinner.
+Causal starts full, tries cache after a completed +1 and discards
+eligibility on bypass. Retained 17 displacements, 64 individual edits,
+17 unchanged controls, reverse ties, signed extremes, eight divergent
+prefix pairs and 11 invalid ranges per strategy.
+
+The original 42-record replay used the public period
+`j=i%256, x[i]=(j*j+17*j+3)%53-26`. Execution totals were 654826 full,
+1264832 cached and 1045739 causal. Both traversals totaled 2053739,
+3999451 and 3197943. The old image reserved 14304 bytes. Current public
+execution adds 17418 instructions per traversal for the shared input
+driver. Checked replay now also hashes inputs. Compare within one image.
 
 ## Prior final queue B refusal
 

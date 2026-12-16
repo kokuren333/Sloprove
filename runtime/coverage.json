@@ -9,7 +9,7 @@
     "command": "python3 -B runtime/smoke.py --max8",
     "schema": "sloprove-bench-v1",
     "workload": "max8-v1",
-    "coverage": "C differential tests on public inputs only",
+    "coverage": "C differential tests on public development traces and a frozen synthetic input holdout",
     "lean_theorems": [],
     "strategies": ["reference", "cached", "causal"],
     "policy_version": 1,
@@ -28,10 +28,27 @@
     "qemu_timeout_seconds_per_boot": 12,
     "guest_reservation_limit_bytes": 16384,
     "guest_stack_reservation_bytes": 4096,
-    "observed_image_bytes": 9076,
-    "observed_reserved_bytes": 14304,
+    "observed_image_bytes": 9692,
+    "observed_reserved_bytes": 14912,
     "stack_depth_bytes": null,
-    "held_out": false
+    "held_out": true,
+    "holdout": {
+      "split": "heldout-input-v1",
+      "program": false,
+      "target": false,
+      "generator": "xorshift32 13 17 5, upper 31 bits minus 2^30",
+      "seed_source": "rng = Random(20261216), int(rng.random() * 2**32) for stride1, stride8, alternating, block8, block64, block512 in order",
+      "edit": "At zero-based window i divisible by 5 after stride 1, set offset i mod 7 to i32 max for odd i else min, opposite if equal",
+      "sha256_encoding": "1025 records of start then current eight samples, little endian signed i32",
+      "sha256": {
+        "stride1": "1912dd060755db9470c5546f9a4764d3f6597fea01193fbbf88c79cd94761b05",
+        "stride8": "230c7c8e4a00a9e104e519544690d7cbc3df51933aca370ce68bc7e13b1f6021",
+        "alternating": "85731ff06f377e10b052cf50ea9722dcf88d102bb88cc3325940eed04759a26a",
+        "block8": "f9abf3e0f752467724e87735f908d7cb2fa4372907b5ae1b0830dd3a84390673",
+        "block64": "c43bc087c165268c29a8593e13e171cfd9197161faf31fc22132db5d1ead898f",
+        "block512": "d70f4dcb74032182d31076b3011b56b29eb7645e39d6376967515749dd046f29"
+      }
+    }
   },
   "monitor_source": {
     "scope": "Every successful approveText selects the pinned mask. Its six-node Raw expression infers to that mask's typed source. The emitted pair recompiles to the pinned single.",
