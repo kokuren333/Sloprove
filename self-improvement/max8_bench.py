@@ -25,6 +25,7 @@ class Pilot:
     fixed: tuple
     rules: tuple  # Prior rule first, then alternatives in tie-break order.
     held: tuple
+    disjoint_schedules: bool = False
 
 
 ORIGINAL = Pilot("causal-threshold-v1", FIXED, THRESHOLDS, HELD)
@@ -32,13 +33,54 @@ ORIGINAL = Pilot("causal-threshold-v1", FIXED, THRESHOLDS, HELD)
 CACHED = Pilot("causal-cache-v2", ALL_FIXED,
                (2, BEFORE, *THRESHOLDS[2:], *CACHE_RULES),
                tuple((name, seed + 10, runs) for name, seed, runs in HELD))
+# Preserve the cache search and total stride mix. Change only the six test rows.
+HOLDOUT = Pilot("causal-cache-holdout-v1", CACHED.fixed, CACHED.rules, (
+    ("adjacentHeavy", 41, ((1, 3), (8, 1))),
+    ("gapHeavy", 42, ((1, 1), (8, 3))),
+    ("bursts", 43, ((1, 1), (8, 7), (1, 2), (8, 1), (1, 13), (8, 8))),
+    ("gapBursts", 44, ((8, 2), (1, 11), (8, 12), (1, 1), (8, 2), (1, 4))),
+    ("gapFirst32", 45, ((8, 32), (1, 32))),
+    ("gapFirst96And32", 46, ((8, 96), (1, 96), (8, 32), (1, 32))),
+), disjoint_schedules=True)
+
+
+def strides(runs, transitions):
+    pattern = tuple(stride for stride, count in runs for _ in range(count))
+    return islice(cycle(pattern), transitions)
+
+
+def schedule(runs):
+    """Expand whole cycles at a common horizon, even for the shorter training rows."""
+    if (not runs or any(type(s) is not int or s not in (1, 8) or type(n) is not int or n < 1
+                        for s, n in runs)
+            or HELD_STEPS % sum(n for _, n in runs)):
+        raise ValueError("invalid stride cycle")
+    return bytes(strides(runs, HELD_STEPS))
+
+
+def check_partition(held):
+    """Reject duplicates even when runs are split, repeated or cyclically shifted."""
+    prior = (*TRAIN, *ORIGINAL.held, *CACHED.held)
+    seeds = {seed for _, seed, _ in prior}
+    names = set()
+    schedules = {schedule(runs) for _, _, runs in prior}
+    if len(held) != len(CACHED.held):
+        raise ValueError("wrong holdout budget")
+    for name, seed, runs in held:
+        if name in names or type(seed) is not int or not 0 <= seed < 2**32 or seed in seeds:
+            raise ValueError("duplicate name or invalid holdout seed")
+        pattern = schedule(runs)
+        if any(pattern in previous + previous for previous in schedules):
+            raise ValueError("repeated stride schedule")
+        names.add(name)
+        seeds.add(seed)
+        schedules.add(pattern)
 
 
 def panel(descriptors, transitions):
     rows = {}
     for name, seed, runs in descriptors:
-        pattern = tuple(stride for stride, count in runs for _ in range(count))
-        starts = tuple(accumulate(islice(cycle(pattern), transitions), initial=0))
+        starts = tuple(accumulate(strides(runs, transitions), initial=0))
         xs = []
         state = seed
         for _ in range(starts[-1] + 8):
@@ -130,6 +172,8 @@ def economics(setup, after, baseline):
 
 
 def experiment(pilot=ORIGINAL):
+    if pilot.disjoint_schedules:
+        check_partition(pilot.held)
     frozen, training = synthesize(pilot)
     variants = {p: p for p in pilot.fixed}
     variants.update(before=pilot.rules[0], after=frozen)
@@ -170,7 +214,7 @@ def report(pilot=ORIGINAL):
             raise RuntimeError("fixture mismatch")
         outputs[str(policy)] = run.outputs
     metrics = experiment(pilot)
-    return {
+    result = {
         "schema": "sloprove-bench-v1", "workload": "max8-v1",
         "variant": pilot.variant, "status": "fixture",
         "correct": not metrics["held_out"]["runs"]["after"]["rejected"],
@@ -182,9 +226,20 @@ def report(pilot=ORIGINAL):
                    "held_out": pilot.held, "held_out_steps": HELD_STEPS},
         "fixture_outputs": outputs, "metrics": metrics,
     }
+    if pilot.disjoint_schedules:
+        result["inputs"]["partition"] = {
+            "group": "repeated strides up to cyclic rotation",
+            "excluded_prior_panels": {p.variant: p.held for p in (ORIGINAL, CACHED)},
+        }
+    return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--cache", action="store_true", help="run the expanded cache search")
-    print(json.dumps(report(CACHED if parser.parse_args().cache else ORIGINAL), sort_keys=True))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--cache", dest="pilot", action="store_const", const=CACHED,
+                       help="run the expanded cache search")
+    modes.add_argument("--holdout", dest="pilot", action="store_const", const=HOLDOUT,
+                       help="replay the cache search on disjoint stride schedules")
+    parser.set_defaults(pilot=ORIGINAL)
+    print(json.dumps(report(parser.parse_args().pilot), sort_keys=True))

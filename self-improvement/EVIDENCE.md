@@ -1,4 +1,82 @@
-# Measure cached max8 reuse and selector break even against fixed scan
+# Evaluate the frozen Max8 selector on disjoint stride schedules
+
+2026-12-16. **Retain fixed scan.** On six new schedules the frozen cache
+rule saved 7,993 modeled events over the prior deque rule and lost 17,202
+to scan. The experiment cost 1,850,797 against 270,684 for one checked
+scan panel. All 13 policies returned `[8,8,5,9,8]` on public max8-v1.
+That fixture stays outside training and evaluation.
+
+Reviewed the supplied preliminary comparison and published lane reports.
+Reproduced the old training overlap on stride 1, stride 8 and alternating.
+Independently checked both primary sources before editing.
+
+- [scikit-learn 1.10.0 GroupKFold.split](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.GroupKFold.html)
+  tests each group once across folds. Both rows of group 2 stay together
+  in its two-fold example. Group by the repeated stride sequence across
+  seeds. A seed-only split would admit all three overlaps again.
+- [rsample 1.3.2 group_initial_split](https://rsample.tidymodels.org/reference/initial_split.html)
+  keeps a group on one side of a single partition. Its separate
+  `initial_time_split` takes a training prefix, which could split a
+  recurring schedule. Use one predetermined partition with no fold
+  averaging or per-trace tuning. Neither API checks causality or costs.
+
+## Replay the schedule holdout
+
+```sh
+python3 -B self-improvement/max8_bench.py --holdout
+```
+
+The [launcher](max8_bench.py) needs standard Python 3.10+ and prints one
+`sloprove-bench-v1` JSON object, variant `causal-cache-holdout-v1`, status
+`fixture`. Built-in rows only, 8–8,200 signed i32 samples and 1–1,025
+valid zero-based starts per row. Each cycle divides 1,024 transitions.
+Compare expanded cycles at that horizon, including all rotations, against
+training, both previous panels and earlier rows in this panel. The six
+new schedules have zero overlap. The JSON records all run lengths and seeds.
+
+Keep the cache pilot's five training traces, ten rules in the same order,
+unit event weights and switching charges. Freeze cache k=2 before generating
+samples from seeds 41–46. Each row starts cold. Only the observed stride
+history drives the selector. Both evaluation panels have 3,072 steps of
+each stride. Switches rose from 147 to 813, including 405 returns to scan
+in the new panel. Sample values also changed, so this comparison cannot
+isolate the effect of schedule alone.
+
+| Trace | Scan | Deque | Cache | Before | After | After regret | Switches after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| adjacentHeavy | 41530 | 43009 | 38314 | 51078 | 46634 | 8320 | 512 |
+| gapHeavy | 48698 | 66009 | 52309 | 53823 | 53823 | 5125 | 0 |
+| bursts | 45114 | 54479 | 45192 | 48973 | 47669 | 2555 | 128 |
+| gapBursts | 45114 | 54493 | 45238 | 48963 | 47577 | 2463 | 127 |
+| gapFirst32 | 45114 | 54513 | 45220 | 46689 | 46137 | 1023 | 31 |
+| gapFirst96And32 | 45114 | 54527 | 45333 | 46353 | 46046 | 932 | 15 |
+| Whole panel | 270684 | 327030 | 271606 | 295879 | 287886 | 17202 | 813 |
+
+Regret uses the best fixed policy at each stated scope. Cache won only
+on adjacentHeavy. Training cost 397,712 including 20 generation and
+ranking events. The four controls added 1,165,199 and the proposal
+287,886. Checking accounted for 842,020 across all phases. With setup
+paid once, strict gain over the prior selector needs 196 identical
+panels. There is no break-even against scan. Input generation, partition
+checks, report formatting and diagnostic tests are outside the model.
+
+On Python 3.14.4 both earlier launcher reports stayed byte-identical.
+The [smoke hook](max8_checks.py) passed with
+`python3 -B -c 'import max8_checks; max8_checks.smoke()'` from
+`self-improvement/`. Ten malformed partitions were refused before search,
+including renamed, reseeded and rotated duplicates. All five evaluated
+policies matched every ordered maximum. A separate bad final value on
+bursts forced one checked scan retry, added 17,431 events and published
+6,150 checked values overall. The proposal was rejected.
+
+Synthetic host replay only. No program, game, target transfer, timing,
+L3 input or Lean certification of this selector. Supervisor verification
+remains external. **Runtime handoff.** Replay adjacentHeavy and gapHeavy
+from the JSON descriptors against fixed scan on RV64. Check ordered
+maxima independently and report guest switch and invalidation costs
+separately from these modeled events. No sibling implementation imported.
+
+## Earlier cached max8 reuse and selector break even against fixed scan
 
 2026-12-16. **Retain fixed scan.** All 13 policies returned `[8,8,5,9,8]`
 on public max8-v1. On 6,150 fresh synthetic windows, fixed cache lost by

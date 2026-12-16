@@ -1,5 +1,6 @@
 """Regression checks for the host-only selector experiment."""
-from itertools import product
+from dataclasses import replace
+from itertools import pairwise, product
 import json
 from unittest.mock import patch
 
@@ -205,6 +206,95 @@ def cache_experiment():
           "modeled events", m["end_to_end"], m["decision"])
 
 
+def holdout_partition():
+    pilot = bench.HOLDOUT
+    first, *rest = pilot.held
+    # The first case reuses training with a fresh name and seed. Also
+    # try a split run, a rotation from the old panel and a within-panel copy.
+    bad_rows = (
+        ("new", 50, bench.TRAIN[3][2]),
+        ("split", 50, ((1, 2), (1, 2), (8, 4)) * 2),
+        ("rotated", 50, ((8, 64), (1, 64))),
+        ("copy", 50, rest[0][2]),
+        (first[0], 11, first[2]),
+        (first[0], 31, first[2]),
+        (first[0], rest[0][1], first[2]),
+        (rest[0][0], first[1], first[2]),
+        ("incomplete", 50, ((1, 2), (8, 1))),
+    )
+    bad_panels = [tuple(rest)] + [(row, *rest) for row in bad_rows]
+    with patch.object(bench, "synthesize", side_effect=RuntimeError("trained on invalid split")):
+        for held in bad_panels:
+            try:
+                bench.experiment(replace(pilot, held=held))
+            except ValueError:
+                continue
+            raise RuntimeError("invalid max8 partition accepted")
+
+
+def holdout_experiment():
+    pilot = bench.HOLDOUT
+    report = json.loads(json.dumps(bench.report(pilot)))
+    m = report["metrics"]
+    runs = m["held_out"]["runs"]
+    require(report["correct"] and report["status"] == "fixture" and
+            report["variant"] == "causal-cache-holdout-v1" and
+            len(report["inputs"]["partition"]["excluded_prior_panels"]) == 2 and
+            (runs["after"]["policy"], m["training"]) == bench.synthesize(bench.CACHED)
+            and runs["before"]["policy"] == 2 and runs["after"]["policy"] == "cache-2",
+            "holdout changed training or frozen rules")
+    rows = bench.panel(pilot.held, bench.HELD_STEPS)
+    prior = bench.panel((*bench.TRAIN, *bench.CACHED.held), bench.HELD_STEPS)
+    schedules = {starts for _, starts in rows.values()}
+    require(len(schedules) == 6 and schedules.isdisjoint(starts for _, starts in prior.values())
+            and sum(b - a == 1 for starts in schedules for a, b in pairwise(starts)) == 3072,
+            "holdout overlap or stride mix")
+    for name, (xs, starts) in rows.items():
+        expected = tuple(max(xs[i:i+8]) for i in starts)
+        best = min(runs[p]["traces"][name]["cost"] for p in pilot.fixed)
+        for run in runs.values():
+            result = max8.checked(xs, starts, run["policy"])
+            trace = run["traces"][name]
+            switches = sum(a != b for a, b in pairwise(result.decisions))
+            require(not result.rolled_back and result.outputs == expected and
+                    trace["cost"] == result.cost and trace["regret"] == result.cost - best
+                    and trace["switches"] == switches, "holdout ordered replay or regret")
+    require([runs[p]["cost"] for p in (*pilot.fixed, "before", "after")] ==
+            [270684, 327030, 271606, 295879, 287886] and
+            m["held_out"]["best_fixed"] == "scan" and runs["after"]["regret"] == 17202
+            and runs["after"]["events"]["switch"] == 813
+            and runs["after"]["events"]["fallback"] == runs["after"]["events"]["invalidate"] == 405,
+            "holdout costs or switching")
+    require(m["checking_included"] == 842020 and m["held_out_control_cost"] == 1165199
+            and m["end_to_end"] == 1850797 and m["vs_before"]["panels_to_strict_gain"] == 196
+            and m["vs_best_fixed"]["panels_to_strict_gain"] is None
+            and m["decision"] == "reject cost" and m["retained"] == "scan", "holdout economics")
+
+    # A single bad final value must charge a complete retry of exactly one row.
+    original = max8._attempt
+    faulty = rows["bursts"]
+
+    def corrupt(xs, starts, policy, events):
+        values, decisions = original(xs, starts, policy, events)
+        if policy == "cache-2" and (xs, starts) == faulty:
+            values = (*values[:-1], values[-1] ^ 1)
+        return values, decisions
+
+    with patch.object(max8, "_attempt", corrupt):
+        rejected = bench.report(pilot)
+    bad = rejected["metrics"]
+    after = bad["held_out"]["runs"]["after"]
+    events = after["events"]
+    require(not rejected["correct"] and after["rejected"] == ["bursts"]
+            and bad["decision"] == "reject mismatch" and bad["retained"] == "scan"
+            and bad["vs_best_fixed"] is None and bad["vs_before"] is None
+            and bad["end_to_end"] - m["end_to_end"] == 17431 and events["rollback"] == 1
+            and events["switch"] == 814 and events["publish"] == 6150 and events["check"] == 7182,
+            "holdout retry or publication")
+    print("max8 holdout", len(rows), "disjoint schedules, regret", runs["after"]["regret"],
+          "modeled events", m["end_to_end"], m["decision"])
+
+
 def smoke():
     check_rows()
     recovery()
@@ -236,3 +326,5 @@ def smoke():
           "best fixed scan", runs["scan"]["cost"], m["decision"])
     cache_rows()
     cache_experiment()
+    holdout_partition()
+    holdout_experiment()
