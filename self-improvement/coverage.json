@@ -1,8 +1,39 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Separate Max8 selector costs from maximum expiration with paired traces",
+  "milestone": "Elide bounded zero data in Watris under an explicit fresh memory contract",
   "date": "2026-12-16",
+  "wasm": {
+    "command": "python3 -B self-improvement/wasm_checks.py",
+    "schema": "sloprove-wasm-v1",
+    "pass": "elide-zero-active-v1",
+    "comparison_pass": "fold-i32-compare-eqz-v1",
+    "lean_proof": false,
+    "limits": {
+      "input_bytes": 1048576, "sections": 256, "imports": 256, "segments": 256,
+      "memory32_minimum_pages": [1, 16], "validation_seconds_each": 5,
+      "fresh_zero_default": false, "replay_seconds": 10, "ticks": 120,
+      "fib_inputs": [0, 20], "code_bodies": 256, "local_groups": 256,
+      "instructions_per_body": 65536
+    },
+    "trace": {"snapshots": 122, "calls": 5360, "changes": 72, "dirtyMismatch": true, "fibChecks": 63},
+    "folded": {
+      "original": [2984, "e0bda53ab8180e948192fbe66b4b7c70a526ea02a52f5b37c639039e5c2c85a2"],
+      "pilot": [2705, "ab1c6105ac3c15aea9a7fdcf1708cab6c5ff4c90e8242f2492a2745de1f43165"],
+      "fib2-Oz": [163, "531181cc3954a44d8ff19b31311f001ce59de7623d7a91e6cd28fc71a0c01533"]
+    },
+    "watris_revision": "a79314df03c7c859239f81a3958152c09c3aeaf9",
+    "llvm_test_suite_revision": "991f4160d4d6019d00064127d0a50ef905cc057e",
+    "fixtures": {
+      "original": [2987, "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2"],
+      "pilot": [2708, "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74"],
+      "normal": [2980, "f663079d958225b7aa4dac92302df177cb700d66b3a294aeb9c1940a28186ea0"],
+      "binaryen": [2699, "0aa0223b66c5e3f59e14c1bdad6e1457f95690aa7acd549d7eaff3e5dcae9d03"],
+      "fib2-O2": [184, "e757de609b9a6af88d3a4d4b6b0a6cf32c4f099dd3862773669a300d77d30337"],
+      "fib2-Oz": [164, "bff9238b1d2fc15b0b8adc89f7979da6acf787744af8be872e456beb6afded5a"],
+      "fib2-binaryen": [176, "a2c88ec78ebdcb36f0fc327a46bd5b60994b0dcabc9906ce23ecbc55085a0897"]
+    }
+  },
   "max8": {
     "command": "python3 -B self-improvement/max8_bench.py",
     "schema": "sloprove-bench-v1",

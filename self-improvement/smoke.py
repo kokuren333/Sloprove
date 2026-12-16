@@ -12,6 +12,7 @@ from time import perf_counter_ns
 
 import max8_checks
 import rolling
+import wasm_checks
 from build import (BLOCKS, LANE, REPEATED, ROOT, SNAPSHOT, Trial, boot, check,
                    hit_masks, image, prove, replay_model, verify)
 from plan import MAX_I64, MIN_I64, SOURCE, bounded_source, envelope, parse, stream, synthesize
@@ -347,6 +348,7 @@ def window_comparison(tmp):
 
 def run(tmp, xs, proposal, source):
     overall = perf_counter_ns()
+    wasm_checks.smoke()
     max8_checks.smoke()
     controls()
     pinned(tmp)

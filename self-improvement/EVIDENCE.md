@@ -1,4 +1,146 @@
-# Separate Max8 selector costs from maximum expiration with paired traces
+# Elide bounded zero data in Watris under an explicit fresh memory contract
+
+2026-12-16 · Reviewed the preliminary comparison, fixture notes and
+published sibling handoffs. Independently checked these primary sources.
+
+- [WebAssembly Core, 9 October 2026, binary modules](https://www.w3.org/TR/2026/CRD-wasm-core-2-20261009/#binary-module)
+  requires a matching data count when code contains a data index. Require
+  valid input and decline section 12 altogether. This excludes indexed
+  code without guessing where an instruction starts in arbitrary bytes.
+- [Binaryen MemoryPacking, main, lines 180–277](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/MemoryPacking.cpp)
+  checks imported memory via `zeroFilledMemory`. Its overlap analysis
+  considers writes observable after a later trap, using declared minimum
+  pages to establish bounds. Adopt that bound for every segment and
+  reject every earlier intersection with the removed range. Do not infer
+  fresh memory from successful validation. This source describes main.
+  The byte comparison below uses local Binaryen 119.
+
+**Watris lost by nine bytes to assumption-matched Binaryen.** The
+[optimizer](wasm_opt.py) removed the final segment, index 2 of 3, at
+offset 6800. Its 272 zeros and seven header bytes cost 279 bytes, 9.34%
+of the original. The 75-byte trailing target_features section survived.
+The result matched the pinned pilot byte for byte, SHA-256
+`b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74`.
+
+| Watris input or transform | Bytes | Gain over original | Fresh zero required |
+|---|---:|---:|---|
+| Original or default fallback | 2987 | 0 | No |
+| Compare fold only | 2984 | 3 | No |
+| Binaryen -Oz --strip-producers | 2980 | 7 | No |
+| Elide zero active | 2708 | 279 | Yes |
+| Compare fold on pilot | 2705 | 282 | Yes, inherited |
+| Binaryen with --zero-filled-memory | 2699 | 288 | Yes |
+
+## Run and contract
+
+From the repository root with the fixture environment variable set,
+Python 3.14.4 and Node 26.13.1 on PATH, these previews and checks passed.
+
+```sh
+python3 -B self-improvement/wasm_opt.py "$SLOPROVE_WASM_FIXTURES/original.wasm" --fresh-zero
+python3 -B self-improvement/wasm_opt.py "$SLOPROVE_WASM_FIXTURES/fib2-Oz.wasm" --fold-comparisons
+python3 -B self-improvement/wasm_checks.py
+```
+
+Add `-o result.wasm` to create a new file, including an unchanged copy on
+fallback. Inspect `changed` and `checks` in the single `sloprove-wasm-v1`
+JSON report. With neither switch the default pass returns the original.
+Oversized files and file errors exit 2. Unsupported or invalid bytes can
+pass through unchanged. Only changed outputs have two successful Node
+`WebAssembly.validate` checks, one per module, five seconds each.
+
+`elide-zero-active-v1` requires the caller to assert exclusive, zeroed
+memory immediately before segment writes. The tool cannot inspect the
+future host. Require one unshared memory32 with 1–16 minimum pages,
+only function or memory imports and constant i32 offsets into memory 0.
+Only the nonempty final active segment can go. Keep earlier segments
+verbatim and in order. Recompute the SHA-bound plan before application,
+reparse the edit and compare every byte of both minimum memory images.
+All writes fit there, so additional host pages remain untouched. The
+remaining initialization and start code stay intact. Reject a stale plan.
+
+Both passes take Wasm v1 up to 1 MiB and 256 sections. Preserve producers
+and target_features byte for byte and decline other custom sections,
+including names and relocations. Limits on decoded vectors are 256
+imports, segments, function bodies or local groups per body as applicable.
+No size gain, unsupported syntax or failed check keeps the input.
+
+## Independent comparison fold
+
+- [Core integer semantics](https://webassembly.github.io/spec/core/exec/numerics.html#op-ieqz)
+  give comparison results 0 or 1. Testing that result for zero complements
+  the relation. Check truth values on less, equal and greater separately
+  for signed and unsigned order. Floating-point ordering would need NaNs.
+- [Binaryen OptimizeInstructions, main, lines 1121–1124 and 5665–5686](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/OptimizeInstructions.cpp)
+  inverts a relational child of EqZInt32 in its expression tree.
+  [LLVM instruction definitions, lines 69–79](https://raw.githubusercontent.com/llvm/llvm-project/main/llvm/lib/Target/WebAssembly/WebAssemblyInstrInteger.td)
+  assign 0x48/0x4e to signed lt/ge and 0x49/0x4f to unsigned.
+  Use a closed decoder and adjacent instructions. Raw byte matching
+  would corrupt the immediate in `41 48 45`.
+
+`fold-i32-compare-eqz-v1` needs no memory assumption. It checks decoded
+comparison truth tables and exact surrounding tokens after rewriting.
+Accept at most 65,536 instructions per body, integer locals, simple
+block types, direct calls and a subset of control, variable, memory and
+numeric operations. Unsupported opcodes anywhere decline the whole pass.
+The three Watris folds leave a four-byte loss to ordinary Binaryen.
+Neither Binaryen Watris artifact had another eligible pair.
+
+On [LLVM Shootout fib2](https://github.com/llvm/llvm-test-suite/blob/991f4160d4d6019d00064127d0a50ef905cc057e/SingleSource/Benchmarks/Shootout/fib2.c)
+the O2 input and its Binaryen result stayed at 184 and 176 bytes.
+Clang Oz shrank from 164 to **163** by replacing unsigned lt then eqz
+with unsigned ge. Running Binaryen on the same Oz input produced exactly
+the same SHA-256. No toolchain win. Only the exported fib kernel was used.
+
+## Reproduction and checks
+
+[Coverage](coverage.json) records fixture and folded module sizes and
+SHA-256 values, limits and replay totals. All 13 entries passed
+`sha256sum -c SHA256SUMS` in the supplied directory. Source build
+provenance from the fixture notes follows. No upstream rebuild here.
+The notes specify Clang 20 for Watris. Local default Clang reports 23.1.1
+and wasm-ld reports 20.0.0. Use the pinned digests to identify inputs.
+
+- [Watris sources](https://github.com/aduros/wasm4/tree/a79314df03c7c859239f81a3958152c09c3aeaf9/examples/watris)
+  with their headers use `clang --target=wasm32 -ffreestanding -nostdlib -DNDEBUG -Oz -flto main.c utils.c -Wl,-zstack-size=1024,--no-entry,--import-memory,--initial-memory=65536,--max-memory=65536,--global-base=6560,--strip-all,--gc-sections,--lto-O3 -o original.wasm`.
+- LLVM fixture recipe uses `clang --target=wasm32 -ffreestanding -nostdlib --sysroot="$WASM_SYSROOT" -Oz fib2.c -Wl,--no-entry,--export=fib,--strip-all -o fib2-Oz.wasm`
+  with an Emscripten sysroot. Substitute O2 in both places for O2.
+- Reran `wasm-opt -Oz --strip-producers - -o -` on original bytes, then
+  added `--zero-filled-memory`. Ran `wasm-opt -Oz - -o -` on both LLVM
+  inputs. Binaryen 119 (version_119-69-g34906bfbc) reproduced all three
+  supplied comparator hashes. The fourth matched the folded Oz hash.
+
+[Smoke checks](wasm_checks.py) passed directly and through the Wasm
+hook in [smoke.py](smoke.py). With the fixture variable unset only the
+optional pinned checks skipped. Synthetic controls cover signed and
+overflowing LEBs, size boundary crossings, overlap, out-of-bounds writes,
+dynamic offsets, passive data, valid data.drop and missing data count,
+unsupported memory types, stale plans, invalid modules, metadata,
+unavailable validation and deterministic fallback. The mocked exclusive
+writer returned the preview bytes. All ten i32 relations passed and an
+injected signedness error failed the equivalence check.
+
+Only seven supplied, hash-checked modules ran, with a ten-second Node
+limit. The original, pilot and both Watris comparators matched all 65,536
+bytes after instantiation, start and every update, plus all 5,360 ordered
+import names and arguments per run. Of 120 ticks, 72 changed bytes in
+[6800, 7054), excluding the gamepad and its last-state byte. With byte
+6800 preset to 165 the original cleared it and the pilot retained 165.
+The three pinned fib modules matched the recurrence starting at 1,1 for
+inputs 0 through 20, 63 checks. Newly folded modules received validation
+and structural checks only. No execution of generated Wasm.
+
+The headless shim returns zero for disk calls and records drawing and
+sound calls. No rendering, audio, timing, deployment or general equivalence
+claim. No Lean proof of either pass, parser or CLI. Full verification stays
+with the supervisor. The published Product example uses a separate
+restricted proof model. **Research handoff.** Please prove that appending
+one in-bounds all-zero write disjoint from all prior writes on fresh
+memory preserves the complete byte vector and success result, then prove
+the signed and unsigned i32 comparison complements on the operand stack.
+No sibling implementation assumed.
+
+## Earlier Max8 selector costs and maximum expiration
 
 2026-12-16. **Retain fixed scan.** The prior 17,202-event loss breaks
 down into 14,645 modeled events over scan with increasing values, 4,064
