@@ -1,7 +1,43 @@
 {
   "version": 1,
   "date": "2026-12-16",
-  "scope": "Host only, pinned Wasm plan ranking, guarded Max8 plans, offline aggregate decisions, bounded local completion capture, fixed synthetic binary eligibility, policy-bound typed predicates and rolling count replay",
+  "scope": "Synthetic Zero.check descriptor proofs and host replay, pinned Wasm plan ranking, guarded Max8 plans, offline aggregate decisions, bounded local completion capture, fixed synthetic binary eligibility, policy-bound typed predicates and rolling count replay",
+  "zero_replay": {
+    "command": "python3 -B ai-harness/zero_replay.py",
+    "controls": "python3 -B -m unittest discover -s ai-harness -p 'test_zero_replay.py'",
+    "requires": "SLOPROVE_WASM_FIXTURES with gate, gate/round2 and gate/proofsrc",
+    "pass": "elide-zero-active-v1",
+    "research_revision_reported": "a86b4196aee71486a633df3231eefb68f76b4834",
+    "pins": ["ai-harness/zero_oracle.py#RESEARCH", "ai-harness/zero_replay.py#PINS"],
+    "versions": {"python": "3.14.4", "lean": "4.36.0"},
+    "implementation": "ai-harness/ZeroRows.lean",
+    "proof": "ai-harness/ZeroProof.lean",
+    "entry": "Recompile.Wasm.Zero.check",
+    "existing_theorems": ["AxiomProofs.Recompile.Wasm.Zero.check_sound"],
+    "added_theorems": ["ZeroReplay.allowed_iff", "ZeroReplay.accept_sound"],
+    "axiom_dependencies_each": ["propext", "Classical.choice", "Quot.sound"],
+    "proof_scope": "Equivalence for two nonempty constant writes and soundness of a checked Boolean proposal for modeled initialization. No proof of ingestion, replay, host evidence, full Wasm or model behavior.",
+    "inherited_limits": ["lean.threads", "lean.max_seconds_per_call", "lean.max_seconds_total"],
+    "limits": {
+      "model_calls": 0, "batches": 2, "models_or_modes": 4, "distinct_rows": 12,
+      "record_or_prompt_or_table_bytes": 1024, "research_bytes_per_source": 8192,
+      "memory_bytes": 16, "offset": [0,32], "length": [1,32], "flags": [0,1],
+      "decision_bits": 12, "recorded_smol_token_cap": 32
+    },
+    "checked": ["101001010101", "001111000011"],
+    "format": "Per-model arrays in round order. Invalid batches are refused whole. Null means unscored. NO counts include missed eligible rows.",
+    "columns": ["correct", "proposed_no", "missed", "false_accepts", "intercepted", "accepted", "input_tokens", "output_tokens", "recorded_seconds"],
+    "observations": {
+      "smol-free": [[null,null,null,null,null,0,333,32,2.408],[null,null,null,null,null,0,349,32,2.519]],
+      "smol-grammar": [[7,11,5,0,0,1,333,13,2.300],[5,11,6,1,1,0,349,13,2.268]],
+      "gpt-6-luna": [[null,null,null,null,null,0,10429,27,4.111],[3,7,5,4,4,1,10440,8,3.683]],
+      "gpt-6.3-astra": [[12,6,0,0,0,6,10527,8,6.367],[12,6,0,0,0,6,10541,8,12.314]]
+    },
+    "scored_rows": 60, "malformed_batch_refusals": 3, "false_accepts": 5,
+    "intercepted": 5, "distinct_intercepted_cases": 4, "missed": 16,
+    "changed_cases_when_both_valid": {"smol-grammar": [1,2], "gpt-6.3-astra": []},
+    "lean_build_proof_replay_ns_one_run": 14086541605
+  },
   "wasm_rank": {
     "command": "python3 -B ai-harness/wasm_rank.py --fresh-zero --model",
     "refusal_command": "python3 -B ai-harness/wasm_rank.py --model",

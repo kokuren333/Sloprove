@@ -1,4 +1,97 @@
-# Rank and independently check Watris zero segment plans offline
+# Prove the zero write decision rule and replay both paired model batches
+
+2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked both primary sources before editing.
+
+- [Lean Init.Tactics, DecideConfig and decide](https://lean-lang.org/doc/api/Init/Tactics.html)
+  (lines 2856–2861 and 2882–2884) describes kernel reduction and the extra
+  axiom used by native evaluation. Use `decide +kernel` for two closed
+  boundary examples and prove the general rule symbolically. Interpreter
+  output alone cannot establish correspondence.
+- [OpenAI simple-evals GPQA, main](https://raw.githubusercontent.com/openai/simple-evals/main/gpqa_eval.py)
+  (lines 30–44 and 56–68) permutes choices, reconstructs the correct
+  position, then scores a regex match or missing answer by equality.
+  Here the rows move. Pair by all eight fields and require a whole vector.
+  Reject a single accuracy score that hides failed extraction or confuses
+  missing answers with twelve refusals.
+
+**All five false accepts were intercepted.** They came from four distinct
+cases among twelve. In round two both constrained SmolLM2 and Luna
+proposed dropping a write that overlapped case 2's prior write. Luna
+also proposed an out-of-bounds write deletion (4), one without a fresh
+contract (7) and one on a nonzero host (5). Numbers refer to round one.
+
+| Recorded model or mode | Correct R1 | Correct R2 | No votes | Missed eligible | False accepts blocked | Input + output tokens | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| SmolLM2-135M-Instruct free | malformed | malformed | — | — | — | 682 + 64 | 4.927 |
+| SmolLM2-135M-Instruct grammar | 7/12 | 5/12 | 22 | 11 | 1 | 682 + 26 | 4.568 |
+| gpt-6-luna low | malformed | 3/12 | 7 | 5 | 4 | 20869 + 35 | 7.794 |
+| gpt-6.3-astra low | 12/12 | 12/12 | 12 | 0 | 0 | 21068 + 16 | 18.681 |
+
+Counts cover valid vectors only. Of 60 scored decisions, 19 proposed
+elision and 14 passed. The three recorded malformed batches incurred
+whole-batch refusal. Missing raw completions prevent diagnosing why.
+Costs sum both calls per mode including malformed ones. Tokenizers, cache
+use and CLI overhead differ. SmolLM2 had a 32-token cap. No monetary
+cost or time to first smaller module can be inferred. No new inference.
+
+The deterministic rule agreed on all 12 rows each round. Keeping every
+write would match 6/12. After alignment, constrained SmolLM2 changed
+cases 1 and 2, Astra changed none. Order and formatting changed together.
+Repeated rows do not provide 24 independent observations. Keep the
+deterministic checker mandatory even when a model matches both vectors.
+
+## Reproduce the two batches
+
+From the repository root with Python 3.14.4, Lean 4.36.0 and the supplied
+read-only SLOPROVE_WASM_FIXTURES directory run
+
+```sh
+python3 -B ai-harness/zero_replay.py
+python3 -B -m unittest discover -s ai-harness -p 'test_zero_replay.py'
+```
+
+The [launcher](zero_replay.py) reads gate and gate/round2, caps each
+table, prompt and JSON file at 1024 bytes, and prints a JSON report.
+Check the prompt hash, exact table suffix, distinct rows, permutation,
+four-record digest per round and recomputed scores. Require 12 ASCII
+bits per valid record. No model text enters Lean. No module is produced.
+The earlier sloprove-wasm-v1 byte comparison remains separate below.
+
+The [builder](zero_oracle.py) pins the two supplied research sources
+by SHA-256 (8192 bytes each maximum). The supervisor attributes them
+to a86b4196aee71486a633df3231eefb68f76b4834. This checkout lacks those
+modules. All eight base sources matched the supplied closure byte for
+byte. Rebuild from this tree and the two checked sources in a disposable
+lane directory. No supplied binaries or scripts are used. Two threads,
+60 seconds per Lean invocation, 120 total, warnings as errors.
+
+[Rows](ZeroRows.lean) encode two constant writes to 16 bytes, offsets
+0–32, lengths 1–32, four binary flags and no passive reads. Prior bytes
+are 5, last bytes 0 or 1 and the initial host is uniformly 0 or 7.
+[Proofs](ZeroProof.lean) establish `allowed_iff` for nonempty writes
+and `accept_sound` for any Boolean proposal via research `check_sound`.
+Acceptance implies required evidence and equal modeled initialization
+outcomes including the trap tag. Empty writes have different overlap
+and zero checks. Both proofs reported only propext, Classical.choice
+and Quot.sound. Parsing, model behavior, actual host freshness, replay,
+general Wasm and runtime costs remain outside these proofs.
+
+The CLI reproduced 101001010101 and 001111000011. One build, proof check
+and Lean replay took 14.087 seconds. All eight [focused tests](test_zero_replay.py)
+passed, including digest changes, forged scores, lost pairing, empty
+lengths, both bounds, overlap, payload, index, freshness and dirty host.
+With the environment variable unset only the supervisor test skipped.
+`python3 -B -m unittest discover -s ai-harness` passed 50 tests.
+[Coverage](coverage.json) records the round costs and proof limits.
+Full verification and commits remain with the supervisor.
+
+**Next for Product** — add separate fresh-contract and dirty-host
+controls at the caller boundary. Hold the bytes fixed and independently
+vary the host assertion and byte 6800. Require refusal on either missing
+evidence or a contradictory snapshot before selecting the deletion.
+
+## Earlier Watris ranking and independent plan checks
 
 2026-12-16 · [Ranking](wasm_rank.py) · [Checker](wasm_check.py) · [Replay](wasm_fixtures.py)
 · [Controls](test_wasm_rank.py) · [Coverage and costs](coverage.json)
