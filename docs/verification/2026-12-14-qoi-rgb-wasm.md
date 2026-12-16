@@ -17,7 +17,7 @@ Date: 2026-12-14. This is a manual proof-of-concept for specialization from an i
 | Guarded | 1417 | 806 |
 | Specialized | 1226 | 751 |
 
-The specialized Wasm was 13.7% smaller than generic and 13.5% smaller than guarded. All three produced byte-identical output on 271 deterministic RGB fixtures; a separately implemented decoder reproduced the original input. The generic build also accepted and round-tripped varied-alpha RGBA; both RGB-only builds rejected RGBA by design. There were 37 invalid-argument checks. The builds do **not** have the same admission domain: byte-for-byte comparison is on the common RGB domain.
+The specialized Wasm was 13.7% smaller than generic and 13.5% smaller than guarded. All three produced byte-identical output on 271 deterministic RGB fixtures; a separately implemented decoder reproduced the original input. The generic build also accepted and round-tripped varied-alpha RGBA; both RGB-only builds rejected RGBA by design. The 37 rejection checks include the two RGB-only rejections of otherwise valid RGBA input. The builds do **not** have the same admission domain: byte-for-byte comparison is on the common RGB domain.
 
 Five synthetic 512 × 512 RGB images were timed in two processes. Each run used 25 warm-up calls per workload and build, then 18 paired rounds of 15 calls each, with all six build orders used equally. Figures are the range of median paired generic/specialized time ratios across the two runs. Initialization and host copies are excluded.
 
