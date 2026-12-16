@@ -48,6 +48,19 @@ def assembly(tree):
     return asm_source(ops), ops, depth
 
 
+def sse2_assembly():
+    # xmm0 holds the running maxima. Swap neighbours, then 64-bit halves.
+    ops = ["movdqu xmm0,XMMWORD PTR [rdi]", "movdqu xmm1,XMMWORD PTR [rdi+0x10]"]
+    for shuffle in (None, 0xb1, 0x4e):
+        if shuffle is not None:
+            ops.append(f"pshufd xmm1,xmm0,{shuffle:#x}")
+        # mask = signed(a > b), result = (a & mask) | (~mask & b).
+        ops.extend(["movdqa xmm2,xmm0", "pcmpgtd xmm2,xmm1", "pand xmm0,xmm2",
+                    "pandn xmm2,xmm1", "por xmm0,xmm2"])
+    ops.extend(["movd eax,xmm0", "ret"])
+    return asm_source(ops), ops, 3
+
+
 def asm_source(ops):
     source = [".intel_syntax noprefix", ".text", ".globl max8", ".type max8,@function",
               "max8:", *ops, ".size max8,.-max8", '.section .note.GNU-stack,"",@progbits']
@@ -92,11 +105,11 @@ def load_checked(path, code, pointers):
     return fn
 
 
-def instrumented(compiler, tmp, chunks, ops, tree, windows, expected, limits):
+def instrumented(compiler, tmp, chunks, ops, tree, windows, expected, limits, sse2):
     if not max8_trace.supported(chunks, ops, limits):
         return max8_trace.skipped(limits, "unsupported instruction shape or size")
     start = perf_counter_ns()
-    plan = max8_trace.plan(chunks, ops, tree is not None)
+    plan = max8_trace.plan(chunks, ops, tree is not None, sse2)
     source = asm_source(max8_trace.render(plan))
     path = Path(tmp, "trace.so")
     tool([compiler, *FLAGS, "-x", "assembler", "-", "-o", str(path)], tmp, source)
@@ -106,7 +119,7 @@ def instrumented(compiler, tmp, chunks, ops, tree, windows, expected, limits):
     if len(code) > limits["max_symbol_bytes"]:
         raise ValueError("instrumented symbol too large")
     fn = load_checked(path, code, 2)
-    trace = max8_trace.replay(fn, chunks, ops, tree, windows, expected, limits)
+    trace = max8_trace.replay(fn, chunks, ops, tree, windows, expected, limits, sse2)
     trace["metrics"].update(instrumented_code_bytes=len(code),
                             trace_build_replay_wall_ns=perf_counter_ns() - start)
     return trace
@@ -131,7 +144,7 @@ def native(variant, tree, windows, expected, timed, trace_limits=None, kernels=N
         if tree is None:
             source, language = BASELINE, "c"
         else:
-            source, intended, depth = assembly(tree)
+            source, intended, depth = sse2_assembly() if variant == "sse2" else assembly(tree)
             language = "assembler"
         tool([compiler, *FLAGS, "-x", language, "-", "-o", str(path)], tmp, source)
         elapsed = perf_counter_ns() - start
@@ -144,7 +157,8 @@ def native(variant, tree, windows, expected, timed, trace_limits=None, kernels=N
         if results != expected:
             raise ValueError("native replay mismatch")
         if trace_limits:
-            trace = instrumented(compiler, tmp, chunks, ops, tree, windows, expected, trace_limits)
+            trace = instrumented(compiler, tmp, chunks, ops, tree, windows, expected, trace_limits,
+                                 variant == "sse2")
 
     metrics = dict(code_bytes=len(code), derived_instructions=None)
     if ops[-1] == "ret" and all(op.split()[0] in STRAIGHT for op in ops[:-1]):
@@ -153,6 +167,8 @@ def native(variant, tree, windows, expected, timed, trace_limits=None, kernels=N
         metrics["compile_link_wall_ns"] = elapsed
     if tree is not None:
         metrics.update(comparisons=7, comparison_depth=depth)
+    if variant == "sse2":
+        metrics.update(vector_comparisons=3, lane_comparisons=12)
     row = dict(status="fixture", correct=True, metrics=metrics, results=results,
                compiler=compiler, version=version, objdump=binutils, flags=FLAGS,
                language=language, source=source, instructions=ops, code_hex=code.hex())

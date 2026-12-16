@@ -7,6 +7,17 @@
     "starts": [0,1,3,11,12]
   },
   "expected": [8,8,5,9,8],
+  "sse2": {
+    "option": "--sse2",
+    "tree": [[[0,4],[1,5]],[[2,6],[3,7]]],
+    "stages": 3,
+    "lanes": 4,
+    "proof": {
+      "theorem": "Max8.sse2_exact",
+      "scope": "The lane zero dependency tree of fresh encoded AxiomVM calls equals the Int.max left fold.",
+      "outside": ["input validation", "window extraction", "serialization to JSON", "SSE2 masks and shuffles", "x86-64 lowering and execution", "instrumentation", "costs"]
+    }
+  },
   "bench": {
     "method": "max8-native-panel-v1",
     "stream_length": 8200,

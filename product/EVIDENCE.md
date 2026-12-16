@@ -1,4 +1,84 @@
-# Measure native Max8 batches and break even against fixed compilers
+# Add and trace an optional signed SSE2 Max8 reduction
+
+2026-12-16 · [Replay and limits](MAX8.md#optional-signed-sse2-replay)
+· [Contract](max8.json) · [Proof](Max8Proof.lean)
+
+**Shared L0 result.** All five variants returned **[8,8,5,9,8]** at
+[0,1,3,11,12] on public max8-v1. All ordered outputs matched on the
+six frozen profiles. Clang ran fastest in both timing runs. SSE2 took
+3.632 / 3.802 ms longer per round and both break-even projections were
+null. GCC had the lowest standalone total in both runs. Keep SSE2
+opt-in and the four default comparison rows unchanged.
+
+Reviewed the preliminary SSE2 comparison, [local research](../spec/RecompileResearch.md)
+and published handoffs. Independently checked both sources before editing.
+
+- [Clang emmintrin.h](https://clang.llvm.org/doxygen/emmintrin_8h.html)
+  specifies four signed comparisons with zero or all-one masks for
+  `_mm_cmpgt_epi32`. `_mm_andnot_si128` complements the first operand.
+  Keep the mask as the destination of PANDN. The low two bits of
+  `_mm_shuffle_epi32` choose lane zero. Use 0xb1 then 0x4e and inspect
+  all lanes because the API cannot validate our register assignments.
+- [GCC 15.1 §3.20.54](https://gcc.gnu.org/onlinedocs/gcc-15.1.0/gcc/x86-Options.html)
+  includes SSE2 in `-march=x86-64` and distinguishes ISA selection from
+  tuning. This sets a common target, with no prediction of instruction
+  choice or speed. Reject SSE4.1 PMAXSD and host-specific tuning here.
+
+### Five-way comparison
+
+Linux x86-64 SysV, Xeon E5-2683 v4, Python 3.14.4, Lean 4.36.0,
+GNU objdump 2.46, GCC 15.2.0 for assembly, caller and GCC C, Clang
+23.1.1 for Clang C. Same [flags](max8_native.py), public 8,200-value
+stream and six start sequences as the previous timing replay.
+`python3 -B product/max8.py --compare --sse2 --bench` ran twice.
+Times are **A / B in wall milliseconds**. Compile and link is part
+of setup. Execution is the median of nine rounds of 4,096 × 6,150
+calls after warmup. Total adds setup to that median.
+
+| Variant | Function bytes | Instructions per call | Compile and link | Setup | Execution | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reference | 59 | 23 | 13.184 / 13.652 | 10270.968 / 10234.142 | 79.304 / 82.958 | 10350.273 / 10317.100 |
+| Balanced | 59 | 23 | 12.985 / 12.275 | 10268.705 / 10232.827 | 79.143 / 82.690 | 10347.847 / 10315.517 |
+| GCC | 121 | 33 | 35.342 / 38.232 | 152.433 / 134.701 | 99.312 / 103.566 | 251.745 / 238.267 |
+| Clang | 73 | 19 | 51.811 / 72.454 | 184.339 / 191.273 | 72.479 / 75.571 | 256.817 / 266.845 |
+| SSE2 | 84 | 21 | 13.332 / 13.438 | 10268.745 / 10232.990 | 76.111 / 79.374 | 10344.856 / 10312.363 |
+
+Shared Lean build, proof checking and five-window VM replay took
+10138.576 / 10122.657 ms, charged fully to each standalone Sloprove
+tree. Caller and panel setup took 105.252 / 83.845 ms. Whole experiments
+including validation and losing variants took 16688.918 / 16952.665 ms.
+The new `comparisons.existing` includes balanced among fixed alternatives.
+
+`python3 -B product/max8.py --compare --sse2 --trace` observed 105
+original SSE2 instructions on five calls. Its separate trace build and
+replay took 15.653 ms. A separate native replay of each profile through
+`max8_bench.panel`, `max8_native.native` with tracing and
+`smoke.check_max8_trace` observed 141450, 141450, 202950, 116850 and
+129150 original instructions respectively over 6,150 calls per variant.
+The SSE2 copy logged 73,800 lane values. Counts exclude probes and
+caller. The timings above use uninstrumented functions.
+
+`python3 -B product/smoke.py` exited 0 with ten passing groups after
+three stream descriptor warnings. The 1,025-window trace included all
+256 assignments of i32 endpoints, every single winning lane, cross-half
+ties and all-negative windows. Invalid starts after valid ones produced
+no rows. A substituted tree failed replay. Replacing shuffle 0xb1 by
+0xe4 preserved the first answer 8 but failed the intermediate lane check.
+`python3 -B product/max8.py --sse2` also passed with three untimed rows.
+
+`Max8.sse2_exact` proves the permuted tree of encoded VM nodes equals
+the integer reference. Native mask selection, shuffle execution, CLI,
+trace and timing remain empirical. No winner index, holdout, program or
+game score, p99, RAM or deployment result. Full gate and independent
+supervisor review remain pending.
+
+**Handoff.** Published Runtime evidence tracks rightmost winners across
+edits. L1 should keep its index check separate when comparing value-only
+results on these starts. Research should prove signed 32-bit mask
+selection and the two packed permutations against this lane-zero tree
+before any native adoption. No sibling implementation imported.
+
+## Earlier native Max8 batches and break even against fixed compilers
 
 2026-12-16 · [One-command replay](MAX8.md#one-command-native-timing-replay)
 · [Panel limits](max8.json) · [Batch and cost model](max8_bench.py)

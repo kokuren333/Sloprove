@@ -1,7 +1,8 @@
 # Sloprove Optimizer
 
 For the L0 benchmark pilot, [compile and replay signed max8](MAX8.md)
-through AxiomVM and two inspectable x86-64 reductions.
+through AxiomVM and two scalar x86-64 reductions, with an
+[optional signed SSE2 reduction](MAX8.md#optional-signed-sse2-replay).
 
 For Sloprove OS, [create a stream alert app and replay cooperative scheduling](os/APP.md)
 or [plan a signed RV64I threshold offline](os/README.md). Both use the

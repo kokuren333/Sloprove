@@ -32,20 +32,28 @@ def skipped(limits, reason):
                 metrics={}, reason=reason)
 
 
-def plan(chunks, ops, capture_joins):
+def plan(chunks, ops, capture_joins, sse2=False):
     # Save the second argument before a tree can overwrite ESI. MOV and LEA
     # preserve the comparison flags even between a CMP and a later CMOV.
     steps = [("mov r8,rsi", None)]
     offset = 0
-    for raw, op in zip(chunks, ops):
+    stage = 0
+    for i, (raw, op) in enumerate(zip(chunks, ops)):
         steps.append((f"mov DWORD PTR [r8],{offset:#x}", None))
         steps.append((op, raw))
-        if capture_joins and op.startswith("cmovl "):
+        if sse2 and op == "por xmm0,xmm2":
+            # R8 points to record i. Put three unaligned snapshots after all records.
+            displacement = 8 * (len(ops) - i) + 16 * stage
+            steps.append((f"movdqu XMMWORD PTR [r8+{displacement:#x}],xmm0", None))
+            stage += 1
+        elif capture_joins and op.startswith("cmovl "):
             dst = op.split()[1].split(",")[0]
             steps.append((f"mov DWORD PTR [r8+0x4],{dst}", None))
         if op != "ret":
             steps.append(("lea r8,[r8+0x8]", None))
         offset += len(raw)
+    if sse2 and stage != 3:
+        raise ValueError("invalid vector trace layout")
     return steps
 
 
@@ -77,37 +85,61 @@ def joins(tree, xs):
     return values
 
 
-def replay(fn, chunks, ops, tree, windows, expected, limits):
+def lane_oracle(xs):
+    # Independent index sets for each stage, including the redundant high lanes.
+    halves = [max(xs[i], xs[i + 4]) for i in range(4)]
+    pairs = [max(xs[0:2] + xs[4:6])] * 2 + [max(xs[2:4] + xs[6:8])] * 2
+    return [halves, pairs, [max(xs)] * 4]
+
+
+def replay(fn, chunks, ops, tree, windows, expected, limits, sse2=False):
     offsets = []
     cursor = 0
     for raw in chunks:
         offsets.append(cursor)
         cursor += len(raw)
     slots = [i for i, op in enumerate(ops) if op.startswith("cmovl ")] if tree else []
-    record = ctypes.c_int32 * (2 * len(ops))
+    end = 2 * len(ops)
+    record = ctypes.c_int32 * (end + (12 if sse2 else 0))
     if (len(windows) != len(expected) or not windows
-            or ctypes.sizeof(record) != limits["record_bytes"] * len(ops)
-            or (tree is not None and len(slots) != 7)):
+            or ctypes.sizeof(record) != limits["record_bytes"] * len(ops) + (48 if sse2 else 0)
+            or ctypes.sizeof(record) > limits["record_bytes"] * limits["max_original_instructions"]
+            or (sse2 and (tree is None or slots))
+            or (not sse2 and tree is not None and len(slots) != 7)):
         raise ValueError("invalid trace layout")
-    counts, values = [], []
+    counts, values, snapshots = [], [], []
     for xs, answer in zip(windows, expected):
-        log = record(*([-1] * (2 * len(ops))))
+        log = record(*([-1] * end))
+        if sse2:
+            stages = lane_oracle(xs)
+            log[end:] = [~v for stage in stages for v in stage]
         if tree is not None:
             wanted = joins(tree, xs)
             # Even a missing write of zero or INT_MIN must fail comparison.
             for i, value in zip(slots, wanted):
                 log[2 * i + 1] = ~value
         result = fn((ctypes.c_int32 * 8)(*xs), log)
-        seen = log[::2]
+        seen = log[:end:2]
         if seen != offsets or result != answer:
             raise ValueError("trace path or return mismatch")
         counts.append(sum(offset >= 0 for offset in seen))
         if tree is not None:
-            actual = [log[2 * i + 1] for i in slots]
+            if sse2:
+                lanes = [log[i:i+4] for i in range(end, end + 12, 4)]
+                if lanes != stages:
+                    raise ValueError("trace lane mismatch")
+                snapshots.append(lanes)
+                a, b, c = lanes
+                actual = [a[0], a[1], b[0], a[2], a[3], b[2], c[0]]
+            else:
+                actual = [log[2 * i + 1] for i in slots]
             if actual != wanted:
                 raise ValueError("trace join mismatch")
             values.append(actual)
-    return dict(method=limits["method"], status="measured", correct=True,
-                calls=len(counts), per_call=counts, offsets=seen,
-                join_values=values if tree is not None else None,
-                metrics=dict(observed_instructions=sum(counts)))
+    trace = dict(method=limits["method"], status="measured", correct=True,
+                 calls=len(counts), per_call=counts, offsets=seen,
+                 join_values=values if tree is not None else None,
+                 metrics=dict(observed_instructions=sum(counts)))
+    if sse2:
+        trace.update(lane_values=snapshots, log_bytes_per_call=ctypes.sizeof(record))
+    return trace

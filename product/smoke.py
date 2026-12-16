@@ -1494,6 +1494,18 @@ def check_max8_trace(row, expected):
     if row["variant"] in ("gcc", "clang"):
         assert trace["join_values"] is None
         return
+    if row["variant"] == "sse2":
+        assert trace["log_bytes_per_call"] == 216
+        assert len(trace["lane_values"]) == len(trace["join_values"]) == len(expected)
+        xs = row["input"]["stream"]
+        for i, start in enumerate(row["input"]["starts"]):
+            w = xs[start:start+8]
+            a = [sorted(w[k::4])[-1] for k in range(4)]
+            b = [max(a[k], a[k ^ 1]) for k in range(4)]
+            c = [max(b[k], b[k ^ 2]) for k in range(4)]
+            assert trace["lane_values"][i] == [a, b, c]
+            assert trace["join_values"][i] == [a[0], a[1], b[0], a[2], a[3], b[2], expected[i]]
+        return
     assert m["instrumented_code_bytes"] == 339
     # Independent contiguous subranges in the actual order of completed joins.
     ranges = ([(0, end) for end in range(2, 9)] if row["variant"] == "reference" else
@@ -1560,6 +1572,19 @@ def check_max8_trace_refusals():
                                      None, [[-1] * 8], [-1], limits),
            "trace path or return mismatch")
 
+    # The wrong middle shuffle preserves the low-lane answer for this window.
+    # All four intermediate lanes still have to agree with the index sets.
+    vector = max8.CONTRACT["sse2"]["tree"]
+    source, ops, depth = max8_native.sse2_assembly()
+    mutated = (source.replace("0xb1", "0xe4"),
+               [op.replace("0xb1", "0xe4") for op in ops], depth)
+    with patch.object(max8_native, "sse2_assembly", return_value=mutated):
+        refuse(lambda: max8_native.native("sse2", vector, [[6, 7, 8, 0, -1, 5, 2, 3]],
+                                          [8], True, limits), "trace lane mismatch")
+    refuse(lambda: max8.check_replay(dict(max8.TREES, sse2=max8.TREES["balanced"],
+                                          results=[[8, 8, 8]], vm_bits=30), [8], True),
+           "unexpected VM replay")
+
 
 def check_max8_bench(rows):
     names = [r["variant"] for r in rows if r["status"] != "skipped"]
@@ -1604,7 +1629,11 @@ def check_max8_bench(rows):
         assert m["total_wall_ns"] == m["setup_wall_ns"] + sorted(rounds)[4]
         assert m["experiment_wall_ns"] > m["setup_wall_ns"] + sum(rounds)
     assert len({m["experiment_wall_ns"] for m in costs.values()}) == 1
-    for pool, options in [("compiler", names[2:]), ("fixed", ["reference", *names[2:]])]:
+    compilers = [v for v in names if v in ("gcc", "clang")]
+    pools = [("compiler", compilers), ("fixed", ["reference", *compilers])]
+    if "sse2" in names:
+        pools.append(("existing", names[:-1]))
+    for pool, options in pools:
         fastest = min(options, key=lambda v: costs[v]["median_execution_wall_ns"])
         cheapest = min(options, key=lambda v: costs[v]["total_wall_ns"])
         for m in costs.values():
@@ -1666,8 +1695,10 @@ def check_max8():
                                width=8, min_value=lo, max_value=hi, vm_stack_per_node=3,
                                vm_fuel_per_node=6, vm_bits_per_node=30)
 
-    def invoke(data=None, invalid=False, trace=False, bench=False):
+    def invoke(data=None, invalid=False, trace=False, bench=False, sse2=False):
         args = [sys.executable, "-B", "product/max8.py", "--compare"]
+        if sse2:
+            args.append("--sse2")
         if bench:
             args.append("--bench")
         if trace:
@@ -1682,7 +1713,8 @@ def check_max8():
             return
         assert proc.returncode == 0, proc.stderr
         rows = [json.loads(line) for line in proc.stdout.splitlines()]
-        assert [r["variant"] for r in rows] == ["reference", "balanced", "gcc", "clang"]
+        variants = ["reference", "balanced", "gcc", "clang"]
+        assert [r["variant"] for r in rows] == variants + (["sse2"] if sse2 else [])
         assert len({r["shared_lean_build_replay_wall_ns"] for r in rows}) == 1
         assert rows[0]["code_hex"] != rows[1]["code_hex"]
         for r in rows:
@@ -1713,6 +1745,15 @@ def check_max8():
                 assert m["comparison_depth"] == (7 if r["variant"] == "reference" else 3)
                 assert r["vm_bits_per_node"] == 30
                 assert sum(s.startswith("cmovl ") for s in r["instructions"]) == 7
+            if r["variant"] == "sse2":
+                assert r["tree"] == [[[0, 4], [1, 5]], [[2, 6], [3, 7]]]
+                assert r["verification"]["theorem"] == "Max8.sse2_exact"
+                assert r["vm_bits_per_node"] == 30
+                assert m["code_bytes"] == 84 and m["derived_instructions"] == 21 * len(expected)
+                assert m["comparisons"] == 7 and m["comparison_depth"] == 3
+                assert m["lane_comparisons"] == 12 and m["vector_comparisons"] == 3
+                assert r["instructions"].count("pcmpgtd xmm2,xmm1") == 3
+                assert sum(s.startswith("movdqu ") for s in r["instructions"]) == 2
         if bench:
             check_max8_bench(rows)
 
@@ -1720,7 +1761,11 @@ def check_max8():
     invoke(trace=True)
     check_max8_bench_controls()
     invoke(bench=True)
+    invoke(trace=True, sse2=True)
+    invoke(bench=True, sse2=True)
     invoke(dict(fixture, starts=[0, 13]), invalid=True, trace=True)
+    for bad in ([0, 13], [12, -1]):
+        invoke(dict(fixture, starts=bad), invalid=True, trace=True, sse2=True)
     bad_flags = subprocess.run([sys.executable, "-B", "product/max8.py", "--trace"],
                                capture_output=True, timeout=10)
     assert bad_flags.returncode == 2 and bad_flags.stdout == b"" and b"requires --compare" in bad_flags.stderr
@@ -1735,6 +1780,9 @@ def check_max8():
     starts[2] = 8192  # Repeat in the filler region, preserving every endpoint mask.
     invoke(dict(stream=xs, starts=starts))
     invoke(dict(stream=xs, starts=starts), trace=True)
+    # All eight single winners among minima, every cross-half tie, signed
+    # negatives and both equal endpoints are included in the same capped run.
+    invoke(dict(stream=xs, starts=starts), trace=True, sse2=True)
 
     for bad in ([-1], [0, 13], [], [False], [1.0], ["1"], [0] * 1026):
         invoke(dict(fixture, starts=bad), invalid=True)

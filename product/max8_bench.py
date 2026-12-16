@@ -91,7 +91,10 @@ def compare(costs, passes, experiment_ns):
     for cost in costs.values():
         cost["total_wall_ns"] = cost["setup_wall_ns"] + cost["median_execution_wall_ns"]
         cost["comparisons"] = {}
-    for pool, choices in (("compiler", compilers), ("fixed", fixed)):
+    pools = [("compiler", compilers), ("fixed", fixed)]
+    if "sse2" in costs:
+        pools.append(("existing", ["reference", "balanced", *compilers]))
+    for pool, choices in pools:
         fastest = min(choices, key=lambda v: costs[v]["median_execution_wall_ns"])
         cheapest = min(choices, key=lambda v: costs[v]["total_wall_ns"])
         base = costs[fastest]

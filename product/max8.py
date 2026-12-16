@@ -43,29 +43,32 @@ def request(data):
     return obj
 
 
-def check_replay(report, expected):
-    pinned = dict(TREES, vm_bits=LIMITS["vm_bits_per_node"], results=[[x, x] for x in expected])
+def check_replay(report, expected, sse2=False):
+    trees = dict(TREES, sse2=CONTRACT["sse2"]["tree"]) if sse2 else TREES
+    pinned = dict(trees, vm_bits=LIMITS["vm_bits_per_node"],
+                  results=[[x] * len(trees) for x in expected])
     # Keep JSON numbers distinct from Booleans and integral floats.
     if json.dumps(report, sort_keys=True) != json.dumps(pinned, sort_keys=True):
         raise ValueError("unexpected VM replay")
 
 
-def replay(windows, expected):
+def replay(windows, expected, sse2=False):
     with imports(VM_MODULES) as env:
         for name in ("Max8Spec", "Max8VM", "Max8Proof"):
             target = Path(env["LEAN_PATH"], name + ".olean")
             subprocess.run([*LEAN, "-R", "product", "-o", target, f"product/{name}.lean"],
                            capture_output=True, check=True, env=env, timeout=30)
         data = "".join(" ".join(map(str, xs)) + "\n" for xs in windows)
-        proc = subprocess.run([*LEAN, "--run", "product/Max8Run.lean", str(len(windows))],
+        flags = ["--sse2"] if sse2 else []
+        proc = subprocess.run([*LEAN, "--run", "product/Max8Run.lean", str(len(windows)), *flags],
                               capture_output=True, check=True, env=env, timeout=30,
                               input=data, text=True)
         report = json.loads(proc.stdout, object_pairs_hook=unique)
-        check_replay(report, expected)
+        check_replay(report, expected, sse2)
         return report
 
 
-def compile_request(obj, compare, trace=False, bench=False):
+def compile_request(obj, compare, trace=False, bench=False, sse2=False):
     experiment_start = perf_counter_ns()
     xs, starts = obj["stream"], obj["starts"]
     windows = [xs[i:i + 8] for i in starts]
@@ -73,7 +76,7 @@ def compile_request(obj, compare, trace=False, bench=False):
     if obj == CONTRACT["fixture"] and expected != CONTRACT["expected"]:
         raise ValueError("fixture mismatch")
     start = perf_counter_ns()
-    report = replay(windows, expected)
+    report = replay(windows, expected, sse2)
     shared = perf_counter_ns() - start
     common = dict(schema=CONTRACT["schema"], workload=CONTRACT["workload"], input=obj,
                   target=CONTRACT["target"], verification=CONTRACT["proof"],
@@ -82,7 +85,10 @@ def compile_request(obj, compare, trace=False, bench=False):
         common["shared_lean_build_replay_wall_ns"] = shared
     rows = []
     kernels = {} if bench else None
-    for variant in list(TREES) + (["gcc", "clang"] if compare else []):
+    variants = list(TREES) + (["gcc", "clang"] if compare else [])
+    if sse2:
+        variants.append("sse2")
+    for variant in variants:
         tree = report.get(variant)
         start = perf_counter_ns()
         row = native(variant, tree, windows, expected, compare,
@@ -91,6 +97,8 @@ def compile_request(obj, compare, trace=False, bench=False):
             row["metrics"]["native_setup_wall_ns"] = perf_counter_ns() - start
         if tree is not None:
             row.update(tree=tree, vm_bits_per_node=report["vm_bits"])
+        if variant == "sse2":
+            row["verification"] = CONTRACT["sse2"]["proof"]
         rows.append(dict(common, variant=variant, **row))
     if bench:
         max8_bench.measure(rows, kernels, CONTRACT["bench"], request, experiment_start)
@@ -101,6 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--stdin", action="store_true", help="read a stream and starts object to EOF")
     parser.add_argument("--compare", action="store_true", help="include GCC and Clang and wall times")
+    parser.add_argument("--sse2", action="store_true", help="append the experimental SSE2 reduction")
     parser.add_argument("--trace", action="store_true", help="replay instrumented copies with --compare")
     parser.add_argument("--bench", action="store_true", help="time the fixed native panel with --compare")
     args = parser.parse_args()
@@ -115,7 +124,7 @@ def main():
     except (ValueError, RecursionError):
         sys.exit("invalid max8 request")
     try:
-        rows = compile_request(obj, args.compare, args.trace, args.bench)
+        rows = compile_request(obj, args.compare, args.trace, args.bench, args.sse2)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"max8 build or replay failed ({type(error).__name__})")
     # Publish only after every requested replay has passed.

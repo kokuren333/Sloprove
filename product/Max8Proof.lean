@@ -23,4 +23,10 @@ theorem both_exact (w : Window) :
     reference.run w = some (reference.eval w) ∧ balanced.run w = some (reference.eval w) := by
   simp only [Tree.run_exact, reassociate, and_self]
 
+theorem sse2_exact (w : Window) : sse2.run w = some (reference.eval w) := by
+  rw [Tree.run_exact]
+  have swap (a b c : Int) : max a (max b c) = max b (max a c) := by
+    rw [← Int.max_assoc, Int.max_comm a b, Int.max_assoc]
+  simp only [sse2, reference, Tree.eval, Int.max_assoc, swap]
+
 end Max8

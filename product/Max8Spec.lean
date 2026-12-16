@@ -20,4 +20,10 @@ def balanced : Tree :=
   join (join (join (slot 0) (slot 1)) (join (slot 2) (slot 3)))
        (join (join (slot 4) (slot 5)) (join (slot 6) (slot 7)))
 
+-- Dependencies of lane zero after combining halves, neighbours, then pairs.
+open Tree in
+def sse2 : Tree :=
+  join (join (join (slot 0) (slot 4)) (join (slot 1) (slot 5)))
+       (join (join (slot 2) (slot 6)) (join (slot 3) (slot 7)))
+
 end Max8

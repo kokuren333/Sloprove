@@ -17,6 +17,46 @@ correctness. At least one compiler is needed for assembly. Omit `--compare`
 for the two Sloprove rows without timings. Both are experimental native
 outputs. No automatic selection or installation takes place.
 
+## Optional signed SSE2 replay
+
+```sh
+python3 -B product/max8.py --compare --sse2 --trace
+```
+
+Append `sse2` to the four comparison rows. Expect the same five answers
+and a measured trace with 21 original instructions per call. The same
+stream and start limits apply to `--stdin`. Without `--compare`,
+`--sse2` appends the third tree to the untimed scalar pair. Omit
+`--sse2` to keep the original order and row count.
+
+Two unaligned loads read slots 0–3 and 4–7. Each stage uses signed
+`pcmpgtd` and bitwise selection. After merging halves, `pshufd` with
+0xb1 swaps adjacent lanes for the second stage. Then 0x4e exchanges
+the two pairs for the third. Only lane zero is returned. The contract
+is a value only, with no winner index on ties. In `metrics`,
+`comparisons` counts the seven logical joins feeding that lane.
+`vector_comparisons` counts three packed comparisons and
+`lane_comparisons` counts all twelve lane comparisons.
+
+With tracing, each call's `trace.lane_values` entry holds three vectors
+of four signed results in low-to-high order. The first window gives
+`[[6,7,8,3],[7,7,8,8],[8,8,8,8]]`. Three unaligned stores add 48 bytes
+after the 21 offset records, totaling 216 bytes within the same 384-byte
+limit. Check all twelve values against the original input subsets and
+extract the seven postorder `join_values` for comparison to the pinned
+tree. These are observations from an instrumented copy.
+
+```sh
+python3 -B product/max8.py --compare --sse2 --bench
+```
+
+Use the same six public profiles and output buffer described below.
+The five-variant rotation includes the candidate. An additional
+`bench.metrics.comparisons.existing` uses all available prior rows,
+including balanced, as fixed alternatives. Each standalone Sloprove
+total pays the full shared build and replay for the enabled trees.
+The separate trace run is excluded from this timing experiment.
+
 ## One-command native timing replay
 
 ```sh
@@ -162,7 +202,7 @@ L1–L4 can consume the `sloprove-bench-v1` rows as follows.
   maxima. `source` contains assembler text or the fixed C loop.
   `instructions` and `code_hex` describe one linked function. The SysV
   entry takes a pointer in RDI to eight readable i32 values and returns
-  the maximum in EAX. The two emitters use caller-saved registers only.
+  the maximum in EAX. The emitters use caller-saved registers only.
 - `metrics.code_bytes` is the function symbol size, excluding ELF,
   padding outside the symbol and caller. `derived_instructions` counts
   the recognized straight-line body including return times successful
@@ -179,17 +219,22 @@ L1–L4 can consume the `sloprove-bench-v1` rows as follows.
 
 ## Checked links
 
-[Specification](Max8Spec.lean) fixes the left fold and balanced tree.
+[Specification](Max8Spec.lean) fixes the left fold, balanced tree and
+the lane zero dependency tree.
 [Implementation](Max8VM.lean) expresses a node as an AxiomLang conditional,
 compiles it and runs its encoding at stack three and fuel six. Seven fresh
 calls use 42 VM steps per window per tree. The 30-bit node is reusable.
 [Proof](Max8Proof.lean) applies `AxiomVM.budget_runEncoded_correct` to the
 two-input node, lifts it by tree induction and reassociates `Int.max`.
 `Max8.both_exact` covers mathematical integers, hence also i32 inputs.
+`Max8.sse2_exact` also permutes the leaves by commutativity to prove
+the optional tree through the same encoded VM node. This theorem covers
+the reduction order. Register contents, masks and shuffle immediates
+are checked empirically.
 
-The [Lean runner](Max8Run.lean) returns both trees and results.
-The [host](max8.py) pins the tree shapes and compares both outputs to
-Python's window maximum. The [native lowering](max8_native.py) evaluates
+The [Lean runner](Max8Run.lean) returns enabled trees and results.
+The [host](max8.py) pins the tree shapes and compares each output to
+Python's window maximum. The [scalar lowering](max8_native.py) evaluates
 subtrees left first. Each join compares two 32-bit registers and selects
 the right one when the left is signed-less. GNU objdump must recover
 the intended operations and contiguous symbol bytes. Loaded bytes must
