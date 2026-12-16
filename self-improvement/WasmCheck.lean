@@ -54,6 +54,18 @@ def run (other : Effect) : List Op → Stack → Option Stack
   | [], s => some s
   | op :: ops, s => (step other op s).bind (run other ops)
 
+structure Arms where
+  yes : List Op
+  no : Option (List Op)
+  deriving DecidableEq
+
+/-- At an empty-result if, pop the condition and enter the selected block.
+    The two continuations can observe the chosen instructions and residual stack. -/
+def dispatch {α : Type} (yes no : List Op → Stack → α) (arms : Arms) :
+    Stack → Option α
+  | [] => none
+  | c :: s => some (if c = 0 then no (arms.no.getD []) s else yes arms.yes s)
+
 structure Row where
   explicitZero : Bool
   offset : Nat
@@ -100,11 +112,58 @@ def expand (after : Bool) : Chunk → List Op
   | .chain p n =>
     if after then [.cmp (invertMany n p)] else .cmp p :: List.replicate n .eqz
 
+-- Read to the matching end. Only a still-open if may consume an else.
+-- Each inner flag records whether that block can still have an else.
+def readBlock (allowElse : Bool) : List Op → List Bool → List Op →
+    Option (List Op) → Option (Arms × List Op)
+  | [], _, _, _ => none
+  | op :: ops, inner, rev, first =>
+    match op with
+    | .keep [0x0b] =>
+      match inner with
+      | _ :: rest => readBlock allowElse ops rest (op :: rev) first
+      | [] =>
+        match first with
+        | none => some (⟨rev.reverse, none⟩, ops)
+        | some yes => some (⟨yes, some rev.reverse⟩, ops)
+    | .keep [0x05] =>
+      match inner with
+      | true :: rest => readBlock allowElse ops (false :: rest) (op :: rev) first
+      | false :: _ => none
+      | [] =>
+        if allowElse && first.isNone then readBlock allowElse ops [] [] (some rev.reverse)
+        else none
+    | .keep [0x04, _] => readBlock allowElse ops (true :: inner) (op :: rev) first
+    | .keep [0x02, _] | .keep [0x03, _] =>
+      readBlock allowElse ops (false :: inner) (op :: rev) first
+    | _ => readBlock allowElse ops inner (op :: rev) first
+
+def armPair (after : Bool) (rest : List Chunk) : Option Arms :=
+  (readBlock true (rest.flatMap (expand after)) [] [] none).map Prod.fst
+
+def siteOK : Chunk → List Chunk → Bool
+  | .chain _ (_+1), .single (.keep [0x04, ty]) :: rest =>
+    let original := armPair false rest
+    ty == 0x40 && original.isSome && decide (original = armPair true rest)
+  | _, _ => true
+
+def sitesOK : List Chunk → Bool
+  | [] => true
+  | c :: cs => siteOK c cs && sitesOK cs
+
 structure Body where
   locals : Bytes
   chunks : List Chunk
+  checked : sitesOK chunks
 
 def Body.ops (b : Body) (after : Bool) := b.chunks.flatMap (expand after)
+
+def enterIf {α : Type} (after : Bool) (p : Rel) (count : Nat) (rest : List Chunk)
+    (s : Stack) (yes no : List Op → Stack → α) : Option α := do
+  let arms ← armPair after rest
+  -- A chain contains only comparisons and eqz. No opaque effects can run here.
+  let stack ← run (fun _ _ => none) (expand after (.chain p count)) s
+  dispatch yes no arms stack
 
 -- All framed payloads are smaller than 2^14. Re-encode both sides.
 def small (n : Nat) : Bytes :=
@@ -233,7 +292,10 @@ def chunks : Nat → Parse (List Chunk)
 
 def body : Parse Body := do
   let groups ← counted localGroup
-  return ⟨small groups.length ++ groups.flatten, ← chunks 1024⟩
+  let cs ← chunks 1024
+  let some (_, []) := readBlock false (cs.flatMap (expand false)) [] [] none | failure
+  if h : sitesOK cs then return ⟨small groups.length ++ groups.flatten, cs, h⟩
+  else failure
 
 def readBody : Parse Body := do
   let some b := complete body (← vector) | failure
@@ -327,6 +389,54 @@ theorem chunks_sound (other : Effect) (cs : List Chunk) (s : Stack) :
       rw [invert_chain]
       simp only [run, eq]
 
+theorem site_at (pre : List Chunk) (c : Chunk) (rest : List Chunk)
+    (h : sitesOK (pre ++ c :: rest)) : siteOK c rest := by
+  induction pre with
+  | nil => exact (Bool.and_eq_true_iff.mp h).1
+  | cons _ _ ih => exact ih (Bool.and_eq_true_iff.mp h).2
+
+/-- Quantify over every nontrivial comparison fold immediately feeding an if.
+    Both expanded bodies contain the same if header and the same decoded arms.
+    The equality includes failure on underflow and arbitrary branch observers. -/
+def DispatchPreserved (b : Body) : Prop :=
+  ∀ pre p n ty rest, b.chunks = pre ++
+    .chain p (n+1) :: .single (.keep [0x04, ty]) :: rest →
+    ty = 0x40 ∧ (∃ arms, ∀ after,
+      armPair after rest = some arms ∧
+      b.ops after = pre.flatMap (expand after) ++ expand after (.chain p (n+1)) ++
+        .keep [0x04, 0x40] :: rest.flatMap (expand after)) ∧
+    ∀ (α : Type) (yes no : List Op → Stack → α) s,
+      enterIf false p (n+1) rest s yes no = enterIf true p (n+1) rest s yes no
+
+theorem dispatch_sound (b : Body) : DispatchPreserved b := by
+  intro pre p n ty rest split
+  have ok := b.checked
+  rw [split] at ok
+  have site := site_at pre _ _ ok
+  simp only [siteOK, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at site
+  obtain ⟨⟨rfl, present⟩, same⟩ := site
+  obtain ⟨arms, found⟩ := Option.isSome_iff_exists.mp present
+  refine ⟨rfl, ⟨arms, ?_⟩, ?_⟩
+  · intro after
+    constructor
+    · cases after
+      · exact found
+      · exact same.symm.trans found
+    · simp [Body.ops, split, List.flatMap_append, List.append_assoc, expand]
+  · intro α yes no s
+    have eq := chunks_sound (fun _ _ => none) [.chain p (n+1)] s
+    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at eq
+    simp only [enterIf, same, eq]
+
+theorem fib_dispatch {α : Type} (after : Bool) (rest : List Chunk) (arms : Arms)
+    (found : armPair after rest = some arms) (x : Word) (s : Stack)
+    (yes no : List Op → Stack → α) :
+    enterIf after .ltU 1 rest (2 :: x :: s) yes no =
+      some (if x.toNat ≥ 2 then yes arms.yes s else no (arms.no.getD []) s) := by
+  cases after <;> by_cases h : x.toNat < 2 <;>
+    simp [enterIf, found, expand, invertMany, inverse, run, step, test, dispatch,
+      h, Nat.not_le.mpr, Nat.le_of_not_lt]
+
 theorem untouched (rows : List Row) (last : Row) (h : rows.all (clearOf last))
     (i : Nat) (inside : last.offset ≤ i ∧ i < last.stop) (mem : Memory) :
     rows.foldl write mem i = mem i := by
@@ -367,8 +477,8 @@ theorem zero_sound (rows : List Row) (last : Row) (fresh : Bool)
   · rfl
 
 def Preserved (fresh : Bool) : Edit → Prop
-  | .fold bs => fresh = false ∧ ∀ b ∈ bs, ∀ other s,
-      run other (b.ops false) s = run other (b.ops true) s
+  | .fold bs => fresh = false ∧ ∀ b ∈ bs, DispatchPreserved b ∧
+      ∀ other s, run other (b.ops false) s = run other (b.ops true) s
   | .elide rows last => fresh = true ∧ ∀ cap, 65536 ≤ cap →
       init cap (rows ++ [last]) = init cap rows ∧ (init cap rows).isSome
 
@@ -387,13 +497,35 @@ theorem accept_sound {fresh : Bool} {src dst : Bytes} (h : accept fresh src dst)
       cases he : w.edit with
       | fold bs =>
         rw [he] at ok
-        exact ⟨by simpa [eligible] using ok, fun b _ other s => chunks_sound other b.chunks s⟩
+        exact ⟨by simpa [eligible] using ok, fun b _ =>
+          ⟨dispatch_sound b, fun other s => chunks_sound other b.chunks s⟩⟩
       | elide rows last =>
         rw [he] at ok
         exact ⟨by simp only [eligible, Bool.and_eq_true] at ok; exact ok.1.1.1.1,
                zero_sound rows last fresh ok⟩
 
 end Proofs
+
+section Examples
+
+-- Observe the branch, decoded instructions and the stack below both operands.
+private def observe (after : Bool) (x : Word) :=
+  enterIf after .ltU 1 [.single (.keep [1]), .single (.keep [11])] [2, x, 9]
+    (fun ops s => (true, ops, s)) (fun ops s => (false, ops, s))
+
+example : [false, true].all (fun after =>
+    [0, 1, 2, 0xffffffff].map (observe after) ==
+      [some (false, [], [9]), some (false, [], [9]),
+       some (true, [.keep [1]], [9]), some (true, [.keep [1]], [9])]) := by
+  decide +kernel
+
+-- Inner else and end belong to the inner if. A constant immediate is not an end.
+example : readBlock true [.keep [0x41, 11], .keep [4, 64], .keep [5], .keep [11],
+    .keep [5], .keep [1], .keep [11], .keep [11]] [] [] none =
+    some (⟨[.keep [0x41, 11], .keep [4, 64], .keep [5], .keep [11]],
+      some [.keep [1]]⟩, [.keep [11]]) := by decide +kernel
+
+end Examples
 end WasmCheck
 
 -- Fixed program, binary stdin = input followed by candidate. No source interpolation.

@@ -20,8 +20,9 @@ CHECKER = Path(__file__).resolve().with_name("WasmCheck.lean")
 PROOF_SCOPE = {
     PASS: ("Lean WasmCheck.accept_sound: exact reconstruction and successful equal "
            "active writes on fresh zero memory of at least one page"),
-    FOLD_PASS: ("Lean WasmCheck.accept_sound: exact reconstruction and i32 stack "
-                "equivalence in a straight-line model with common surrounding effects"),
+    FOLD_PASS: ("Lean WasmCheck.accept_sound: exact reconstruction, straight-line i32 "
+                "stack equivalence and identical dispatch when a folded chain directly "
+                "feeds an empty-result if with unchanged arms, up to block entry"),
 }
 
 

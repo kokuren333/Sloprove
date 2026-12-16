@@ -160,12 +160,50 @@ def refused_pair(src, dst, *, fresh_zero=False):
     # Both binaries must pass validation. Require an explicit refusal from Lean.
     opt.validate(src)
     opt.validate(dst)
+    lean_refused(src, dst, fresh_zero=fresh_zero)
+
+
+def lean_refused(src, dst, *, fresh_zero=False):
     try:
         opt.require_witness(src, dst, fresh_zero=fresh_zero)
     except opt.Refusal as err:
         check(str(err) == "Lean witness refused", "expected a checked refusal")
     else:
         raise RuntimeError("incorrect pair accepted")
+
+
+def dispatch_controls():
+    args = bytes.fromhex("41 7f 41 02")
+    before = args + b"\x49\x45"
+    after = args + b"\x4f"
+    # A nested if has its own else. The immediate 0b must stay inside the arm.
+    arms = bytes.fromhex("04 40 41 0b 04 40 01 05 01 0b 05 41 05 1a 0b 41 01")
+    src, dst = function(before + arms), function(after + arms)
+    output, report = opt.fold_comparisons(src)
+    check(output == dst and "identical dispatch" in report["proof_scope"]
+          and report["checks"]["lean_witness"], "nested if dispatch")
+    refused_pair(src, function(after + arms.replace(b"\x41\x05", b"\x41\x06")))
+
+    # Valid Wasm, outside the restricted dispatch theorem. A second fold in
+    # the outer arm would make its instructions differ across the two sides.
+    for tail in (bytes.fromhex("04 7f 41 01 05 41 02 0b"),
+                 b"\x04\x40" + before + b"\x1a\x0b\x41\x01"):
+        blob = function(before + tail)
+        opt.validate(blob)
+        result = opt.fold_comparisons(blob)
+        check(result[0] == blob and result[1]["checks"] == {"fallback": "Lean witness refused"}
+              and result == opt.fold_comparisons(blob), "unsupported if adopted")
+
+    # Check the Lean decoder directly as well as the public fallback. Both
+    # sides carry the same malformed control bytes and correct frame lengths.
+    for tail in ("04 40 01", "04 40 05 05 0b 41 01", "04 40 02 40 05 0b 0b 41 01"):
+        suffix = bytes.fromhex(tail)
+        blob = function(before + suffix)
+        lean_refused(blob, function(after + suffix))
+        result = opt.fold_comparisons(blob)
+        check(result[0] == blob and result[1]["checks"] == {"fallback": "validation failed"}
+              and result == opt.fold_comparisons(blob), "malformed control adopted")
+    print("Wasm nested dispatch, arm and malformed control checks passed")
 
 
 def witnesses():
@@ -330,6 +368,24 @@ def measured(transform, data, **options):
     return output, info
 
 
+def dispatch_sites(blob):
+    """Locate changed conditions in decoded body order, excluding locals."""
+    reader = opt.Reader(opt.sections(blob)[10][1])
+    sites = []
+    for body in range(reader.count()):
+        _, ops = opt.decode_body(reader.vector())
+        for i, op in enumerate(ops):
+            if op[0] not in opt.INVERSE:
+                continue
+            j = i + 1
+            while j < len(ops) and ops[j] == b"\x45":
+                j += 1
+            if j > i + 1 and j < len(ops) and ops[j] == b"\x04\x40":
+                sites.append([body, i, op.hex(), j - i - 1])
+    reader.finish()
+    return sites
+
+
 def fixtures(root):
     coverage = json.loads(Path(__file__).with_name("coverage.json").read_text())["wasm"]
     files = {}
@@ -354,12 +410,21 @@ def fixtures(root):
         check([len(folded), sha256(folded).hexdigest()] == expected
               and result["assumptions"] == {"fresh_zero": False}
               and opt.fold_comparisons(folded)[0] == folded, "fold mismatch " + name)
+        if name in coverage["folded"]:
+            sites = coverage["dispatch_sites"]["inputs"][name]
+            check(dispatch_sites(data) == sites and not dispatch_sites(folded)
+                  and sum(site[3] for site in sites) == result["plan"]["eqz_removed"],
+                  "decoded dispatch positions changed " + name)
         if name == "fib2-Oz":
             match = bytes.fromhex("41 02 49 45 04 40")
             replacement = bytes.fromhex("41 02 4f 04 40")
             check(data.count(match) == folded.count(replacement) == 1, "fib2 unsigned order")
             refused_pair(data, folded.replace(replacement, bytes.fromhex("41 02 4e 04 40")))
             refused_pair(data, folded.replace(replacement, bytes.fromhex("41 03 4f 04 40")))
+            arm = bytes.fromhex("20 00 41 02 6b 10 00")
+            check(folded.count(arm) == 1 and "identical dispatch" in result["proof_scope"],
+                  "missing fib2 dispatch or arm")
+            refused_pair(data, folded.replace(arm, bytes.fromhex("20 00 41 01 6b 10 00")))
     print("Wasm sizes", {name: len(data) for name, data in files.items()})
     print(json.dumps(info, sort_keys=True))
     inputs = {name: b64encode(data).decode("ascii") for name, data in files.items()}
@@ -374,6 +439,7 @@ def fixtures(root):
 def smoke():
     controls()
     comparisons()
+    dispatch_controls()
     witnesses()
     launcher()
     root = os.environ.get("SLOPROVE_WASM_FIXTURES")

@@ -1,8 +1,90 @@
-# Require Lean witnesses for Wasm comparison folds and zero data edits
+# Prove identical Wasm if dispatch after comparison folding
 
 2026-12-16 · Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
 published sibling handoffs and read-only supervisor pilot. Independently
 checked these primary works before editing.
+
+- [WebAssembly Core 3.0, execution of if, 2026-12-11](https://webassembly.github.io/spec/core/exec/instructions.html#exec-if)
+  pops an i32, then enters the first block for nonzero or the second
+  for zero. The rule presumes validation. Model both the branch choice
+  and the stack after the pop. Check delimiters on decoded instructions
+  because an immediate can contain an end byte.
+- [Binaryen OptimizeInstructions.cpp, main, visitIf lines 1207–1216](https://raw.githubusercontent.com/WebAssembly/binaryen/main/src/passes/OptimizeInstructions.cpp)
+  calls `optimizeBoolean` and can remove `EqZInt32` by exchanging two
+  existing arms and calling `BranchHints::flip`. That operates on parsed
+  IR. It gives no byte framing guarantee or result for local version 119.
+  Reject arm swapping. The fib2 site lacks an explicit else. Inverting
+  the predicate leaves the arms and their order intact.
+
+**The fold still saves one byte on LLVM fib2-Oz and ties Binaryen 119.**
+At decoded instruction 3 of body 0, `49 45 04 40` becomes `4f 04 40`.
+The body payload shrinks from 42 to 41 bytes and the code payload from
+44 to 43. The module goes from 164 to 163 with SHA-256
+`531181cc3954a44d8ff19b31311f001ce59de7623d7a91e6cd28fc71a0c01533`.
+Repeating `wasm-opt -Oz - -o -` on the pinned Oz input gave that digest.
+The 176-byte comparator starts from O2 and mixes compiler choices.
+All three Watris folds also feed empty-result if instructions. The
+[decoded positions](coverage.json) account for every removed eqz in
+the original, pilot and fib2-Oz. The size losses below remain.
+
+## Scope of the dispatch proof
+
+[WasmCheck.lean](WasmCheck.lean) requires balanced function bodies and a
+successful `sitesOK` proof in every decoded body. At an immediately
+following if, require block type 40 hex and equal decoded arms through
+the matching end. Preserve the distinction between omitted and empty
+else. A result-bearing if at that site or another fold inside either
+arm declines the entire edit. The same 1024-chunk and ten-second limits
+apply. The [CLI](wasm_opt.py) reports the narrower scope on acceptance.
+
+`accept_sound` now includes `dispatch_sound` for every such site in
+each accepted body, with both expanded instruction sequences tied to
+the reconstructed frames and independent candidate readback. Given
+the same incoming i32 stack, the selected arm and remaining stack
+agree for arbitrary common branch continuations. `fib_dispatch` shows
+that on stack `2 :: x :: rest` the first arm is selected exactly for
+unsigned x ≥ 2. This starts after the operand loads and stops at block
+entry. It does not prove the loads, arm execution, recursive calls,
+loop transfers, Core decoder conformance or whole-module behavior.
+
+Lean 4.36.0 passed `lean -DwarningAsError=true self-improvement/WasmCheck.lean`.
+Kernel examples checked both expansions on 0, 1, 2 and 0xffffffff
+with a retained stack value, and an inner else beside a constant
+immediate 0b. Axiom inspection of the three theorems above reported
+only propext, Classical.choice and Quot.sound in aggregate.
+The previews and `python3 -B self-improvement/wasm_checks.py` passed
+with the supplied fixtures. Lean refused signed ge, a changed constant
+and a changed recursive argument in valid fib2 candidates. Synthetic
+checks accepted an unchanged nested if with else, refused a changed
+else, and preserved input for two unsupported valid cases. Missing end,
+duplicate else and else inside a block failed both the direct Lean check
+and public validation. Pinned replay repeated 122 checkpoints, 5360
+calls, 72 changed ticks and 63 fib checks. No folded Wasm was executed.
+
+| Input and pass | Lean process ms, runs 1 and 2 | Rest including Node ms |
+|---|---:|---:|
+| Watris zero | 2346.6, 2329.8 | 129.9, 129.8 |
+| Watris fold | 2461.5, 2445.1 | 136.2, 135.9 |
+| Pilot fold | 2573.5, 2470.5 | 136.4, 132.9 |
+| fib2-Oz fold | 2447.8, 2870.6 | 129.4, 129.3 |
+
+Two separate wall-clock observations per pair using `perf_counter_ns`
+in [wasm_checks.py](wasm_checks.py). The Lean process includes startup,
+elaboration, proof checking and pair evaluation. The rest includes two
+Node validations. The prior fib2-Oz check took 1470.0 ms in one run.
+These samples establish neither an isolated proof cost nor runtime speed.
+
+**Research handoff.** Following the published data framing work at
+`0e06ba18`, please prove code body and local declaration boundaries,
+then model the taken `br 1` at the end of the fib2 true arm. Show that
+it re-enters the same loop with the correct label stack. The local
+dispatch theorem stops before that transfer. No sibling revision is
+assumed in this checkout.
+
+## Prior byte pair witnesses
+
+2026-12-16 · The preceding increment required Lean acceptance for both
+passes. Its primary comparisons follow.
 
 - [WebAssembly Core 3.0 numerics, 2026-12-11](https://webassembly.github.io/spec/core/exec/numerics.html#op-ieqz)
   specifies 0 or 1 for integer tests. Signed order uses signed
@@ -16,15 +98,6 @@ checked these primary works before editing.
   boundaries or enclosing sizes. Require an independent bounded decoder,
   exact reconstruction of both byte strings and a fresh candidate decode.
   Reject raw substitution even if both modules validate.
-
-**The checked fib2-Oz fold saves one byte and ties Binaryen.** It replaces
-`49 45` with `4f`, shrinking 164 to 163 bytes. Output SHA-256 is
-`531181cc3954a44d8ff19b31311f001ce59de7623d7a91e6cd28fc71a0c01533`.
-The 176-byte comparison starts from O2. The 13-byte difference mixes
-compiler choices and the fold. Watris results below reproduce the previous
-sizes with proof checks now required for every changed result.
-
-## What the checker establishes
 
 [WasmCheck.lean](WasmCheck.lean) separates the model, implementation and
 proofs. `accept_sound` gives a decoded witness, exact source and smaller
@@ -48,32 +121,11 @@ input. The theorem concerns the Lean function. Its correspondence to Core,
 process I/O, Node, Python preconditions, metadata policy and full module
 behavior remain outside the proof. No VM, kernel or upstream gate changes.
 
-| Input and pass | Lean process ms | Rest including Node ms |
-|---|---:|---:|
-| Watris zero | 1524.8 | 129.8 |
-| Watris fold | 1533.4 | 136.6 |
-| Pilot fold | 1547.8 | 132.7 |
-| fib2-Oz fold | 1470.0 | 129.6 |
-
-One wall-clock sample per accepted pair with `perf_counter_ns` in
-[wasm_checks.py](wasm_checks.py). Lean time includes process startup,
-elaboration, proof checking and pair evaluation. The remainder includes
-two Node validations. No game or kernel speed inference.
-
-Lean 4.36.0 passed `lean -DwarningAsError=true self-improvement/WasmCheck.lean`.
-`#print axioms WasmCheck.accept_sound` reported only propext, Classical.choice
-and Quot.sound. Tests rejected a signed ge and a changed constant on
-pinned fib2-Oz. Self-contained controls also rejected a changed metadata
+Self-contained controls also rejected a changed metadata
 byte, immediate `41 49 45`, padded code length, overlap, nonzero final data,
 out-of-bounds writes and absent freshness. Checker error, timeout, missing
 executable, ambiguous stdout and size limit all kept the original. Tests
 retain idempotence, 128-byte length transitions and exclusive output.
-
-**Research handoff.** The published framing work at `0e06ba18` covers
-Watris data frames. Please prove a code-section analogue relating decoded
-body lengths and local declarations to the next instruction boundary,
-then lift the i32 pair through structured control continuations, including
-a taken branch after the comparison. No sibling checkout is assumed here.
 
 ## Watris baseline and retained contract
 
