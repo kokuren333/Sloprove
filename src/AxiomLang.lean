@@ -65,6 +65,7 @@ import AxiomLang.RecompileWasm
 import AxiomLang.RecompileWasmData
 import AxiomLang.RecompileWasmDiagnostic
 import AxiomLang.RecompileWasmFrame
+import AxiomLang.RecompileWasmImport
 import AxiomLang.RecompileWasmMeter
 import AxiomLang.RecompileWasmPrint
 import AxiomLang.RecompileWasmScan

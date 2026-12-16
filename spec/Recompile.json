@@ -1,6 +1,24 @@
 {
-  "milestone": "Derive both ordered initialization plans from the framed Watris data vectors",
-  "commit_title": "Prove exact decoding of both Watris data vectors",
+  "milestone": "Bind both Watris initialization plans to the declared memory minimum",
+  "commit_title": "Prove Watris write bounds from the shared memory import",
+  "wasm_import": {
+    "evidence": "spec/RecompileWasmImport.md",
+    "tests": "tests/RecompileWasmImport.lean",
+    "entry": "Recompile.Wasm.Import.plans?",
+    "decoder": "Recompile.Wasm.Import.minimum?",
+    "certificate": "#/wasm_zero/certificate",
+    "limits": {"data": "#/wasm_data/limits", "prefix_bytes": 132, "type_payload_bytes": 36,
+      "import_payload_bytes": 84, "vector_probe_bytes": 85, "functions": 6,
+      "module_name": "env", "function_fields": "ASCII", "length_and_index_bytes": 1},
+    "checks": {"section_half_open": [46,132], "import_count": 7, "memory_imports": 1,
+      "field": "memory", "memory_index": 0, "descriptor_half_open": [128,132],
+      "descriptor": [2,1,1,1], "min_pages": 1, "max_pages": 1, "page_bytes": 65536,
+      "input_write_ends_exclusive": [6729,6792,7072], "output_write_ends_exclusive": [6729,6792]},
+    "controls": {"paired_single_edits": 17, "paired_decoy": true, "truncated_vector_lengths": 84,
+      "missing_cli_flags_rejected": 5, "dirty_host_address": 7071},
+    "proof_scope": "Both files declare memory 0 with one default page. All decoded writes fit and both ordered plans finish with equal memory under the certificate assumptions. Validation, actual host, exclusive access, index observations, hashes, CLI and traces remain external.",
+    "verification": "Lean 4.36.0 targeted build, standalone and pinned controls, explicit pair and CLI refusals passed 2026-12-16. Supervisor gate pending."
+  },
   "wasm_data": {
     "evidence": "spec/RecompileWasmData.md",
     "tests": "tests/RecompileWasmData.lean",
@@ -163,6 +181,12 @@
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wasm_import_functions_sound": "AxiomProofs.Recompile.Wasm.Import.functions_sound",
+    "wasm_import_decode_sound": "AxiomProofs.Recompile.Wasm.Import.decode_sound",
+    "wasm_import_minimum_sound": "AxiomProofs.Recompile.Wasm.Import.minimum_sound",
+    "wasm_import_descriptor_exact": "AxiomProofs.Recompile.Wasm.Import.descriptor_exact",
+    "wasm_import_plans_sound": "AxiomProofs.Recompile.Wasm.Import.plans_sound",
+    "wasm_import_reject_descriptor": "AxiomProofs.Recompile.Wasm.Import.reject_descriptor",
     "wasm_data_offset_sound": "AxiomProofs.Recompile.Wasm.Data.offset_sound",
     "wasm_data_segment_sound": "AxiomProofs.Recompile.Wasm.Data.segment_sound",
     "wasm_data_entries_sound": "AxiomProofs.Recompile.Wasm.Data.entries_sound",
@@ -2311,6 +2335,13 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmImport",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmImport.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmImport.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmImport.lean",
+      "env -u SLOPROVE_WASM_FIXTURES lake env lean -DwarningAsError=true --run tests/RecompileWasmImport.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmImport.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmImport.lean --check-pair --fresh-zero --no-passive-reads --no-index-uses --compatible-memory --exclusive-initialization",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmData",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmData.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmData.lean",
@@ -2640,9 +2671,9 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Both vectors now decode to the proved writes with boundary controls on the pinned pair. Move to the imported page bound before widening the data grammar. Static sizes are unchanged.",
+  "switch": "The pinned import bound and paired counterexamples pass. Keep the narrow grammar and move to correspondence between Product's external checker response and the proved pair.",
   "next": [
-    "Bind memory index and minimum to import bytes. Keep independent well-formedness and host evidence until consumer and freshness obligations are discharged.",
+    "Prove that an accepted bounded checker response binds both complete byte strings and the explicit evidence to Import.plans?. Reject stale, truncated and mismatched responses. Keep independent validation and host obligations.",
     "Compare pinned CLI bytes and independent game traces under the same host contract. Keep LLVM fib2 and stronger zero-filled assumptions separate."
   ],
   "deferred": [

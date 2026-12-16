@@ -104,6 +104,7 @@ import AxiomProofs.RecompileWasm
 import AxiomProofs.RecompileWasmData
 import AxiomProofs.RecompileWasmDiagnostic
 import AxiomProofs.RecompileWasmFrame
+import AxiomProofs.RecompileWasmImport
 import AxiomProofs.RecompileWasmMeter
 import AxiomProofs.RecompileWasmPrint
 import AxiomProofs.RecompileWasmScan
