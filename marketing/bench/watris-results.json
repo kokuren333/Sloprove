@@ -130,7 +130,16 @@
           "binaryen"
         ]
       }
-    ]
+    ],
+    "initialization_sweep": {
+      "fresh_equal": true,
+      "injected_byte": 1,
+      "single_difference_pairs": 272,
+      "equal_adjacent_offsets": [
+        6799,
+        7072
+      ]
+    }
   },
   "sizes": [
     {

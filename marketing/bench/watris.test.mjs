@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { bodies, compareLayouts, layout, page, requireEligible, segments } from './watris-layout.mjs'
-import { benchmark, compareStep, shim } from './watris.mjs'
+import { benchmark, checkInitialDelta, compareStep, shim } from './watris.mjs'
 
 const recorded = JSON.parse(readFileSync(new URL('./watris-results.json', import.meta.url)))
 const facts = { fresh_zero: true, active_only: true, no_index_uses: true }
@@ -33,6 +33,29 @@ test('reject every dirty byte in the cut and distinguish adjacent addresses', ()
     host[i] = 0
   }
   assert.throws(() => requireEligible(writes, host.subarray(1), facts), /profile/)
+})
+
+test('a host probe must differ only at the injected byte and in the expected direction', () => {
+  const a = Buffer.alloc(page)
+  const b = Buffer.alloc(page)
+  for (const i of [6799, 6800, 6936, 7071, 7072]) {
+    const adjacent = i === 6799 || i === 7072
+    b[i] = 1
+    a[i] = adjacent ? 1 : 0
+    checkInitialDelta(a, b, i)
+    assert.throws(() => checkInitialDelta(a, Buffer.alloc(page), i), /probe-byte/)
+    if (!adjacent) assert.throws(() => checkInitialDelta(b, a, i), /probe-byte/)
+    for (const extra of [0, i - 1, i + 1, page - 1]) {
+      b[extra] = 1
+      assert.throws(() => checkInitialDelta(a, b, i), /probe-extra-difference/)
+      b[extra] = 0
+    }
+    a[i] = b[i] = 0
+  }
+  assert.throws(() => checkInitialDelta(a, b.subarray(1), 6800), /probe-page/)
+  for (const i of [6798, 6800.5, 7073]) {
+    assert.throws(() => checkInitialDelta(a, b, i), /probe-offset/)
+  }
 })
 
 test('prior writes, out-of-bounds traps and a nonzero payload block elision', () => {
@@ -159,6 +182,10 @@ test('record separates measured changes, missed transient and proof scope', () =
     ['normal', 2980, 2211, 521], ['binaryen', 2699, 2211, 240]
   ])
   assert.equal(checks.checkpoints_per_seed, 1026)
+  assert.deepEqual(checks.initialization_sweep, {
+    fresh_equal: true, injected_byte: 1, single_difference_pairs: 272,
+    equal_adjacent_offsets: [6799, 7072]
+  })
   assert.deepEqual(checks.runs.map(r => r.seed), [1, 17, 257, 65537])
   assert.equal(checks.runs.reduce((n, r) => n + r.changed_updates, 0), 4070)
   assert.deepEqual(checks.dirty_controls.map(c => c.offset), [6728, 6791, 6800, 7071])
@@ -168,7 +195,7 @@ test('record separates measured changes, missed transient and proof scope', () =
 })
 
 const root = process.env.SLOPROVE_WASM_FIXTURES
-test('pinned comparison reproduces every trace digest and counterexample', {
+test('pinned comparison reproduces every trace digest and all 275 initialization pairs', {
   skip: root ? false : 'SLOPROVE_WASM_FIXTURES not configured'
 }, () => {
   const stable = ({ node, v8, os, arch, ...report }) => report

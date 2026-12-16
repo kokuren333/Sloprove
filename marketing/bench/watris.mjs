@@ -101,6 +101,32 @@ export function compareStep(reference, candidate) {
   check(JSON.stringify(reference.calls) === JSON.stringify(candidate.calls), 'call-divergence')
 }
 
+// Single-byte host probes stop before the exported start can erase a difference.
+export function checkInitialDelta(original, pilot, offset) {
+  check(original.length === page && pilot.length === page, 'probe-page')
+  check(Number.isInteger(offset) && offset >= 6799 && offset <= 7072, 'probe-offset')
+  const inside = offset >= 6800 && offset < 7072
+  check(original[offset] === (inside ? 0 : 1) && pilot[offset] === 1, 'probe-byte')
+  check(original.subarray(0, offset).equals(pilot.subarray(0, offset)) &&
+    original.subarray(offset + 1).equals(pilot.subarray(offset + 1)), 'probe-extra-difference')
+}
+
+function initializationSweep({ original, pilot }, facts) {
+  const fresh = { writes: original.writes, facts }
+  compareStep(instantiate(original, fresh), instantiate(pilot, fresh))
+  let single = 0
+  const equal = []
+  for (let dirty = 6799; dirty <= 7072; dirty++) {
+    const a = instantiate(original, { dirty })
+    const b = instantiate(pilot, { dirty })
+    checkInitialDelta(a.bytes, b.bytes, dirty)
+    if (a.bytes[dirty] !== b.bytes[dirty]) single++
+    else equal.push(dirty)
+  }
+  return { fresh_equal: true, injected_byte: 1, single_difference_pairs: single,
+    equal_adjacent_offsets: equal }
+}
+
 function replay(builds, seed, facts) {
   const states = variants.map(name => instantiate(builds[name], { writes: builds.original.writes, facts }))
   const ref = states[0]
@@ -154,6 +180,7 @@ export function benchmark(root, freshZero) {
       ordinal: i, pilot_bytes: body.length, binaryen_bytes: baseline[i].length
     }])
   const facts = { fresh_zero: freshZero, active_only: true, no_index_uses: true }
+  const sweep = initializationSweep(builds, facts)
   const runs = seeds.map(seed => replay(builds, seed, facts))
   const controls = [...tails, 6800, 7071].map(i => counterexample(builds, i))
   const sizes = variants.map(name => {
@@ -173,7 +200,8 @@ export function benchmark(root, freshZero) {
     checks: { node_validate_input: true, node_validate_output: true,
       data_count_absent: true, removed_index: 2, offset: 6800, zero_bytes: 272,
       memory_bytes: page, updates_per_seed: updates, checkpoints_per_seed: updates + 2,
-      full_memory_equal: true, ordered_calls_equal: true, runs, dirty_controls: controls },
+      full_memory_equal: true, ordered_calls_equal: true, runs, dirty_controls: controls,
+      initialization_sweep: sweep },
     sizes, pilot_vs_binaryen: { changed_bodies: changedBodies, trimmed_zero_offsets: tails },
     proof_scope: 'Conditional ordered initialization and fixed byte frames only. No gameplay or host proof.',
     research_revision: 'a86b4196aee71486a633df3231eefb68f76b4834',

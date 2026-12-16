@@ -49,6 +49,44 @@ two rows lie outside the pilot's removed interval. The last two show
 why checking only the beginning of the interval or only the state after
 `start` misses discrepancies. The controls stop before gameplay.
 
+## Exact condition for the pilot
+
+The [standalone proof](../pr/WatrisHost.lean) uses Lean 4.36.0 and
+imports only `Init`. Run separately from the repository root.
+
+```sh
+lean -DwarningAsError=true marketing/pr/WatrisHost.lean
+```
+
+For an arbitrary shared 65536-byte host page, write the same arbitrary
+169 bytes at 6560 and 56 bytes at 6736 in that order. The original
+then writes 272 zeros at 6800. Each write requires a proof that its
+end fits the page. The earlier writes end at 6729 and 6792, so the
+pilot leaves the initial bytes at 6800 through 7071 untouched.
+
+- `differs_iff` identifies every differing address as exactly one
+  in [6800,7072) where the initial byte was nonzero. This includes
+  multiple simultaneous differences and all nonzero byte values.
+- `equal_iff` gives whole-page equality exactly when that interval
+  starts zero. Bytes elsewhere can have any initial value.
+
+Both dependency reports list only `propext` and `Quot.sound`.
+See [coverage and exclusions](../pr/watris-host.json). This model
+starts with fixed in-bounds writes. It does not decode files, certify
+host state, address possible traps in other plans or account for
+observations of data indices or individual writes. The Node runner
+does not invoke Lean. Its explicit freshness requirement still applies.
+
+The runner records a separate `checks.initialization_sweep` for
+the pinned original and pilot only. It compares 275 independent pairs
+before calling any export. One clean pair matched. For each address
+from 6799 through 7072 inclusive, a new pair received a 1 at that
+address on otherwise zero pages. At each of the 272 interior addresses,
+the original read back 0 and the pilot 1. The complete prefix and suffix
+matched. At both adjacent addresses the 1 survived in both modules and
+the pages matched. These probes never enter gameplay. They cover one
+injected value and one position at a time.
+
 ## What the runner checks
 
 1. Read ten regular files, at most 16 KiB each, using the bounded reader

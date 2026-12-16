@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-16",
+  "pass": "elide-zero-active-v1",
+  "lean": "4.36.0",
+  "command": "lean -DwarningAsError=true marketing/pr/WatrisHost.lean",
+  "model": {
+    "memory_bytes": 65536,
+    "host": "same arbitrary initial page",
+    "shared_ordered_writes": [
+      { "offset": 6560, "bytes": 169 },
+      { "offset": 6736, "bytes": 56 }
+    ],
+    "original_only_final_write": { "offset": 6800, "bytes": 272, "value": 0 },
+    "bounds": "all destination ends statically at most 65536",
+    "observation": "page immediately after active writes"
+  },
+  "theorems": [
+    {
+      "name": "Marketing.WatrisHost.differs_iff",
+      "claim": "At each address the bytes differ iff the address is in [6800,7072) and its initial byte is nonzero.",
+      "axioms": ["propext", "Quot.sound"]
+    },
+    {
+      "name": "Marketing.WatrisHost.equal_iff",
+      "claim": "The pages agree iff the initial page is zero throughout [6800,7072).",
+      "axioms": ["propext", "Quot.sound"]
+    }
+  ],
+  "excluded": [
+    "binary decoding", "actual host freshness", "trapping plans", "segment index uses",
+    "intermediate observations", "CLI enforcement", "gameplay", "performance"
+  ],
+  "empirical_only": "marketing/bench/watris-results.json#/checks/initialization_sweep"
+}

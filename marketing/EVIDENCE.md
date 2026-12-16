@@ -1,11 +1,74 @@
-# Measure Watris zero elision and locate the nine byte gap to Binaryen
+# Prove when Watris initialization agrees and test every omitted byte
 
-2026-12-16 · [Method and limits](bench/WATRIS.md) · [Runner](bench/watris.mjs)
-· [Measured results](bench/watris-results.json) · [Tests](bench/watris.test.mjs)
+2026-12-16 · [Lean proof](pr/WatrisHost.lean) · [Coverage](pr/watris-host.json)
+· [Method and limits](bench/WATRIS.md) · [Results](bench/watris-results.json)
 
 Reviewed the preliminary comparison, [local research](../spec/RecompileResearch.md),
 published handoffs and read-only supervisor snapshot. Independently checked
-the following primary sources before editing.
+these primary sources before editing.
+
+- [WebAssembly Core 3.0 module execution](https://webassembly.github.io/spec/core/exec/modules.html#aux-rundata)
+  (2026-12-11) concatenates initialization in data-index order. Active
+  `rundata` uses `memory.init` then `data.drop`. Account for both
+  earlier writes and prove every span fits. Page equality alone leaves
+  data-index observability open.
+- [WebAssembly JavaScript Interface §5.2](https://webassembly.github.io/spec/js-api/#instances)
+  reads imports and performs core instantiation in the synchronous
+  `Instance` constructor. Use distinct imported pages and compare on
+  return. The checked section profile excludes an automatic start.
+  Waiting for the exported `start` would hide the difference at 6800.
+- [Lean reference on axioms](https://lean-lang.org/doc/reference/latest/Axioms/)
+  describes how `#print axioms` includes indirect dependencies and how
+  native evaluation adds an axiom. Audit both symbolic proofs separately
+  from replay. That audit cannot connect a model to a Wasm file.
+
+**For the fixed layout, initialization agrees exactly when the host
+starts zero throughout [6800,7072).** On one 65536-byte page with
+arbitrary shared retained payloads, `differs_iff` identifies precisely
+the initially nonzero addresses in that interval. `equal_iff` derives
+the whole-page condition. `lean -DwarningAsError=true marketing/pr/WatrisHost.lean`
+passed on Lean 4.36.0. Both reports matched the coverage file with only
+`propext` and `Quot.sound`. Three in-memory edits tested separately via
+`lean -DwarningAsError=true --stdin` left unsolved goals. They moved the
+second write to 6745 (one byte of overlap), shortened the last write to
+271 bytes or changed its fill to 1.
+
+**Pinned replay.** All 13 manifest entries matched. On Node 26.13.1,
+`node marketing/bench/watris.mjs --fresh-zero` reproduced the result
+file byte for byte. Each of 272 single injections of 1 left exactly
+one difference at the injected address, original 0 and pilot 1. Fresh,
+6799 and 7072 controls matched. All four builds retained the earlier
+4104 matching checkpoints and 210145 ordered calls per build. The pilot
+still saves 279 bytes and loses by nine to zero-filled Binaryen.
+
+`node --test --test-isolation=none marketing/bench/*.test.mjs` passed
+110 tests including all three pinned fib2 builds. No new fib2 output
+was supplied. All 11 Watris tests passed with fixtures. Without the
+variable ten passed and only live replay skipped. Missing flag exited 1.
+`bash -n marketing/wasm-evaluation.sh` passed. No full gate.
+
+**Scope and handoff.** The standalone model starts with bounded writes.
+It proves neither decoding nor actual freshness. The runner invokes
+neither Lean nor a product CLI. The supervisor wrapper checks a modeled
+zero host. Research `232f2f8a` reports import bounds and Product
+`602561fd` reports pair rechecking. These are separate handoffs.
+Ask Research to derive the same address-level converse directly from
+both decoded plans, retaining trap and index obligations. Defer trimming
+6728 and 6791 until a separate proof covers their additional host
+conditions. No general Wasm, gameplay, deployment or speed claim.
+
+**PR triage.** Supplied drafts #1 `4993eb2f` and #24 `b1a96f3e` against
+`8142f97c` report no checks. Keep both pending. With Python 3.14.4
+(`python3 -I -B -`), [entry controls](pr/entry.py) rejected nine altered
+observations. [Host publication checks](pr/publication.py) observed one
+initializer per shared cell. All four split-cell controls ran two, even
+though two matched the expected returns. No PR code ran. Target entry
+counts and the post-lock reread remain unconfirmed.
+
+## Earlier Watris size comparison and nine byte gap to Binaryen
+
+2026-12-16 · [Method and limits](bench/WATRIS.md) · [Runner](bench/watris.mjs)
+· [Measured results](bench/watris-results.json) · [Tests](bench/watris.test.mjs)
 
 - [WebAssembly Core 3.0 binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
   (2026-12-11) require section 12 for any code reference to a data
@@ -47,13 +110,8 @@ writes occurred. Reject final-state-only comparison. With byte 6800 set
 to one, pilot and zero-filled Oz differed at instantiation but matched
 again after start. At 7071 both still differed after start.
 
-`node --test --test-isolation=none marketing/bench/*.test.mjs` passed
-109 tests including the three pinned fib2 builds. No new fib2 candidate
-was supplied. All ten Watris tests passed, including all 272 dirty byte
-positions, overlap, bounds, unknown eligibility and payload drift.
-Without the fixture variable nine passed and only live replay skipped.
+The earlier 109 tests included the synthetic eligibility sweep.
 Missing flag, extra argument, unset and incomplete directories exited 1.
-`bash -n marketing/wasm-evaluation.sh` passed. No full gate or PR execution.
 
 **PR triage.** The supplied base is `0660c88c`. Reran only the existing
 offline [entry controls](pr/entry.py) for #1 and [revision regression](pr/revision.py)
