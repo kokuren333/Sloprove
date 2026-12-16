@@ -52,6 +52,7 @@ import AxiomProofs.RecompileClamp
 import AxiomProofs.RecompileFactor
 import AxiomProofs.RecompileHosted
 import AxiomProofs.RecompileMask
+import AxiomProofs.RecompileMax8
 import AxiomProofs.RecompileNES
 import AxiomProofs.RecompileNESFusion
 import AxiomProofs.RecompileNESLDA

@@ -1,10 +1,39 @@
 {
-  "milestone": "Verify rolling RV64 COUNT_LT 7 disable, failed enable, revert and fresh reseeding",
-  "commit_title": "Verify RV64 rolling cache lifecycle and checked reseeding",
+  "milestone": "Signed Max8 full recomputation, balanced reduction and checked VM replay",
+  "commit_title": "Verify signed Max8 reduction and budgeted AxiomVM replay",
+  "max8": {
+    "evidence": "spec/RecompileMax8.md",
+    "tests": "tests/RecompileMax8.lean",
+    "fixture": {
+      "schema": "sloprove-bench-v1", "workload": "max8-v1", "variant": "balanced-vm",
+      "status": "fixture", "correct": true, "metrics": {},
+      "starts": [0,1,3,11,12], "maxima": [8,8,5,9,8]
+    },
+    "entries": ["Recompile.Max8.referenceAt", "Recompile.Max8.checked", "Recompile.Max8.runVM"],
+    "contract": "Array Int32, Nat start, start + 8 <= size. Option Int, none on refusal. No fallback.",
+    "bounds": {
+      "reads": 8, "comparisons": 7, "persistent_samples": 0,
+      "axes": ["dependency_depth", "left_first_peak_values"],
+      "serial": [7,2], "pairs": [3,4],
+      "vm": {"fresh_calls":7, "shared_gate_bits":30, "env_slots":2, "stack_slots":3, "fuel_per_call":6, "fuel_total":42}
+    },
+    "scope": "Lean and fresh encoded Pool.direct gates. Offline frontier over supplied local plans. No host cost bound, native lowering, timing, cache, online selection or held-out evaluation.",
+    "verification": "Lean 4.36.0 targeted checks passed 2026-12-16. Supervisor uncached gate pending."
+  },
   "format": "AxiomVM.Encoding v0",
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "max8_balanced_eq_reference": "AxiomProofs.Recompile.Max8.balanced_eq_reference",
+    "max8_checked_eq_reference": "AxiomProofs.Recompile.Max8.checked_eq_reference",
+    "max8_checked_maximum": "AxiomProofs.Recompile.Max8.checked_maximum",
+    "max8_rejected_iff": "AxiomProofs.Recompile.Max8.rejected_iff",
+    "max8_resources": "AxiomProofs.Recompile.Max8.resources",
+    "max8_fits_iff": "AxiomProofs.Recompile.Max8.fits_iff",
+    "max8_replay_eq_eval": "AxiomProofs.Recompile.Max8.replay_eq_eval",
+    "max8_runVM_exact": "AxiomProofs.Recompile.Max8.runVM_exact",
+    "max8_chosen": "AxiomProofs.Recompile.Max8.chosen",
+    "max8_covered": "AxiomProofs.Recompile.Max8.covered",
     "cache_controls": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.controls",
     "cache_confirmed": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.confirmed",
     "cache_fresh": "AxiomProofs.Recompile.RV64.Predicate.CountReplay.Learning.Interleave.Staged.Lifecycle.fresh",
@@ -2077,6 +2106,11 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMax8",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMax8.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMax8.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileMax8.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileMax8.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileRV64PredicateLifecycle",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileRV64PredicateLifecycle.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileRV64PredicateLifecycle.lean",
@@ -2366,8 +2400,12 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Lifecycle chronology and checked reseeding proved. Fixed rolling won every tested row. Switch to guest store correspondence before selector tuning.",
+  "switch": "Max8 full recomputation and balanced plans now agree through fresh VM gates. Depth improves at higher live storage. Advance to changing strides and invalidation. Keep count work deferred.",
   "next": [
+    "Prove Max8 state validity and independently gated fallback or terminal refusal on stride 1/8, alternating and blocks of 8/64/512 without lookahead.",
+    "Freeze parameters and verify target lowering separately. Compare complete costs against the best fixed plan on separate held-out inputs, programs and targets."
+  ],
+  "deferred": [
     "Compare guest stores to RecompileRV64PredicateLifecycle.md at 12, 14, 16 and first seeds 17 and 19. Resolve diagnostic and cold retry retention differences. Measure complete guest costs against fixed rolling and compact.",
     "Runtime handoff in RecompileRV64PredicateCountReplay.md. Verify actual guest denial, retry, terminal prefix, slot and selector, instructions, image and RAM versus fixed rolling and compact. Include reset from RecompileRV64CountRecovery.md.",
     "Replay RecompileRV64Recovery.md on the isolated guest. Check both reached faults, prefix, selector and terminal refusal against fixed full and early, including grouped and alternating instructions, image and peak RAM.",
