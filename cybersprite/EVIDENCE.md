@@ -1,45 +1,80 @@
-# Check RV64 rollback and retry refusal at every eligible sample
+# Validate offline Stockfish perft summaries against three public positions
 
-2026-12-16 · Reviewed the preliminary comparison, supplied lane evidence,
-[local research](../spec/RecompileResearch.md) and
-[RV64 contract](../spec/RecompileRV64.md). Independently checked
-both primary sources before editing.
+2026-12-16 · [OSS Game Bench](bench/README.md) · [Offline parser](bench/stockfish.py)
+· [Synthetic input](bench/synthetic.json)
 
-- [SQLite testing §§3.2–3.4](https://www.sqlite.org/testing.html)
-  advances the failing I/O operation under one-shot and persistent
-  faults. Crash tests check completion or rollback. Compound tests
-  also fail recovery. Apply that distinction to one private result
-  and its only retry. Recount every surviving signed prefix, since
-  the same final total can hide skipped zero contributions.
-- [Linux v5.5 fault injection](https://www.kernel.org/doc/html/v5.5/fault-injection/fault-injection.html)
-  reports zero after a configured `fail-nth` fault fires and a positive
-  value while pending. This exposes a different question from SQLite's
-  state check. Did the scheduled fault actually occur? Check the mask
-  before and after each shift, the flip bit against the sample and
-  retry position, both private results and zero remaining at shutdown.
-  Neither source establishes RV64 behavior. No kernel or storage
-  fault injection was used.
+**Shared result.** The Stockfish 17.1 sample returned `stockfish-perft-v1`,
+`reference`, `fixture`, `correct=true` with empty metrics. At depths 7, 5
+and 7 the ordered totals were 3,195,901,860, 193,690,690 and 178,633,661.
+No Stockfish executable was found on PATH. Engine execution is skipped
+with unknown correctness. These counts are public parser checks only.
 
-## Rollback costs by sample
+Reviewed the preliminary comparison, supplied lane notes and
+[local research](../spec/RecompileResearch.md). Rechecked both primary
+test suites before editing.
 
-Use [the bounded sweep](rv64/README.md#sweep-every-eligible-rollback)
-with host-owned masks. Random sampling could miss an early retry
-or a repeated input. The caller digest, Lean blocks and default five
-boots are unchanged. Sample zero uses the pair and cannot veto.
+- [Stockfish sf_17.1 perft.sh, lines 17–31 and 57–59](https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_17.1/tests/perft.sh)
+  drives `position` and `go perft` externally, matching a summary with
+  a 30-second timeout and rejecting premature EOF. Freeze its first
+  three standard positions exactly, including the abbreviated FENs.
+  Require one whole summary per case, a clean exit, one thread and
+  Chess960 off. A prefix match could accept an extra decimal digit.
+- [chess-library perft.cpp, lines 12–58 and 69–82](https://raw.githubusercontent.com/Disservin/chess-library/master/tests/perft.cpp)
+  recursively makes and unmakes moves, checks legal-move availability
+  and check detection, and compares a uint64 total independently of its
+  time and throughput display. All three reference totals agree.
+  Preserve unsigned 64-bit counts because the start total exceeds signed
+  i32. The branch can move and both projects may share reference data.
+  Summary equality cannot recover the internal consistency checks.
+- [Stockfish 17.1 Engine::perft](https://raw.githubusercontent.com/official-stockfish/Stockfish/sf_17.1/src/engine.cpp)
+  calls `verify_networks()` for both NNUE files. Corrected the preliminary
+  assumption that an engine run could dispense with those files. Keep
+  the parser independent of the engine. Choose perft over search bench
+  for exact totals and reject throughput as a correctness criterion.
 
 ```sh
-printf '%s' 'v1 i32->bool x<7' | python3 -B cybersprite/rv64/boot.py --sweep
-python3 -B cybersprite/smoke.py ThresholdChecks
-python3 -B cybersprite/smoke.py PredicateChecks
+python3 -B cybersprite/bench/stockfish.py < cybersprite/bench/synthetic.json
+printf '%s' '{"source":"unavailable"}' | python3 -B cybersprite/bench/stockfish.py
+python3 -B cybersprite/smoke.py StockfishChecks
 python3 -B cybersprite/smoke.py
 ```
 
-Sample exited 0 on Lean 4.36.0 and QEMU 10.2.1. Both focused suites
-passed nine tests each. All 73 lane tests passed. The 17 boots included
-fixed compact at 123 instructions, reference at 131 and adaptive at 159.
-Totals count startup through the finisher store, including dispatch,
-reuse, checks, fault instrumentation, recovery and any publication.
-The final WFI and host preparation are excluded.
+Both examples exited 0. All seven new tests passed on Python 3.14.4.
+Changing any count by one or swapping totals gave false. Missing,
+duplicate, reordered or malformed data, wrong configuration or depth,
+nonzero exit, uint64 overflow and 4,097 bytes gave unknown correctness
+and no case results. The 4,096-byte padded sample passed. Deleting each
+of the 539 sample bytes in turn left 131 identical decoded records and
+408 failures without case results. No changed record passed.
+
+The first lane run passed 79/80. The existing RV64 `test_boot_observation_controls`
+reported `unexpected redispatch` before its publication check. That test
+alone, all nine `PredicateChecks` and a second full lane run (80/80)
+passed unchanged. The intermittent trace failure remains unexplained.
+
+The parser accepts normalized summaries only. It cannot authenticate
+settings or execution. No measured scores, cost comparison, Lean proof
+or supported transform. Full repository verification is external.
+Keep unseen positions, replay inputs and a separate target for evaluation
+after freezing parameters. Hold all of SuperTuxKart out of tuning.
+Next game increment should compare 0 A.D. turn hashes without rendering.
+
+**Handoff.** Product can test its report importer with the two examples
+above and a final count of 178633660. Keep fixture, skipped/null and
+failed/false distinct and exclude all three from measured rankings and
+max8 cost comparisons. No sibling integration assumed.
+
+## Earlier RV64 rollback sweep
+
+2026-12-16 · [SQLite fault tests](https://www.sqlite.org/testing.html)
+motivated checking surviving prefixes after recovery faults.
+[Linux fail-nth](https://www.kernel.org/doc/html/v5.5/fault-injection/fault-injection.html)
+motivated checking each delivered bit and remaining mask. The
+[bounded sweep](rv64/README.md#sweep-every-eligible-rollback) passed all
+73 earlier lane tests on Lean 4.36.0 and QEMU 10.2.1. Across 17 boots
+the clean fixed compact, reference and adaptive paths cost 123, 131 and
+159 guest instructions from startup through the finisher store, excluding
+final WFI and host preparation. Sample zero cannot veto.
 
 | Index | Masks, single / double | Recovered | Extra over fixed | Refused | Samples kept | Alerts kept |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -51,29 +86,15 @@ The final WFI and host preparation are excluded.
 | 6 | 64 / 192 | 172 | 49 | 153 | 6 | 3 |
 | 7 | 128 / 384 | 174 | 51 | 170 | 7 | 3 |
 
-All seven single faults retried the same input once with the pair,
-disabled reuse through shutdown and published 03 once. All lost to
-the clean fixed compact baseline. Double faults preserved the listed
-private prefixes with no UART byte. Their shorter paths do incomplete
-work. Trace changes to flip, retry input, cursor, mode, count or mask
-failed, as did duplicate accumulation and premature publication.
-A repeat sweep matched all seven table rows. An extra index option,
-a trailing newline and cutoff eight each exited 2 with empty stdout.
-
-Executable size stayed 144 bytes, with 48 static and 256 stack bytes
-reserved in SRAM. The monitor raised 304 to 336 and failed the 320-byte
-limit before launch. Maximum observed stack displacement was 16 bytes
-on every boot. Total peak RAM and a proved bound remain unknown.
-One fixed stream, one volatile slot and private XOR faults only.
-No speed, OS security, physical MCU or deployment result. No new proof
-or model run. Repository verification remains external.
-
-**Handoff.** Runtime can compare its published recovery work with
-indices 2 and 6. At 2 the failed retry must preserve two alerts after
-two samples. At 6 it must preserve three after six despite a reuse hit.
-Check the exact cursor, publish nothing on refusal and charge all
-post-veto pair calls against fixed compact on changing windows.
-Sibling integration is unconfirmed. No new transform is needed here.
+Every single fault retried once with the pair, disabled reuse and
+published 03 once. All lost to fixed compact. Double faults stopped
+without publication. Two sweeps agreed. Changed traces, extra arguments
+and malformed inputs were refused. The 144-byte image reserved 304
+SRAM bytes, rising to 336 with the monitor against a 320-byte limit.
+Maximum observed stack displacement was 16 bytes. Peak RAM remains
+unknown. Runtime can compare prefixes at indices 2 and 6 with two
+and three alerts respectively. One volatile slot and private XOR
+faults only. No timing or deployment result.
 
 ## Earlier compact cold boot
 

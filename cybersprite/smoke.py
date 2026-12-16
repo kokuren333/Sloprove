@@ -13,6 +13,7 @@ import zlib
 
 import bridge
 import export
+from bench import stockfish
 from rv64 import boot
 from rv64 import compare as rv
 from rv64 import footprint
@@ -1585,6 +1586,104 @@ class RollingRetentionChecks(unittest.TestCase):
         result = subprocess.run(cmd, input=json.dumps(self.doc).encode(), capture_output=True, timeout=35)
         self.assertEqual((result.returncode, result.stdout), (2, b""))
         self.assertIn(b"prior preferences", result.stderr)
+
+
+class StockfishChecks(unittest.TestCase):
+    def setUp(self):
+        self.raw = Path(stockfish.__file__).with_name("synthetic.json").read_bytes()
+        self.doc = json.loads(self.raw)
+
+    def rejected(self, data, correct=None):
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+        report = stockfish.check(raw)
+        self.assertEqual(report["status"], "failed")
+        self.assertIs(report["correct"], correct)
+        self.assertEqual(report["metrics"], {})
+        self.assertNotIn("cases", report)
+        return report
+
+    def test_public_totals(self):
+        self.assertEqual(self.doc["source"], "synthetic")
+        for source in ("synthetic", "recorded"):
+            raw = json.dumps(dict(self.doc, source=source)).encode()
+            report = stockfish.check(raw)
+            self.assertEqual(report["schema"], "sloprove-bench-v1")
+            self.assertEqual(report["workload"], "stockfish-perft-v1")
+            self.assertEqual(report["variant"], "reference")
+            self.assertEqual(report["source"], source)
+            self.assertEqual(report["status"], "fixture")
+            self.assertIs(report["correct"], True)
+            self.assertEqual(report["metrics"], {})
+            self.assertEqual([(r["depth"], r["nodes"]) for r in report["cases"]],
+                             [(7, 3195901860), (5, 193690690), (7, 178633661)])
+
+    def test_one_node_mismatch_and_swapped_totals(self):
+        for i, count in enumerate((3195901860, 193690690, 178633661)):
+            for delta in (-1, 1):
+                doc = json.loads(self.raw)
+                doc["cases"][i]["result"] = f"Nodes searched: {count + delta}"
+                self.assertEqual(self.rejected(doc, False)["index"], i)
+        a, b, c = self.doc["cases"]
+        a["result"], b["result"] = b["result"], a["result"]
+        self.rejected(self.doc, False)
+        del c["result"]
+        self.rejected(self.doc)
+
+    def test_configuration_and_completion(self):
+        for key in self.doc:
+            self.rejected({k: v for k, v in self.doc.items() if k != key})
+        for key, value in (("engine", "Stockfish 17.10"), ("threads", 2),
+                           ("threads", True), ("threads", 1.0), ("chess960", True),
+                           ("chess960", 0), ("exit_code", 1), ("exit_code", False),
+                           ("source", "measured"), ("source", "unavailable"), ("nps", 1)):
+            self.rejected(dict(self.doc, **{key: value}))
+
+    def test_case_binding(self):
+        a, b, c = self.doc["cases"]
+        for rows in ([a, b], [a, b, c, c], [a, b, b], [c, b, a], None):
+            self.rejected(dict(self.doc, cases=rows))
+        for change in (dict(position=b["position"] + " 0 1"), dict(depth=6),
+                       dict(depth=5.0), dict(extra=0), dict(result=193690690)):
+            self.rejected(dict(self.doc, cases=[a, dict(b, **change), c]))
+
+    def test_exact_unsigned_summary(self):
+        row = self.doc["cases"][0]
+        line = row["result"]
+        for bad in ("", line + "\n", line + "\n" + line, "info " + line,
+                    line + " nps", "Nodes searched: 03195901860", "Nodes searched: -1",
+                    "Nodes searched: ３１９５９０１８６０", f"Nodes searched: {2**64}"):
+            row["result"] = bad
+            self.rejected(self.doc)
+        for count in (0, 31959018600, 2**64 - 1):
+            row["result"] = f"Nodes searched: {count}"
+            self.rejected(self.doc, False)
+
+    def test_json_and_resource_limits(self):
+        full = self.raw.ljust(4096)
+        self.assertEqual(stockfish.check(full), stockfish.check(self.raw))
+        for bad in (b"", b"\xff", b"null", b"[]", b"[" * 1500 + b"]" * 1500,
+                    full + b" ", self.raw + b"{}", self.raw[:-8],
+                    self.raw.replace(b'"threads":', b'"threads":2,"threads":'),
+                    self.raw.replace(b'"result":', b'"result":"","result":')):
+            self.rejected(bad)
+
+    def test_cli(self):
+        cmd = [sys.executable, "-B", stockfish.__file__]
+        for raw, code, status, correct in (
+                (self.raw, 0, "fixture", True),
+                (b'{"source":"unavailable"}', 0, "skipped", None),
+                (self.raw.replace(b"178633661", b"178633660"), 1, "failed", False),
+                (b"", 2, "failed", None),
+                (self.raw.ljust(4097), 2, "failed", None)):
+            run = subprocess.run(cmd, input=raw, capture_output=True, timeout=10)
+            self.assertEqual((run.returncode, run.stderr), (code, b""))
+            report = json.loads(run.stdout)
+            self.assertEqual(report, stockfish.check(raw))
+            self.assertEqual(report["status"], status)
+            self.assertIs(report["correct"], correct)
+            self.assertEqual(report["metrics"], {})
+        run = subprocess.run([*cmd, "--run"], input=self.raw, capture_output=True, timeout=10)
+        self.assertEqual((run.returncode, run.stdout), (2, b""))
 
 
 if __name__ == "__main__":
