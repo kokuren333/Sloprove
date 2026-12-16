@@ -10,6 +10,7 @@ import sys
 import tempfile
 from time import perf_counter_ns
 
+import max8_checks
 import rolling
 from build import (BLOCKS, LANE, REPEATED, ROOT, SNAPSHOT, Trial, boot, check,
                    hit_masks, image, prove, replay_model, verify)
@@ -346,6 +347,7 @@ def window_comparison(tmp):
 
 def run(tmp, xs, proposal, source):
     overall = perf_counter_ns()
+    max8_checks.smoke()
     controls()
     pinned(tmp)
     recovery(tmp)

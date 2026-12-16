@@ -1,4 +1,134 @@
-# Prove rolling stream recovery and replay terminal refusal in QEMU
+# Compare bounded max8 selector search with checked fixed policies
+
+2026-12-16. **Retain fixed scan.** On 6,150 held-out synthetic windows
+the frozen rule saved 12,477 modeled events over the original rule but
+lost 12,741 to scan. The full experiment cost 1,394,542 against 270,684
+for one checked scan panel. All seven policies returned `[8,8,5,9,8]`
+on public max8-v1. The fixture is outside both panels.
+
+Reviewed the preliminary comparison, local recompilation notes and
+supplied lane evidence. Independently checked these primary sources.
+
+- [SciPy 1.18.0 maximum_filter1d](https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.maximum_filter1d.html)
+  documents linear MAXLIST work independent of width and default
+  reflection at the edges. Use a decreasing deque with indexed expiry.
+  Reject padding and partial windows. Linear work over a dense stream
+  gives no cost advantage by itself for sparse eight-item requests.
+- [SQLite window functions §5](https://www.sqlite.org/windowfunctions.html#user_defined_aggregate_window_functions)
+  calls `xInverse(4)` then `xStep(8)` and reads 16 via `xValue` before
+  eventual cleanup with `xFinal`. This separates state changes from
+  reporting. Unlike that sum, a departing maximum cannot be subtracted
+  to recover the next maximum. Keep smaller candidates and charge for
+  removal, lookup and final disposal.
+- [Tsallis-Switch, ICML 2021, §§1–2](https://proceedings.mlr.press/v139/rouyer21a/rouyer21a.pdf)
+  charges a penalty when successive arms differ. Count each change
+  here and also charge the actual state work in the model. These
+  deterministic replays observe all policies offline. The paper's
+  bandit pseudo-regret bounds do not carry over.
+
+## Reproduce the max8 pilot
+
+Run from the repository root with standard Python 3.10+.
+
+```sh
+python3 -B self-improvement/max8_bench.py
+```
+
+The [launcher](max8_bench.py) uses built-in data only and prints one
+`sloprove-bench-v1` JSON object with status `fixture`. [Input checks](max8_spec.py)
+require immutable tuples of 8–8,200 signed i32 samples and 1–1,025
+zero-based integer starts in range. Check the entire row before any
+dispatch. Every result must equal the independent slice maximum at
+the same position. No caller data, executable proposals or L3 input.
+
+[Strategies](max8.py) start cold per row. Fixed scan reads eight and
+compares seven. Fixed deque expires the old index on stride one, keeps
+the later equal maximum and rebuilds on every other stride. At most
+eight entries survive. The causal rule switches from scan to a fresh
+deque on the kth consecutive observed unit stride. A gap clears state
+and falls back to scan. The decision uses only previous and current
+starts. Reject choosing the cheapest policy per trace after seeing it.
+Signed regret subtracts the cheapest complete fixed run at the stated
+scope. The panel comparator uses one policy across all six traces.
+
+The JSON gives each row's seed and repeating stride/count pairs. Start
+at zero. For each sample update the seed to
+`(1664525 * seed + 1013904223) mod 2^32` and subtract 2^31 for the value.
+Training used seeds 11–15 and 128 transitions each. Scan, deque and
+k=1 cost 28,450, 34,403 and 31,907. Reuse k=1 and try 2, 4, 8, 16 in
+order. Choose the lowest checked cost, keeping the first on ties.
+Those four cost 30,437, 30,780, 30,538 and 30,869. Freeze **k=2**
+before generating seeds 21–26 with 1,024 transitions each. The
+samples are held out within a run. The patterns overlap by design
+and repeated runs replay these same public inputs.
+
+| Trace | Scan | Deque | k=1 | k=2 | k=2 regret | Switches k=1 → k=2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Stride 1 | 37946 | 31581 | 34664 | 34673 | 3092 | 1 → 1 |
+| Stride 8 | 52282 | 77536 | 57407 | 57407 | 5125 | 0 → 0 |
+| Alternating | 45114 | 54505 | 63321 | 50239 | 5125 | 1024 → 0 |
+| Blocks of 8 | 45114 | 54507 | 48180 | 48703 | 3589 | 128 → 128 |
+| Blocks of 64 | 45114 | 54512 | 46281 | 46347 | 1233 | 16 → 16 |
+| Blocks of 512 | 45114 | 54496 | 46049 | 46056 | 942 | 2 → 2 |
+| Whole panel | 270684 | 327137 | 295902 | 283425 | 12741 | 1171 → 147 |
+
+Only alternating improved. Delaying the seed hurt all three block
+traces. On stride 8, k=2 paid five selector events on each of 1,025
+windows and never used the deque.
+
+### Cost boundary and rejection
+
+Each named event costs one unit. Count two shape checks plus each
+sample and start per validation, initialization, dispatch, stride
+detection, remembering the start, streak update, threshold and change
+tests, switches, fallback, invalidation, seeding, reads, comparisons,
+expiry tests, pushes, pops, front lookups, discarded entries, cleanup
+and each published output. Separately charge the oracle's validation,
+15 events per full scan and a length check plus one comparison per
+requested output. Reserve the full comparison charge even on mismatch.
+One failed private proposal charges rollback, switch, fallback, a
+complete fixed scan and another comparison against the retained oracle.
+Reject the proposal even when that retry succeeds. A bad retry stops
+the row without publication.
+
+Training charges both controls, all five rules including failed attempts
+and two generation/ranking events per rule. Of 217,394 events, 97,300
+were checking and 10 generation/ranking. The three held-out comparator
+replays add 893,723 once. Add 283,425 for the checked proposal. Strict
+gain requires beating both the original rule and the best fixed policy
+after all charges. With constant per-panel savings s above zero, the
+first strict gain is `floor(1111117 / s) + 1` panels assuming identical
+repeats with no further search. That gives 90 against k=1 and **no
+break-even against scan**. This projection cannot authorize adoption.
+
+The model excludes synthetic input creation, fixture and diagnostic
+tests, reporting, interpreter and instrumentation costs. It provides
+no wall time, guest instructions, code size, RAM, latency percentiles
+or token measurements. No native program, OSS game, program holdout or
+second target ran for max8. No Lean proof covers this experiment.
+The earlier guest and proof results below concern COUNT_LT 7 only.
+
+### Local checks and handoff
+
+The launcher and `python3 -B self-improvement/smoke.py` passed with
+Python 3.14.4. [Tests](max8_checks.py) covered 1,024 binary rows,
+signed extremes, duplicate maxima, repeated and backward starts,
+divergent suffixes after 18 common requests and 14 invalid rows or
+rules including starts −1 and 13. Reversed results preserved the sum
+but triggered checked rollback. Reversing the retry also stopped
+publication. Injecting the fault into training excluded k=2 and raised
+the total. The prior 19 Lean modules compiled and pinned QEMU repeated
+32 commits and checksum 4320. The supervisor's full gate remains external.
+
+**Research handoff.** The supplied rolling count evidence motivates
+checking reseeding, but subtracting an outgoing bit cannot implement
+maximum expiry. Please prove for signed i32 that discarding expired
+indices and dominated tails then appending the incoming pair preserves
+the eight-value maximum and capacity, including ties. Require a fresh
+seed after gaps. No sibling revision was imported. Keep this transform
+outside the verified selector until independently checked.
+
+## Earlier rolling stream recovery and terminal refusal in QEMU
 
 2026-12-16. Read the preliminary review, [local research](../spec/RecompileResearch.md),
 [RV64 contract](../spec/RecompileRV64.md), pinned runtime and supplied lane

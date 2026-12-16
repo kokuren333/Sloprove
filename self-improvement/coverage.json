@@ -1,8 +1,38 @@
 {
   "version": 1,
   "command": "python3 -B self-improvement/smoke.py",
-  "milestone": "Prove rolling stream recovery and replay terminal refusal in QEMU",
+  "milestone": "Compare bounded max8 selector search with checked fixed policies",
   "date": "2026-12-16",
+  "max8": {
+    "command": "python3 -B self-improvement/max8_bench.py",
+    "schema": "sloprove-bench-v1",
+    "workload": "max8-v1",
+    "status": "fixture",
+    "target": "offline Python event model v1",
+    "spec": "max8_spec.py",
+    "strategies": "max8.py",
+    "checks": "max8_checks.py",
+    "lean_proof": false,
+    "l3_input": false,
+    "limits": {
+      "signed_bits": 32, "samples": [8, 8200], "starts": [1, 1025],
+      "width": 8, "queue_entries": 8, "row_retries": 1,
+      "fixed": ["scan", "deque"], "thresholds": [1, 2, 4, 8, 16],
+      "training_rows": 5, "training_windows_per_row": 129,
+      "held_out_rows": 6, "held_out_windows_per_row": 1025
+    },
+    "fixture_outputs": [8, 8, 5, 9, 8],
+    "frozen_threshold": 2,
+    "modeled_events": {
+      "training": 217394, "training_checking_included": 97300,
+      "held_out": {"scan": 270684, "deque": 327137, "before": 295902, "after": 283425},
+      "after_regret": 12741, "end_to_end": 1394542
+    },
+    "panels_to_strict_gain_vs_best_fixed": null,
+    "decision": "reject cost",
+    "retained": "scan",
+    "native_programs": 0, "native_games": 0, "held_out_targets": 0
+  },
   "status": {
     "integration": "partial",
     "closed_loop_in_pinned_guest": false,
