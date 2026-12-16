@@ -1,6 +1,37 @@
 {
-  "milestone": "Rightmost signed Max8 across sequential point writes and budgeted VM recovery",
-  "commit_title": "Verify Max8 cache invalidation and recovery after point writes",
+  "milestone": "Conditional active zero removal and a checked Watris data frame",
+  "commit_title": "Prove zero segment elision and check the Watris byte change",
+  "wasm_zero": {
+    "evidence": "spec/RecompileWasmZero.md",
+    "tests": "tests/RecompileWasmZero.lean",
+    "entry": "Recompile.Wasm.Zero.Watris.propose",
+    "certificate": {
+      "schema": "sloprove-wasm-v1",
+      "pass": "elide-zero-active-v1",
+      "input_sha256": "86704bb0cd1c6f56d6f3de0c49af77a6011a15ad0e545132535894e470b1eca2",
+      "output_sha256": "b04b9be52dbda4c9902390048450db0cbb6c22d25d7a4e6a7d6751ea44f29f74",
+      "input_bytes": 2987, "output_bytes": 2708,
+      "assumptions": {"fresh_zero": true, "no_passive_reads": true, "no_index_uses": true,
+        "exclusive_initialization": true, "memory_index": 0, "memory_bytes": 65536},
+      "checks": {
+        "removed_index": 2, "section_offset": 2391, "section_payload_bytes": [518,239],
+        "columns": ["memory_start","memory_end_exclusive","file_start","file_end_exclusive"],
+        "active": [[6560,6729,2402,2571],[6736,6792,2577,2633],[6800,7072,2640,2912]],
+        "retained_indices": [0,1], "zero_payload": true, "prior_disjoint": true,
+        "bounds": true, "exact_output": true, "binaryen_validation": true
+      },
+      "proof_scope": "Fixed frame equality and same successful ordered memory initialization given the stated evidence and snapshot. Decoder, hashes, actual host, engine and traces external."
+    },
+    "limits": {"input_probe_bytes": 2988, "output_probe_bytes": 2709, "segments": 3,
+      "checked_host_bytes": 272, "checked_removed_bytes": 272, "unchanged_suffix_bytes": 75},
+    "cost_axes": ["file_bytes","active_payload_bytes"],
+    "observed": {"original": [2987,497], "pilot": [2708,225], "normal": [2980,497], "binaryen_zero_filled": [2699,223]},
+    "comparison": "Static sizes only. Zero-filled Binaryen assumes more host bytes. Neither Binaryen output has this proof. No runtime choice.",
+    "controls": {"dirty_positions": 272, "changed_payload_positions": 272, "mutated_header_positions": 24,
+      "counterexamples": ["dirty_host","prior_write","lost_trap","nonzero_payload","lost_index","shifted_passive"],
+      "namespace": "RecompileWasmZeroTests"},
+    "verification": "Lean 4.36.0 targeted checks and pinned comparison passed 2026-12-16. Supervisor gate pending."
+  },
   "max8_update": {
     "evidence": "spec/RecompileMax8Update.md",
     "tests": "tests/RecompileMax8Update.lean",
@@ -98,6 +129,12 @@
   "entry": "Recompile.optimizeAll",
   "rewrite": "Scan within source fuel, lift closed IntSum trees wherever they fit and emit one integer push per pending tree.",
   "proofs": {
+    "wasm_zero_elide": "AxiomProofs.Recompile.Wasm.Zero.elide",
+    "wasm_zero_check_iff": "AxiomProofs.Recompile.Wasm.Zero.check_iff",
+    "wasm_zero_check_sound": "AxiomProofs.Recompile.Wasm.Zero.check_sound",
+    "wasm_zero_watris_iff": "AxiomProofs.Recompile.Wasm.Zero.watris_iff",
+    "wasm_zero_watris": "AxiomProofs.Recompile.Wasm.Zero.watris",
+    "wasm_zero_propose_sound": "AxiomProofs.Recompile.Wasm.Zero.propose_sound",
     "max8_update_disjoint": "AxiomProofs.Recompile.Max8.Update.disjoint",
     "max8_update_accepted": "AxiomProofs.Recompile.Max8.Update.accepted",
     "max8_update_refused": "AxiomProofs.Recompile.Max8.Update.refused",
@@ -2227,6 +2264,12 @@
   ],
   "targeted_checks": {
     "passed": [
+      "lake --quiet --no-cache --wfail build AxiomProofs.RecompileWasmZero",
+      "lake env lean -DwarningAsError=true src/AxiomLang/RecompileWasmZero.lean",
+      "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileWasmZero.lean",
+      "lake env lean -DwarningAsError=true tests/RecompileWasmZero.lean",
+      "lake env lean -DwarningAsError=true --run tests/RecompileWasmZero.lean",
+      "env -u SLOPROVE_WASM_FIXTURES lake env lean -DwarningAsError=true --run tests/RecompileWasmZero.lean",
       "lake --quiet --no-cache --wfail build AxiomProofs.RecompileMax8Update",
       "lake env lean -DwarningAsError=true src/AxiomLang/RecompileMax8Update.lean",
       "lake env lean -DwarningAsError=true proofs/AxiomProofs/RecompileMax8Update.lean",
@@ -2536,10 +2579,10 @@
       "python3 scripts/gen_status.py --check"
     ]
   },
-  "switch": "Sequential point writes now have a certificate proof, stale-winner controls and a fixed VM baseline. Switch to emitted joins. Revisit runtime mutation when every intervening write can be accounted for.",
+  "switch": "Optimizer v0.1 supersedes Max8. The ordered memory lemma, pinned frame and negative controls establish the first size baseline. Move to decoder evidence before widening eligibility.",
   "next": [
-    "Check the compiler lane's emitted signed Max8 joins against the typed gate for one fixed target, including signed extremes and wrong-join controls.",
-    "Freeze policies and accounting before separate held-out inputs, programs and targets. Compare all costs including lookup, invalidation, switching, refusal and validation against the best feasible fixed plan."
+    "Bind a bounded active-data decoder to the proved plan. Check section framing, offsets, data count and index uses independently of supplied flags. Reject unsupported modules.",
+    "Compare pinned CLI bytes and independent game traces under the same host contract. Keep LLVM fib2 and stronger zero-filled assumptions separate."
   ],
   "deferred": [
     "Compare guest stores to RecompileRV64PredicateLifecycle.md at 12, 14, 16 and first seeds 17 and 19. Resolve diagnostic and cold retry retention differences. Measure complete guest costs against fixed rolling and compact.",

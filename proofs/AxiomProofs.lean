@@ -107,6 +107,7 @@ import AxiomProofs.RecompileWasmPrint
 import AxiomProofs.RecompileWasmScan
 import AxiomProofs.RecompileWasmSelect
 import AxiomProofs.RecompileWasmWide
+import AxiomProofs.RecompileWasmZero
 import AxiomProofs.RecompileWindow
 import AxiomProofs.RestoreCheck
 import AxiomProofs.RestoreLimits

@@ -68,6 +68,7 @@ import AxiomLang.RecompileWasmPrint
 import AxiomLang.RecompileWasmScan
 import AxiomLang.RecompileWasmSelect
 import AxiomLang.RecompileWasmWide
+import AxiomLang.RecompileWasmZero
 import AxiomLang.RecompileWindow
 import AxiomLang.Steps
 import AxiomLang.Surface
